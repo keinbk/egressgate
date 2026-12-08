@@ -1,5 +1,9 @@
 # EgressGate
 
+[![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
+[![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Control what an AI agent is allowed to release — not just which model it calls.**
 
 Most "LLM routers" decide *where a request goes* (cheap model vs strong model, provider

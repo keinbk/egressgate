@@ -1,0 +1,24 @@
+{
+  "name": "egressgate",
+  "version": "0.1.0",
+  "description": "Control what an AI agent is allowed to release: certificates, quarantine, approvals, audit log",
+  "license": "MIT",
+  "private": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node tests/smoke.js",
+    "audit": "node tools/audit_danger.js",
+    "bump": "node tools/bump.js"
+  },
+  "keywords": [
+    "agent",
+    "guardrails",
+    "audit",
+    "certificates",
+    "firewall",
+    "llm",
+    "safety"
+  ]
+}
