@@ -7,6 +7,21 @@
 
 Ничего пока.
 
+## [0.7.0] — 2026-12-08
+
+### Изменено
+
+- Формат конверта стал двоичным: одна строка JSON (заголовок) + шифротекст.
+  Накладные расходы base64 убраны: файл 20 МБ даёт конверт 20,0 МБ вместо 26,7 МБ.
+- Перед шифрованием содержимое сжимается, если стало меньше: текстовый документ 34 КБ
+  превращается в конверт 1 КБ (сжатие 98 %).
+- Старые конверты (JSON целиком) по-прежнему открываются: формат определяется по файлу.
+
+### Добавлено
+
+- В заголовке конверта появились `size` (исходный размер) и `comp` (сжатие),
+  они видны в `seal.js info` без ключа.
+
 ## [0.6.0] — 2026-12-08
 
 ### Добавлено
@@ -123,7 +138,8 @@
 
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/keinbk/egressgate/releases/tag/v0.7.0
 [0.6.0]: https://github.com/keinbk/egressgate/releases/tag/v0.6.0
 [0.5.0]: https://github.com/keinbk/egressgate/releases/tag/v0.5.0
 [0.4.0]: https://github.com/keinbk/egressgate/releases/tag/v0.4.0
