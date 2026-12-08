@@ -1,0 +1,8 @@
+node_modules/
+data/*
+!data/.gitkeep
+certs/*
+!certs/.gitkeep
+*.log
+.DS_Store
+config.local.json
