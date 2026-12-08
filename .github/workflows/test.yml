@@ -21,5 +21,7 @@ jobs:
         run: node tests/smoke.js
       - name: ports, labels, raw
         run: node tests/ports.js
+      - name: registry
+        run: node tests/registry.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

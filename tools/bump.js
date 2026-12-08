@@ -67,14 +67,28 @@ if (!log.includes('[' + next + ']:')) {
 }
 fs.writeFileSync(LOG, log, 'utf8');
 
-try {
-  execFileSync('git', ['add', 'package.json', 'CHANGELOG.md'], { cwd: ROOT });
-  execFileSync('git', ['commit', '-m', 'release: v' + next], { cwd: ROOT });
-  execFileSync('git', ['tag', '-a', 'v' + next, '-m', 'v' + next], { cwd: ROOT });
-  console.log('коммит и тег v' + next + ' созданы');
-} catch (e) {
-  console.log('git: ' + String(e.message).slice(0, 120));
-  console.log('проверь вручную: git add -A && git commit -m "release: v' + next + '" && git tag -a v' + next);
+function git(args, label) {
+  try {
+    execFileSync('git', args, { cwd: ROOT, stdio: 'pipe' });
+    console.log('  ✓ ' + label);
+    return true;
+  } catch (e) {
+    const err = String((e.stderr && e.stderr.toString()) || e.message || '').trim().split('\n')[0];
+    console.log('  ✗ ' + label + ': ' + err.slice(0, 100));
+    return false;
+  }
+}
+
+const okAdd = git(['add', 'package.json', 'CHANGELOG.md'], 'файлы добавлены');
+const okCommit = okAdd && git(['commit', '-m', 'release: v' + next], 'коммит release: v' + next);
+if (okCommit) {
+  const okTag = git(['tag', '-a', 'v' + next, '-m', 'v' + next], 'тег v' + next);
+  if (!okTag) {
+    console.log('  тег не создался — попробую без аннотации');
+    git(['tag', 'v' + next], 'легковесный тег v' + next);
+  }
+} else {
+  console.log('  без коммита тег не ставлю');
 }
 
 console.log('\nдальше:');
