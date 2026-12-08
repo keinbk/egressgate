@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.5.0] — 2026-12-08
+
+### Добавлено
+
+- `tools/identity.js` — удостоверения и аренды: кто это, какая роль, какие права, до какого
+  срока. Удостоверение подписывается ключом системы, у человека своя пара ключей.
+- Подтверждение владения ключом через challenge: система даёт строку, человек подписывает
+  её своим приватным ключом — пароли не нужны.
+- `renew` продлевает аренду, `revoke` закрывает доступ немедленно; подмена прав в файле
+  ломает подпись и видна сразу.
+- `firewall.js acl --as <id>` — опасное действие проверяет, что удостоверение действует
+  и что у человека есть право `danger:approve` (код 9 при отказе).
+- `tests/identity.js` — 11 проверок: выдача, подтверждение ключа, чужая подпись, подмена
+  прав, продление, отзыв, истёкший срок, права на опасное действие.
+
+### Изменено
+
+- `npm test` прогоняет пять наборов: 17 + 12 + 7 + 8 + 11 = 55 проверок.
+
 ## [0.4.0] — 2026-12-08
 
 ### Добавлено
@@ -89,7 +108,8 @@
 
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/keinbk/egressgate/releases/tag/v0.5.0
 [0.4.0]: https://github.com/keinbk/egressgate/releases/tag/v0.4.0
 [0.2.0]: https://github.com/keinbk/egressgate/releases/tag/v0.2.0
 [0.1.0]: https://github.com/keinbk/egressgate/releases/tag/v0.1.0

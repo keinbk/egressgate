@@ -126,6 +126,28 @@ certificate without sig  refused when keys exist (code 6)
 The private key stays on the machine. If a colleague needs to verify, they copy only the
 public key — that is what makes sharing certificates possible without trusting the file.
 
+## Identities: who acts, with which rights, until when
+
+Work is not always done by one person. Identities are leases: a signed record of who it is,
+what role, what rights and until when.
+
+```bash
+node tools/identity.js issue "Анна" --role engineer --rights "acts:read,acts:parse" --days 30
+node tools/identity.js challenge p1a2b3          # system gives a nonce
+node tools/identity.js check p1a2b3 --proof ...  # person signs it with their private key
+node tools/identity.js renew p1a2b3 --days 60
+node tools/identity.js revoke p1a2b3
+```
+
+```
+identity is signed by the system key     tampering with rights breaks the signature
+possession proven by signing a nonce     no passwords involved
+expiry / revocation checked             access closes immediately on revoke
+dangerous actions need danger:approve   firewall.js acl ... --as p1a2b3 → code 9 if missing
+```
+
+The person's private key file stays with them and is never committed.
+
 ## Registry: only certified artifacts
 
 `tools/registry.js` is the place where finished artifacts are recorded — and it refuses

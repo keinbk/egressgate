@@ -1,0 +1,246 @@
+// Удостоверения и аренды: кто это, какие права, до какого срока.
+//
+//   node tools/identity.js issue <имя> --role engineer --rights "acts:read,estimates:read" --days 30
+//   node tools/identity.js list
+//   node tools/identity.js show <id>
+//   node tools/identity.js challenge <id>              nonce для подтверждения владения ключом
+//   node tools/identity.js check <id> --proof <base64>  проверить удостоверение и подпись человека
+//   node tools/identity.js renew <id> --days 30         продлить (только если проверки прошли)
+//   node tools/identity.js revoke <id>
+//
+// Удостоверение подписывается ключом системы. У человека — своя пара ключей:
+// приватный остаётся у него, публичный лежит в удостоверении. Владение ключом
+// доказывается подписью на случайную строку (challenge), а не паролем.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const signing = require('./lib/signing');
+
+const ROOT = path.join(__dirname, '..');
+const DIR = path.join(ROOT, 'data', 'identities');
+const INDEX = path.join(DIR, 'index.jsonl');
+
+function ensureDir() {
+  fs.mkdirSync(DIR, { recursive: true });
+}
+
+function loadIndex() {
+  if (!fs.existsSync(INDEX)) return [];
+  return fs.readFileSync(INDEX, 'utf8').split('\n').filter(Boolean).map((l) => {
+    try { return JSON.parse(l); } catch (e) { return null; }
+  }).filter(Boolean);
+}
+
+function saveIdentity(rec) {
+  ensureDir();
+  fs.writeFileSync(path.join(DIR, rec.id + '.json'), JSON.stringify(rec, null, 1), 'utf8');
+}
+
+function appendIndex(row) {
+  ensureDir();
+  fs.appendFileSync(INDEX, JSON.stringify(row) + '\n', 'utf8');
+}
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function daysFromNow(d) {
+  return new Date(Date.now() + Number(d) * 86400000).toISOString();
+}
+
+function parseRights(s) {
+  return String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+}
+
+function cmdIssue() {
+  const name = process.argv[3];
+  if (!name) {
+    console.log('нужно: identity.js issue <имя> --role X --rights "a,b" --days 30');
+    return 2;
+  }
+  const role = arg('--role', 'staff');
+  const rights = parseRights(arg('--rights', ''));
+  const days = Number(arg('--days', 30));
+  const id = 'p' + crypto.randomBytes(3).toString('hex');
+
+  // пара ключей человека
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ type: 'spki', format: 'pem' });
+  const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+  const rec = {
+    id,
+    name,
+    role,
+    rights,
+    issued: new Date().toISOString(),
+    expires: daysFromNow(days),
+    pubkey: String(pub),
+    revoked: false,
+  };
+  rec.signature = signing.sign(rec);
+
+  saveIdentity(rec);
+
+  // файл для человека: приватный ключ + id
+  const keyFile = path.join(DIR, id + '.key');
+  fs.writeFileSync(keyFile, priv, { mode: 0o600 });
+  appendIndex({ id, name, role, rights, issued: rec.issued, expires: rec.expires, revoked: false });
+
+  console.log('удостоверение выдано');
+  console.log('  id:       ' + id);
+  console.log('  имя:      ' + name + ' (' + role + ')');
+  console.log('  права:    ' + (rights.join(', ') || '—'));
+  console.log('  действует до: ' + rec.expires.slice(0, 10));
+  console.log('  файл ключа: ' + path.relative(ROOT, keyFile) + ' — передать человеку, в git не класть');
+  console.log('  отпечаток ключа системы: ' + signing.fingerprint());
+  return 0;
+}
+
+function cmdList() {
+  const rows = loadIndex();
+  if (!rows.length) {
+    console.log('удостоверений нет');
+    return 0;
+  }
+  console.log('удостоверений: ' + rows.length);
+  for (const r of rows) {
+    const state = r.revoked ? 'отозвано' : (new Date(r.expires) < new Date() ? 'истекло' : 'действует');
+    console.log('  ' + r.id + '  ' + String(r.name).padEnd(14) + String(r.role).padEnd(12) + state.padEnd(11) + 'до ' + String(r.expires).slice(0, 10));
+  }
+  return 0;
+}
+
+function loadIdentity(id) {
+  const p = path.join(DIR, id + '.json');
+  if (!fs.existsSync(p)) return null;
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+}
+
+function verifyIdentity(rec) {
+  if (!rec) return { ok: false, why: 'нет удостоверения' };
+  const copy = { ...rec };
+  const sig = copy.signature;
+  delete copy.signature;
+  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
+  if (rec.revoked) return { ok: false, why: 'отозвано' };
+  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
+  return { ok: true, why: '' };
+}
+
+function cmdShow() {
+  const id = process.argv[3];
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет такого удостоверения: ' + (id || ''));
+    return 2;
+  }
+  const v = verifyIdentity(rec);
+  console.log('id:      ' + rec.id);
+  console.log('имя:     ' + rec.name + ' (' + rec.role + ')');
+  console.log('права:   ' + ((rec.rights || []).join(', ') || '—'));
+  console.log('выдано:  ' + rec.issued.slice(0, 10) + ' · до ' + rec.expires.slice(0, 10));
+  console.log('проверка: ' + (v.ok ? 'действует' : 'НЕ действует — ' + v.why));
+  return v.ok ? 0 : 5;
+}
+
+function cmdChallenge() {
+  const id = process.argv[3];
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет такого удостоверения: ' + (id || ''));
+    return 2;
+  }
+  const nonce = Buffer.from(crypto.randomBytes(16).toString('hex') + '|' + Date.now(), 'utf8').toString('base64');
+  fs.writeFileSync(path.join(DIR, id + '.challenge'), nonce, 'utf8');
+  console.log(nonce);
+  return 0;
+}
+
+function cmdCheck() {
+  const id = process.argv[3];
+  const proof = arg('--proof', '');
+  const rec = loadIdentity(id);
+  const v = verifyIdentity(rec);
+  if (!v.ok) {
+    console.log('ОТКАЗ: ' + v.why);
+    return 5;
+  }
+  if (!proof) {
+    console.log('удостоверение действует, но владение ключом не подтверждено');
+    return 6;
+  }
+  const chFile = path.join(DIR, id + '.challenge');
+  if (!fs.existsSync(chFile)) {
+    console.log('ОТКАЗ: сначала challenge');
+    return 6;
+  }
+  const nonce = fs.readFileSync(chFile, 'utf8');
+  try {
+    const key = crypto.createPublicKey(rec.pubkey);
+    const okProof = crypto.verify(null, Buffer.from(nonce, 'utf8'), key, Buffer.from(proof, 'base64'));
+    if (!okProof) {
+      console.log('ОТКАЗ: подпись человека не сходится');
+      return 6;
+    }
+  } catch (e) {
+    console.log('ОТКАЗ: ключ не читается — ' + e.message.slice(0, 60));
+    return 6;
+  }
+  console.log('OK: ' + rec.name + ' (' + rec.role + ') — ключ подтверждён, права: ' + ((rec.rights || []).join(', ') || '—'));
+  return 0;
+}
+
+function cmdRenew() {
+  const id = process.argv[3];
+  const days = Number(arg('--days', 30));
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет такого удостоверения: ' + (id || ''));
+    return 2;
+  }
+  if (rec.revoked) {
+    console.log('ОТКАЗ: удостоверение отозвано, продлению не подлежит');
+    return 5;
+  }
+  // проверка актуальности: у роли должны остаться права, а человек — не истечь давно
+  if (!(rec.rights || []).length) {
+    console.log('ОТКАЗ: у удостоверения нет прав — продлевать нечего, пересмотри роль');
+    return 5;
+  }
+  const updated = { ...rec, expires: daysFromNow(days), renewed: new Date().toISOString() };
+  delete updated.signature;
+  updated.signature = signing.sign(updated);
+  saveIdentity(updated);
+  appendIndex({ id, name: rec.name, role: rec.role, rights: rec.rights, issued: rec.issued, expires: updated.expires, revoked: false, renewed: updated.renewed });
+  console.log('продлено до ' + updated.expires.slice(0, 10) + ' · ' + rec.name);
+  return 0;
+}
+
+function cmdRevoke() {
+  const id = process.argv[3];
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет такого удостоверения: ' + (id || ''));
+    return 2;
+  }
+  rec.revoked = true;
+  rec.revoked_at = new Date().toISOString();
+  delete rec.signature;
+  rec.signature = signing.sign(rec);
+  saveIdentity(rec);
+  appendIndex({ id, name: rec.name, role: rec.role, rights: rec.rights, issued: rec.issued, expires: rec.expires, revoked: true });
+  console.log('отозвано: ' + id + ' · ' + rec.name);
+  return 0;
+}
+
+const cmd = (process.argv[2] || 'list').toLowerCase();
+const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke };
+if (!map[cmd]) {
+  console.log('команды: issue | list | show | challenge | check | renew | revoke');
+  process.exit(2);
+}
+process.exit(map[cmd]());

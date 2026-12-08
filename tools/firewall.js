@@ -270,7 +270,39 @@ if (cmd === 'dns') {
 }
 
 if (cmd === 'acl') {
+  // --as <id>: проверить, что действует именно этот человек и у него есть право
+  const asIdx = rest.indexOf('--as');
+  let actor = '';
+  if (asIdx >= 0) {
+    actor = rest[asIdx + 1] || '';
+    rest.splice(asIdx, 2);
+  }
   const c = rest.join(' ');
+  if (actor) {
+    const file = path.join(ROOT, 'data', 'identities', actor + '.json');
+    let rec = null;
+    try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+    if (!rec) {
+      console.log('ОТКАЗ: нет удостоверения ' + actor);
+      process.exit(9);
+    }
+    const copy = { ...rec };
+    const sig = copy.signature;
+    delete copy.signature;
+    let okId = signing.verify(copy, sig);
+    let why = okId ? '' : 'подпись системы не сходится';
+    if (okId && rec.revoked) { okId = false; why = 'отозвано'; }
+    if (okId && new Date(rec.expires) < new Date()) { okId = false; why = 'срок истёк'; }
+    if (!okId) {
+      console.log('ОТКАЗ: удостоверение ' + actor + ' не действует — ' + why);
+      process.exit(9);
+    }
+    if (!(rec.rights || []).includes('danger:approve')) {
+      console.log('ОТКАЗ: у ' + rec.name + ' нет права danger:approve');
+      process.exit(9);
+    }
+    console.log('действует: ' + rec.name + ' (' + rec.role + ')');
+  }
   const v = aclVerdict(c);
   if (v.allow) {
     console.log('РАЗРЕШЕНО: ' + c);

@@ -25,5 +25,7 @@ jobs:
         run: node tests/registry.js
       - name: signing
         run: node tests/signing.js
+      - name: identity
+        run: node tests/identity.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
