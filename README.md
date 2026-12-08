@@ -69,6 +69,30 @@ node tools/bus.js publish document.parsed --file payload.json
 node tools/bus.js deliver
 ```
 
+## Channels: a port decides the handler
+
+Incoming work is typed by the channel it arrived through, not guessed from the text.
+
+```bash
+node tools/ports.js list
+node tools/ports.js add telegram:voice --handler voice --route task --note "transcribe first"
+node tools/ports.js dispatch mail:estimates --text "estimate for act 216-N"
+```
+
+Default channels: `mail:estimates`, `mail:acts`, `telegram:voice`, `file:drop`, `webhook:alarm`.
+Dispatch runs in order: **raw prefilter → labels → flow class → handler**, and writes the
+decision to `data/ports_log.jsonl`.
+
+```
+raw       type, size, newsletters, duplicate content hash — dropped before any work
+labels    money / urgent / external / act / meters / network / print / warranty + object
+flow      TCP / UDP / ICMP (see firewall.js)
+handler   the tool that takes the item
+```
+
+Labels never block anything; they set priority and hint the route. A file that arrives twice
+under different names is dropped by hash, not by name.
+
 ## Exit codes
 
 ```

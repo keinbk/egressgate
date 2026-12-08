@@ -19,5 +19,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: smoke tests
         run: node tests/smoke.js
+      - name: ports, labels, raw
+        run: node tests/ports.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

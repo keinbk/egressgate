@@ -7,6 +7,21 @@
 
 Ничего пока.
 
+## [0.2.0] — 2026-12-08
+
+### Добавлено
+
+- `tools/ports.js` — каналы входа: канал определяет обработчик (`mail:сметы`, `mail:акты`,
+  `telegram:голос`, `file:drop`, `webhook:тревога`). Диспетчеризация: raw → метки → класс потока → обработчик.
+- `tools/labels.js` — метки (mangle): деньги, срочно, внешнее, акт, счётчики, сеть, печать,
+  гарантия; объект и приоритет. Метки влияют на маршрут и очередь, но ничего не блокируют.
+- `tools/prefilter.js` — raw-фильтр до очереди: тип файла, размер, рассылки, дубликаты по хешу.
+- `tests/ports.js` — 12 проверок каналов, меток и отсева.
+
+### Изменено
+
+- `npm test` прогоняет оба набора: smoke (17) и ports (12).
+
 ## [0.1.0] — 2026-12-08
 
 ### Добавлено
@@ -25,5 +40,6 @@
 - `tests/smoke.js` — 17 проверок основного поведения.
 - Документация: `README.md`, `README.ru.md`, `docs/architecture.md`.
 
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/keinbk/egressgate/releases/tag/v0.2.0
 [0.1.0]: https://github.com/keinbk/egressgate/releases/tag/v0.1.0
