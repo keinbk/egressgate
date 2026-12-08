@@ -45,16 +45,16 @@ const p4 = JSON.parse(run([path.join('tools', 'prefilter.js'), 'check', '--text'
 check('raw: слишком большой отбрасывается', p4.allow === false, p4.reason);
 
 // порты
-const d1 = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:сметы', '--text', 'посчитай смету по акту 213-Н']);
+const d1 = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:estimates', '--text', 'посчитай смету по акту 213-Н']);
 check('порт смет: обработчик smeta, поток TCP', /smeta/.test(d1.out) && /TCP/.test(d1.out), (d1.out.split('\n')[1] || '').trim());
 
-const d2 = run([path.join('tools', 'ports.js'), 'dispatch', 'webhook:тревога', '--text', 'авария, не работает насос']);
+const d2 = run([path.join('tools', 'ports.js'), 'dispatch', 'webhook:alarm', '--text', 'авария, не работает насос']);
 check('порт тревоги: обработчик alarm', /alarm/.test(d2.out), (d2.out.split('\n')[1] || '').trim());
 
 const d3 = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:нет-такого', '--text', 'тест']);
 check('неизвестный порт: отказ', d3.code === 2, 'код ' + d3.code);
 
-const d4 = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:акты', '--text', 'вебинар, подпишитесь на рассылку']);
+const d4 = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:acts', '--text', 'вебинар, подпишитесь на рассылку']);
 check('порт отбрасывает мусор на входе', d4.code === 1 && /отброшено/.test(d4.out), 'код ' + d4.code);
 
 const list = run([path.join('tools', 'ports.js'), 'list']);

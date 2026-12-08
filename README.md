@@ -44,6 +44,18 @@ unchecked file. EgressGate makes the difference structural:
 | `tools/rate.js` | simple window limiter (e.g. max 40 inbound files per hour) |
 | `tools/audit_danger.js` | static audit: which tools can delete data without a guard |
 
+## See it in 30 seconds
+
+```bash
+git clone https://github.com/keinbk/egressgate
+cd egressgate
+node tools/demo.js
+```
+
+The demo walks a document through the whole path: classification, a blocked send with no
+certificate, a question that holds the flow, a certificate bound to the file hash, then a
+tampered file that is refused. Nothing to configure; it cleans up after itself.
+
 ## Quick start
 
 ```bash
