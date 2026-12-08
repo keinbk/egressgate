@@ -51,8 +51,12 @@ const emptyUnreleased = '## [Unreleased]\n\nНичего пока.\n\n';
 if (!log.includes('## [Unreleased]')) {
   log = log.replace('## [0.', '## [Unreleased]\n\nНичего пока.\n\n## [0.');
 }
+if (log.includes('## [' + next + ']')) {
+  console.log('раздел ' + next + ' уже есть в CHANGELOG — оставляю как есть');
+} else {
 log = log.replace('## [Unreleased]\n\nНичего пока.\n\n',
-  '## [Unreleased]\n\nНичего пока.\n\n## [' + next + '] — ' + today + '\n\n' + emptyUnreleased.split('\n\n')[1] + '\n\n');
+  '## [Unreleased]\n\nНичего пока.\n\n## [' + next + '] — ' + today + '\n\nНичего пока.\n\n');
+}
 
 // ссылки внизу
 log = log.replace(/^\[Unreleased\]: .*$/m,
