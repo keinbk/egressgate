@@ -11,6 +11,17 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const results = [];
 
+// чистый старт: тесты не должны зависеть от прошлых прогонов
+for (const dir of ['data', 'certs']) {
+  const d = path.join(ROOT, dir);
+  if (!fs.existsSync(d)) continue;
+  for (const f of fs.readdirSync(d)) {
+    if (f === '.gitkeep') continue;
+    try { fs.rmSync(path.join(d, f), { recursive: true, force: true }); } catch (e) {}
+  }
+}
+
+
 function run(args, input) {
   try {
     const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, input });
