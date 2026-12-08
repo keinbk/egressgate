@@ -18,11 +18,11 @@ const CFG = path.join(ROOT, 'data', 'ports.json');
 const LOG = path.join(ROOT, 'data', 'ports_log.jsonl');
 
 const DEFAULT = {
-  'mail:акты': { handler: 'acts', route: 'акты', note: 'все инженеры, только реестр' },
-  'mail:сметы': { handler: 'smeta', route: 'смета', note: 'только папка Кати' },
-  'telegram:голос': { handler: 'voice', route: 'задача', note: 'транскрипция → задача' },
-  'file:drop': { handler: 'quarantine', route: 'акты', note: 'сначала карантин' },
-  'webhook:тревога': { handler: 'alarm', route: 'уведомление', note: 'без разбора документов' },
+  'mail:acts': { handler: 'acts', route: 'acts', note: 'all engineers, registry only' },
+  'mail:estimates': { handler: 'smeta', route: 'estimate', note: 'one trusted folder only' },
+  'telegram:voice': { handler: 'voice', route: 'task', note: 'transcribe, then task' },
+  'file:drop': { handler: 'quarantine', route: 'acts', note: 'quarantine first' },
+  'webhook:alarm': { handler: 'alarm', route: 'alarm', note: 'no document parsing' },
 };
 
 function load() {

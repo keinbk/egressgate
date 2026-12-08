@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node tests/smoke.js && node tests/ports.js",
     "audit": "node tools/audit_danger.js",
-    "bump": "node tools/bump.js"
+    "bump": "node tools/bump.js",
+    "demo": "node tools/demo.js"
   },
   "keywords": [
     "agent",
