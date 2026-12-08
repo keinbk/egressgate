@@ -105,6 +105,27 @@ handler   the tool that takes the item
 Labels never block anything; they set priority and hint the route. A file that arrives twice
 under different names is dropped by hash, not by name.
 
+## Signatures: a certificate cannot be forged by hand
+
+A certificate is a JSON file — anyone with disk access could write `verdict: "passed"`
+and any hash. So certificates are signed with ed25519.
+
+```bash
+node tools/keys.js init        # once: creates data/keys (never committed)
+node tools/firewall.js certify f1 ./estimate.xlsx
+node tools/firewall.js send f1
+```
+
+```
+certificate carries      signature + key_fingerprint
+send verifies            signature against the public key
+forged certificate       refused (code 6)
+certificate without sig  refused when keys exist (code 6)
+```
+
+The private key stays on the machine. If a colleague needs to verify, they copy only the
+public key — that is what makes sharing certificates possible without trusting the file.
+
 ## Registry: only certified artifacts
 
 `tools/registry.js` is the place where finished artifacts are recorded — and it refuses

@@ -7,6 +7,22 @@
 
 Ничего пока.
 
+## [0.4.0] — 2026-12-08
+
+### Добавлено
+
+- `tools/keys.js` и `tools/lib/signing.js` — подпись артефактов на ed25519.
+  Ключи в `data/keys` (в git не попадают).
+- Сертификат теперь подписывается при выдаче: в нём `signature` и `key_fingerprint`.
+- При `send` подпись проверяется: подделанный сертификат отклоняется (код 6),
+  сертификат без подписи при наличии ключей — тоже.
+- `tests/signing.js` — 8 проверок: создание ключей, выдача подписи, отказ при подмене
+  полей и при отсутствии подписи.
+
+### Изменено
+
+- `npm test` прогоняет четыре набора: smoke 17, ports 12, registry 7, signing 8 — всего 44.
+
 ## [0.3.0] — 2026-12-08
 
 ### Добавлено
@@ -73,6 +89,7 @@
 
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/keinbk/egressgate/releases/tag/v0.4.0
 [0.2.0]: https://github.com/keinbk/egressgate/releases/tag/v0.2.0
 [0.1.0]: https://github.com/keinbk/egressgate/releases/tag/v0.1.0
