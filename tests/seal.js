@@ -50,8 +50,8 @@ const seal = run([path.join('tools', 'seal.js'), 'seal', doc, '--to', idA, '--fr
 check('файл запечатан', seal.code === 0 && /запечатано/.test(seal.out), (seal.out.split('\n')[0] || '').slice(0, 40));
 
 const sealedFile = doc + '.sealed';
-const env = JSON.parse(fs.readFileSync(sealedFile, 'utf8'));
-check('в конверте нет открытого текста', !JSON.stringify(env).includes('25 309'), 'размер ' + fs.statSync(sealedFile).size + ' байт');
+const rawBytes = fs.readFileSync(sealedFile);
+check('в конверте нет открытого текста', !rawBytes.includes(Buffer.from('25 309', 'utf8')), 'размер ' + fs.statSync(sealedFile).size + ' байт');
 
 // 2. правильный получатель распечатывает
 const openOk = run([path.join('tools', 'seal.js'), 'open', sealedFile, '--as', idA, '--out', path.join(DATA, 'opened.txt')]);
@@ -63,20 +63,22 @@ const openWrong = run([path.join('tools', 'seal.js'), 'open', sealedFile, '--as'
 check('чужой ключ не открывает', openWrong.code === 5 || openWrong.code === 4, 'код ' + openWrong.code);
 
 // 4. подмена содержимого ломает расшифровку
-const tampered = JSON.parse(fs.readFileSync(sealedFile, 'utf8'));
-const buf = Buffer.from(tampered.ct, 'base64');
-buf[0] = buf[0] ^ 0xff;
-tampered.ct = buf.toString('base64');
+const raw2 = fs.readFileSync(sealedFile);
+const nl = raw2.indexOf(0x0a);
+const tamperBuf = Buffer.from(raw2);
+tamperBuf[nl + 5] = tamperBuf[nl + 5] ^ 0xff;
 const tamperFile = path.join(DATA, 'tampered.sealed');
-fs.writeFileSync(tamperFile, JSON.stringify(tampered), 'utf8');
+fs.writeFileSync(tamperFile, tamperBuf);
 const openTamper = run([path.join('tools', 'seal.js'), 'open', tamperFile, '--as', idA, '--out', path.join(DATA, 'x.txt')]);
 check('подмена содержимого не проходит', openTamper.code === 6 || openTamper.code === 5, 'код ' + openTamper.code);
 
 // 5. подмена отправителя ломает подпись
-const forged = JSON.parse(fs.readFileSync(sealedFile, 'utf8'));
-forged.sender = { ...forged.sender, name: 'Поддельный' };
+const raw3 = fs.readFileSync(sealedFile);
+const nl3 = raw3.indexOf(0x0a);
+const head3 = JSON.parse(raw3.subarray(0, nl3).toString('utf8'));
+head3.sender = { ...head3.sender, name: 'Поддельный' };
 const forgedFile = path.join(DATA, 'forged.sealed');
-fs.writeFileSync(forgedFile, JSON.stringify(forged), 'utf8');
+fs.writeFileSync(forgedFile, Buffer.concat([Buffer.from(JSON.stringify(head3) + '\n', 'utf8'), raw3.subarray(nl3 + 1)]));
 const openForged = run([path.join('tools', 'seal.js'), 'open', forgedFile, '--as', idA, '--out', path.join(DATA, 'y.txt')]);
 check('подмена отправителя не проходит', openForged.code === 6, 'код ' + openForged.code);
 

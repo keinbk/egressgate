@@ -140,8 +140,9 @@ node tools/seal.js open out/estimate.xlsx.sealed --as p1a2b3
 
 ```
 encryption   x25519 + HKDF + AES-256-GCM, recipient's key from their identity
-signature    sender signs the envelope; a changed byte or a swapped sender is refused
-result       plaintext never appears in the envelope; only the recipient can open it
+signature    sender signs header and ciphertext; a changed byte or swapped sender is refused
+compression  payload is deflated when that makes it smaller (text 34 KB -> 1 KB envelope)
+format       one JSON header line + raw ciphertext, no base64 overhead (20 MB -> 20 MB)
 ```
 
 The person's encryption key file (`<id>.enc.key`) stays with them, like the signing key.
