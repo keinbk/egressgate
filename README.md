@@ -1,0 +1,106 @@
+# EgressGate
+
+**Control what an AI agent is allowed to release — not just which model it calls.**
+
+Most "LLM routers" decide *where a request goes* (cheap model vs strong model, provider
+failover, cost). EgressGate sits on the other side: it decides **whether a result may
+leave the agent at all**, and it produces evidence for every decision.
+
+```
+      input                route                work                 egress
+ ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌────────────────────┐
+ │ classify     │ → │ skill/route  │ → │ model by     │ → │ certificate → send │
+ │ TCP/UDP/ICMP │   │ + address    │   │ device state │   │ hash, TTL, checks  │
+ └──────────────┘   └──────────────┘   └──────────────┘   └────────────────────┘
+                                                                    │
+                                                    no certificate → back to work
+```
+
+## Why
+
+An agent that "seems careful" is not the same as an agent that cannot hand over an
+unchecked file. EgressGate makes the difference structural:
+
+- important work is classified as **TCP** and cannot be released without a **certificate**;
+- the certificate is bound to the file **hash** and **expires** (default 24 h);
+- a changed file invalidates the certificate — you cannot check one file and send another;
+- inbound material goes through a **DMZ** (quarantine) before it reaches any registry;
+- dangerous actions require an **explicit, one-time approval** from a human;
+- every decision is written to an audit log.
+
+## Components
+
+| file | role |
+|---|---|
+| `tools/firewall.js` | flow classes (TCP/UDP/ICMP), connection tracking, certificates, approvals, audit log |
+| `tools/bus.js` | event bus: unicast (one recipient), multicast (topic fan-out), broadcast (all, gated) |
+| `tools/exec.js` | the only path for dangerous commands: allow / need approval / never |
+| `tools/lib/guard.js` | deletion guard inside your own tools: temp is free, user data needs approval |
+| `tools/anycast.js` | model selection from device state (temperature, load) and task class |
+| `tools/rate.js` | simple window limiter (e.g. max 40 inbound files per hour) |
+| `tools/audit_danger.js` | static audit: which tools can delete data without a guard |
+
+## Quick start
+
+```bash
+node tools/firewall.js classify "calculate the estimate and send it to the client"
+# → TCP · consequences · money
+
+node tools/firewall.js open "estimate for client X"
+node tools/firewall.js ask f1 "labour rate for the lock?"
+node tools/firewall.js send f1
+# → REFUSED: no certificate (exit code 4)
+
+node tools/firewall.js answer f1 "1200"
+node tools/firewall.js certify f1 ./estimate.xlsx
+node tools/firewall.js send f1
+# → sent, certificate <id>, hash verified
+```
+
+Event bus:
+
+```bash
+node tools/bus.js subscribe document.parsed registry "node tools/bus_echo.js registry"
+node tools/bus.js publish document.parsed --file payload.json
+node tools/bus.js deliver
+```
+
+## Exit codes
+
+```
+firewall.js  send      0 sent · 4 no certificate / failed · 5 expired or hash mismatch
+             acl       0 allowed · 7 need approval
+exec.js                0 done · 7 need approval · 8 never (hard deny list)
+bus.js       send      2 unknown recipient
+             broadcast 6 rate limit · 7 need approval
+anycast.js             0 model chosen · 3 queue (device unavailable or too hot)
+```
+
+## Tests
+
+```bash
+node tests/smoke.js
+```
+
+Covers classification, routing, certificate lifecycle (issue / tamper / expire),
+approvals, deletion guard, audit log, bus delivery and rate limiting.
+
+## Design notes
+
+- **The metaphor is a firewall, the goal is not refusal.** A rejected result is returned
+  to work with a reason, never silently dropped.
+- **Certificates are about evidence, not trust.** Hash + TTL + check list, so "verified"
+  means "this exact file, recently".
+- **Approvals are one-shot and short-lived** (15 min), so a single "yes" cannot open a
+  permanent door.
+- **Local-first**: works with local models and a single machine; no cloud required.
+
+## Status
+
+Early but tested: 31 checks in the reference implementation, plus failure scenarios
+(device down, model down, tampered file, expired certificate, failed subscriber).
+Not a framework; a small set of tools you can read in an afternoon.
+
+## License
+
+MIT

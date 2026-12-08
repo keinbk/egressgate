@@ -1,0 +1,17 @@
+{
+  "probe": {
+    "host": "",
+    "sshKey": "",
+    "tempPath": "/sys/class/thermal/thermal_zone0/temp",
+    "psCommand": ""
+  },
+  "models": {
+    "fast": "llama3.1:8b",
+    "deep": "qwen3:30b"
+  },
+  "thresholds": {
+    "hot": 85,
+    "warm": 75,
+    "coolWait": 120
+  }
+}
