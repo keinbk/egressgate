@@ -57,8 +57,12 @@ function cmdSeal() {
     return 2;
   }
   const to = loadIdentity(toId);
-  if (!to || !to.enckey) {
-    console.log('у получателя нет ключа шифрования: ' + toId);
+  if (!to) {
+    console.log('нет такого удостоверения: ' + toId);
+    return 4;
+  }
+  if (!to.enckey) {
+    console.log('у получателя нет ключа шифрования (старое удостоверение): ' + toId);
     return 4;
   }
   if (!identityValid(to)) {
@@ -139,6 +143,10 @@ function cmdOpen() {
     env = JSON.parse(fs.readFileSync(sealed, 'utf8'));
   } catch (e) {
     console.log('это не пломба: ' + e.message);
+    return 2;
+  }
+  if (!env || env.v !== 1 || !env.ct || !env.eph) {
+    console.log('это не пломба: в файле нет конверта');
     return 2;
   }
   const asId = arg('--as', env.to);
