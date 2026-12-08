@@ -105,6 +105,27 @@ handler   the tool that takes the item
 Labels never block anything; they set priority and hint the route. A file that arrives twice
 under different names is dropped by hash, not by name.
 
+## Registry: only certified artifacts
+
+`tools/registry.js` is the place where finished artifacts are recorded — and it refuses
+anything without a valid certificate.
+
+```bash
+node tools/registry.js add out/estimate.xlsx --cert certs/f3.json --meta '{"kind":"estimate"}'
+node tools/registry.js list --kind estimate
+node tools/registry.js verify
+```
+
+```
+no certificate            refused (code 4)
+verdict not "passed"      refused (code 4)
+certificate expired       refused (code 5)
+file changed since cert   refused (code 5)
+```
+
+`verify` re-hashes every recorded file, so a file swapped after the fact shows up as broken.
+The registry is append-only: records are never rewritten, only flagged.
+
 ## Exit codes
 
 ```

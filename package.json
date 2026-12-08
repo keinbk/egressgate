@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node tests/smoke.js && node tests/ports.js",
+    "test": "node tests/smoke.js && node tests/ports.js && node tests/registry.js",
     "audit": "node tools/audit_danger.js",
     "bump": "node tools/bump.js",
     "demo": "node tools/demo.js"
