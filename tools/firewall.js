@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
+const signing = require('./lib/signing');
 
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'conntrack.json');
@@ -198,6 +199,13 @@ function certify(st, flow, target) {
     checks,
     verdict: ok ? 'пройдено' : 'не пройдено',
   };
+  // подпись: без приватного ключа такую же запись не подделать
+  try {
+    cert.key_fingerprint = signing.fingerprint();
+    cert.signature = signing.sign(cert);
+  } catch (e) {
+    cert.signature = '';
+  }
   fs.mkdirSync(CERT_DIR, { recursive: true });
   fs.writeFileSync(path.join(CERT_DIR, id + '.json'), JSON.stringify(cert, null, 1), 'utf8');
   flow.certificate = path.join('certs', id + '.json');
@@ -397,6 +405,19 @@ if (cmd === 'send') {
     console.log('❌ ОТКАЗ: сертификат не пройден (' + cert.verdict + ')');
     process.exit(4);
   }
+  // подпись: сертификат должен быть выдан нами, а не подделан руками
+  if (cert.signature) {
+    if (!signing.verify(cert, cert.signature)) {
+      logEvent('reject', flow, { reason: 'подпись не сходится' });
+      console.log('❌ ОТКАЗ: подпись сертификата не сходится — файл сертификата подделан');
+      process.exit(6);
+    }
+  } else if (require('fs').existsSync(signing.PRIV)) {
+    logEvent('reject', flow, { reason: 'сертификат без подписи' });
+    console.log('❌ ОТКАЗ: сертификат без подписи, а ключи в системе есть — проверь заново');
+    process.exit(6);
+  }
+
   // срок годности сертификата
   const ageH = (Date.now() - new Date(cert.created || 0).getTime()) / 3600000;
   if (cert.created && ageH > (cert.ttl_hours || CERT_TTL_HOURS)) {
