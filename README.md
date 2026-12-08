@@ -126,6 +126,26 @@ certificate without sig  refused when keys exist (code 6)
 The private key stays on the machine. If a colleague needs to verify, they copy only the
 public key — that is what makes sharing certificates possible without trusting the file.
 
+## Sealed envelopes: a tunnel at the application layer
+
+A certificate says "this file was checked". A seal says "only this person can read it".
+Together they allow sending a document over any channel — mail, chat, a tunnel — without
+trusting the channel.
+
+```bash
+node tools/seal.js seal out/estimate.xlsx --to p1a2b3 --from p4c5d6
+node tools/seal.js info out/estimate.xlsx.sealed
+node tools/seal.js open out/estimate.xlsx.sealed --as p1a2b3
+```
+
+```
+encryption   x25519 + HKDF + AES-256-GCM, recipient's key from their identity
+signature    sender signs the envelope; a changed byte or a swapped sender is refused
+result       plaintext never appears in the envelope; only the recipient can open it
+```
+
+The person's encryption key file (`<id>.enc.key`) stays with them, like the signing key.
+
 ## Identities: who acts, with which rights, until when
 
 Work is not always done by one person. Identities are leases: a signed record of who it is,

@@ -66,10 +66,13 @@ function cmdIssue() {
   const days = Number(arg('--days', 30));
   const id = 'p' + crypto.randomBytes(3).toString('hex');
 
-  // пара ключей человека
+  // пара ключей подписи (ed25519) и пара ключей шифрования (x25519)
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = publicKey.export({ type: 'spki', format: 'pem' });
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const enc = crypto.generateKeyPairSync('x25519');
+  const encPub = enc.publicKey.export({ type: 'spki', format: 'pem' });
+  const encPriv = enc.privateKey.export({ type: 'pkcs8', format: 'pem' });
 
   const rec = {
     id,
@@ -79,6 +82,7 @@ function cmdIssue() {
     issued: new Date().toISOString(),
     expires: daysFromNow(days),
     pubkey: String(pub),
+    enckey: String(encPub),
     revoked: false,
   };
   rec.signature = signing.sign(rec);
@@ -88,6 +92,7 @@ function cmdIssue() {
   // файл для человека: приватный ключ + id
   const keyFile = path.join(DIR, id + '.key');
   fs.writeFileSync(keyFile, priv, { mode: 0o600 });
+  fs.writeFileSync(path.join(DIR, id + '.enc.key'), encPriv, { mode: 0o600 });
   appendIndex({ id, name, role, rights, issued: rec.issued, expires: rec.expires, revoked: false });
 
   console.log('удостоверение выдано');

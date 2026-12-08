@@ -7,6 +7,21 @@
 
 Ничего пока.
 
+## [0.6.0] — 2026-12-08
+
+### Добавлено
+
+- `tools/seal.js` — пломба: файл шифруется под получателя (x25519 + AES-256-GCM) и
+  подписывается отправителем. Удостоверение теперь содержит ключ шифрования.
+- `seal` / `open` / `info`: конверт можно отправить любым каналом — почтой, в мессенджер,
+  через туннель; прочитать сможет только получатель.
+- `tests/seal.js` — 8 проверок: печать, расшифровка получателем, отказ чужому ключу,
+  подмена содержимого, подмена отправителя, служебная информация без ключа.
+
+### Изменено
+
+- `npm test` прогоняет шесть наборов: 17 + 12 + 7 + 8 + 11 + 8 = 63 проверки.
+
 ## [0.5.0] — 2026-12-08
 
 ### Добавлено
@@ -108,7 +123,8 @@
 
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/keinbk/egressgate/releases/tag/v0.6.0
 [0.5.0]: https://github.com/keinbk/egressgate/releases/tag/v0.5.0
 [0.4.0]: https://github.com/keinbk/egressgate/releases/tag/v0.4.0
 [0.2.0]: https://github.com/keinbk/egressgate/releases/tag/v0.2.0
