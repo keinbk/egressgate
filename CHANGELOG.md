@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.19.0] — 2026-12-09
+
+### Добавлено
+
+- `docs/FORMATS.md` — форматы v1 целиком: ключи, удостоверение, роль, сертификат, аренда,
+  конверт (v1 и v2), подпись сметы, запись реестра, отметка времени, набор правил, журнал.
+  Правило заморозки: поля можно добавлять; убрать или поменять смысл — только v2.
+- `tests/formats.js` — 15 проверок формы: обязательные поля и типы у каждого артефакта,
+  совместимость чтения при незнакомом поле, распознавание старого конверта v1.
+  Если формат поедет — CI покраснеет.
+
+### Исправлено
+
+- `seal.js` не распознавал старый конверт с пустым полем `ct` (теперь распознаёт по наличию поля).
+
+### Изменено
+
+- `npm test` прогоняет восемнадцать наборов: 166 + 15 = 181 проверка.
+
 ## [0.18.0] — 2026-12-09
 
 ### Добавлено
@@ -367,7 +386,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/keinbk/egressgate/releases/tag/v0.19.0
 [0.18.0]: https://github.com/keinbk/egressgate/releases/tag/v0.18.0
 [0.17.0]: https://github.com/keinbk/egressgate/releases/tag/v0.17.0
 [0.16.1]: https://github.com/keinbk/egressgate/releases/tag/v0.16.1
