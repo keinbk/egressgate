@@ -267,13 +267,26 @@ function cmdAssemble() {
   try {
     snapshot.signature = signing.sign(bodyForSign);
   } catch (e) {
-    snapshot.signature = '';
+    // без подписи снимок не выдаём: доказательство без подписи — не доказательство
+    console.log('✗ не удалось подписать снимок: ' + String(e.message).slice(0, 80));
+    process.exit(3);
+  }
+  if (!snapshot.signature || !signing.verify(bodyForSign, snapshot.signature)) {
+    console.log('✗ подпись снимка не проверяется — снимок не выдан');
+    process.exit(3);
   }
   fs.mkdirSync(SNAP_DIR, { recursive: true });
   fs.writeFileSync(path.join(SNAP_DIR, snapshot.id + '.json'), JSON.stringify(snapshot, null, 1), 'utf8');
   fs.writeFileSync(path.join(SNAP_DIR, 'latest.json'), JSON.stringify(snapshot, null, 1), 'utf8');
   // append-only журнал: видно, что ни один снимок не выпал
-  try { snapshotLog.append(snapshot); } catch (e) {}
+  try {
+    const entry = snapshotLog.append(snapshot);
+    snapshot.journal_n = entry.n;
+  } catch (e) {
+    console.log('✗ снимок не попал в журнал: ' + String(e.message).slice(0, 80));
+    console.log('  без журнала доказательство неполное — сборку не выдаю');
+    process.exit(3);
+  }
 
   console.log(body);
   console.log('');

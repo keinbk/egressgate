@@ -379,6 +379,24 @@ journal edited       line hash does not match or prev breaks
 | `tools/tls.js` | self-signed certificate for the HTTPS service |
 | `tools/walkthrough.js` | end-to-end path on a real file with exit codes |
 
+## Guarantees enforced by code
+
+The promises in this file are covered by tests, not by care.
+
+```
+policy       custom rules extend the built-in ones: adding your own rule cannot
+             drop the built-in secret-export ban
+approval     approval is a stop: open exits 7, the flow waits, certify and send
+             refuse until approve-flow --comment has been given
+certificate no certificate exists without a valid signature; a failed signing
+             means no certificate, an empty signature fails send (code 6)
+snapshot     the context snapshot is part of the signed certificate and its own
+             signature is verified; an edited snapshot gets no certificate
+journal      a failed signing or journal append aborts assembly (code 3)
+```
+
+`tests/guarantees.js` — 17 checks, one per promise.
+
 ## Tests
 
 ```bash
