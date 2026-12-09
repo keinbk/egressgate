@@ -114,8 +114,24 @@ function saveApprovals(list) {
 
 function matchApproval(cmd) {
   const now = Date.now();
-  const list = loadApprovals().filter((a) => !a.used && now - (a.ts || new Date(a.at).getTime()) < APPROVAL_TTL_MIN * 60000);
-  return list.find((a) => a.cmd === cmd || cmd.includes(a.cmd) || a.cmd.includes(cmd));
+  const all = loadApprovals();
+  const list = all.filter((a) => !a.used && now - (a.ts || new Date(a.at).getTime()) < APPROVAL_TTL_MIN * 60000);
+  // Exact match only. Substring matching used to let one approval cover a wider
+  // command ("rm -rf /tmp/x" also approved "rm -rf /tmp/x /etc").
+  // A wildcard is allowed only when the approved command explicitly ends with "*".
+  const hit = list.find((a) => {
+    const approved = String(a.cmd || '');
+    if (approved === cmd) return true;
+    if (approved.endsWith('*')) return cmd.startsWith(approved.slice(0, -1));
+    return false;
+  });
+  // An approval is single-use: mark it, so a second identical call needs a new one.
+  if (hit) {
+    hit.used = true;
+    hit.used_at = new Date().toISOString();
+    saveApprovals(all);
+  }
+  return hit;
 }
 
 // --- классификация входящего сообщения -------------------------------

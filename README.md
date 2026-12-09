@@ -285,6 +285,23 @@ ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
 A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
 Details: [integrations/README.md](integrations/README.md).
 
+## Approvals: exact, single-use, time-boxed
+
+A dangerous action needs the owner's answer:
+
+```bash
+node tools/firewall.js acl "rm -rf out/tmp"          # code 7: ask the owner
+node tools/firewall.js approve "rm -rf out/tmp" --comment "clean build dir"
+node tools/firewall.js acl "rm -rf out/tmp"          # code 0: allowed, once, 15 min
+```
+
+```
+exact match    an approval never extends to a wider command
+single use     used once, marked "used", the next identical call needs a new answer
+wildcard       only when the approved command explicitly ends with *
+expiry         15 minutes, after that the answer is stale
+```
+
 ## Operations
 
 Keys, backups, rotation, hiring and firing a participant, incident response:
