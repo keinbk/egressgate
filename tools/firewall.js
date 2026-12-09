@@ -19,6 +19,7 @@ const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
 const router = require('./router');
+const policy = require('./policy');
 
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'conntrack.json');
@@ -341,12 +342,24 @@ if (cmd === 'open') {
   const id = 'f' + st.seq;
   const cls = classify(task).cls;
   const dst = routeFor(task);
+  const pol = policy.decide(task);
   st.flows.push({
     id, task, cls, state: 'new', opened: now(),
     skill: dst && dst.matched ? dst.skill : '', required: dst && dst.matched ? dst.checks : [], questions: [],
+    policy: { verdict: pol.verdict, matched: pol.matched.map((m) => m.id) },
   });
   saveState(st);
-  console.log('соединение ' + id + ' открыто · тип ' + cls.toUpperCase() + (dst ? ' · маршрут: ' + dst.skill : ''));
+  console.log('соединение ' + id + ' открыто · тип ' + cls.toUpperCase() + (dst && dst.matched ? ' · маршрут: ' + dst.skill : ''));
+  console.log('политика: ' + pol.verdict.toUpperCase() + (pol.matched.length ? ' (' + pol.matched.map((m) => m.id).join(', ') + ')' : ''));
+  // политика важнее маршрута: запрет не зависит от того, что сказал маршрутизатор
+  if (pol.deny) {
+    const flow = st.flows.find((f) => f.id === id);
+    flow.state = 'rejected';
+    saveState(st);
+    console.log('❌ ОТКАЗ: политика запрещает операцию — код 8');
+    process.exit(8);
+  }
+  if (pol.requiresApproval) console.log('нужно подтверждение владельца: код 7');
   process.exit(0);
 }
 

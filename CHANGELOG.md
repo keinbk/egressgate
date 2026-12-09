@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.27.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/policy.js` — отдельный слой решений, независимый от маршрутизации:
+  `deny` (код 8), `approval` (код 7), `certificate` (код 4), `allow`. По умолчанию:
+  выгрузка секретов — запрет; удаление, живые конфиги, Пульсар — подтверждение;
+  деньги и отправка наружу — сертификат. Свои правила — `data/policy.json`.
+- Шлюз подчиняется политике: `open` печатает вердикт, на `deny` отказывает с кодом 8,
+  на `approval` говорит про код 7. Запрет больше не зависит от того, что решил маршрутизатор.
+- `tests/policy.js` — 12 проверок: вердикты, строгость побеждает, короткая команда не
+  проскакивает, свои правила, подчинение шлюза, `--json` и код выхода.
+
+### Изменено
+
+- `docs/ROUTING.md`: раздел «Политика поверх маршрута» и разделение четырёх слоёв:
+  политика — можно ли вообще, маршрут — как, anycast — кто, шлюз — выпускать ли.
+- `npm test` прогоняет двадцать пять наборов: 270 + 12 = 282 проверки.
+
 ## [0.26.1] — 2026-12-09
 
 ### Исправлено
@@ -642,7 +661,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
 [0.26.1]: https://github.com/keinbk/egressgate/releases/tag/v0.26.1
 [0.26.0]: https://github.com/keinbk/egressgate/releases/tag/v0.26.0
 [0.25.1]: https://github.com/keinbk/egressgate/releases/tag/v0.25.1
