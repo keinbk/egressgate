@@ -7,6 +7,14 @@
 
 Ничего пока.
 
+## [0.14.1] — 2026-12-09
+
+### Исправлено
+
+- `setup_employee.js` требовал Node 20, хотя всё работает на 18 — из-за этого на CI
+  (Node 18) скрипт отказывался создавать ключи и падал тест. Теперь требование 18+,
+  в README указано то же.
+
 ## [0.14.0] — 2026-12-09
 
 ### Добавлено
@@ -261,7 +269,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/keinbk/egressgate/releases/tag/v0.14.1
 [0.14.0]: https://github.com/keinbk/egressgate/releases/tag/v0.14.0
 [0.13.0]: https://github.com/keinbk/egressgate/releases/tag/v0.13.0
 [0.12.0]: https://github.com/keinbk/egressgate/releases/tag/v0.12.0
