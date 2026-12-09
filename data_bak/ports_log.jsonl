@@ -1,0 +1,3 @@
+{"at":"2026-12-09 06:20:19","port":"mail:estimates","handler":"smeta","route":"estimate","cls":"TCP","labels":["деньги","акт"],"object":"","priority":2,"file":"","text":"посчитай смету по акту 213-Н"}
+{"at":"2026-12-09 06:20:19","port":"webhook:alarm","handler":"alarm","route":"alarm","cls":"UDP","labels":["срочно","жалоба"],"object":"","priority":1,"file":"","text":"авария, не работает насос"}
+{"at":"2026-12-09T06:20:19","port":"mail:acts","dropped":"похоже на рассылку","text":"вебинар, подпишитесь на рассылку"}

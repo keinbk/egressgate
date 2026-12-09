@@ -1,0 +1,2 @@
+{"at":"2026-12-09 06:20:26","kind":"send","id":"f1","task":"проверка режима","cls":"udp","file":"C:\\agent\\egressgate\\data\\ctrl_doc.txt"}
+{"at":"2026-12-09 06:20:27","kind":"reject","id":"f2","task":"undefined","reason":"локальный режим"}

@@ -1,0 +1,8 @@
+{
+ "smoke.topic": [
+  {
+   "consumer": "sink",
+   "cmd": "node tools/bus_echo.js sink"
+  }
+ ]
+}
