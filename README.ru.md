@@ -309,6 +309,8 @@ node tools/addresses.js map                    # ADDRESS_MAP.md
 node tools/route.js add --pattern "смет" --stream tcp --skill estimate-flow \
      --address 10.2.0.1/16 --checks "check-estimate"
 node tools/route.js "сделай смету по акту"
+node tools/route.js check                       # широкие шаблоны и перекрытия маршрутов
+node tools/route.js explain "проверь почту"     # кто претендовал и почему выбран этот
 
 # очередь: сначала просроченное, потом важное
 node tools/qos.js add "сделать смету" --priority 1 --due 2026-12-10
@@ -452,7 +454,7 @@ node tools/firewall.js acl "rm -rf out/tmp"          # код 0: разреше�
 | `tools/rate.js` | лимиты по окну времени |
 | `tools/registry.js` | реестр артефактов, append-only, проверка подписи |
 | `tools/roles.js` | роли: права живут в роли, не в человеке |
-| `tools/route.js` | маршрут задачи: поток, навык, адрес, проверки |
+| `tools/route.js` | маршрут задачи: поток, навык, адрес, проверки; `check` и `explain` — гигиена маршрутов |
 | `tools/rule_leases.js` | аренда правил: 72 часа, продление после проверки |
 | `tools/rules_audit.js` | аудит реестра правил: темы, короткие, дубликаты, битые ссылки |
 | `tools/seal.js` | пломба: шифрование под получателя и подпись отправителя |

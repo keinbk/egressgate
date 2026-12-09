@@ -74,9 +74,14 @@ checks. Routes are data (`data/routes.json`), edited without touching code.
 node tools/route.js "make an estimate from the act"
 → stream TCP · skill estimate-flow (10.2.0.1/16) · checks: check-estimate
 → order: do → certify → send
+
+node tools/route.js check                       # over-broad patterns and route overlaps
+node tools/route.js explain "check the mail"    # who competed and why this route won
 ```
 
-A wrong route is a defect: fix the table, do not work around the rule.
+A wrong route is a defect: fix the table, do not work around the rule. Specificity is the
+length of the matched text, so a pattern like `.*` swallows every message and beats the exact
+ones — `check` refuses such routes instead of letting them be discovered by consequences.
 
 ### 2. Rule validity: an expiry instead of "we remember"
 
@@ -369,7 +374,7 @@ journal edited       line hash does not match or prev breaks
 | `tools/rate.js` | window rate limits |
 | `tools/registry.js` | artifact registry, append-only, verifies signatures |
 | `tools/roles.js` | roles: rights live in the role, not in the person |
-| `tools/route.js` | task route: stream, skill, address, checks |
+| `tools/route.js` | task route: stream, skill, address, checks; `check` and `explain` for hygiene |
 | `tools/rule_leases.js` | rule leases: 72 hours, renew after checks |
 | `tools/rules_audit.js` | rule registry audit: tags, short texts, duplicates, broken refs |
 | `tools/seal.js` | sealed envelope: encrypt to recipient, sign as sender |

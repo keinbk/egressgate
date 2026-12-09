@@ -155,6 +155,149 @@ function build(t, cls, best, hasOwnFile) {
   return decision;
 }
 
+// ---------------------------------------------------------------- проверка маршрутов
+//
+// Специфичность считается по длине совпавшего текста. Шаблон вида «.*» совпадает
+// со всем, значит забирает всё сообщение и выигрывает у любого точного маршрута.
+// Такой маршрут виден только по последствиям: задача ушла не туда, а причина
+// не в тексте, а в шаблоне. Поэтому маршруты проверяются заранее.
+
+// Пробы: короткие типичные тексты задач. Нужны, чтобы увидеть перекрытие,
+// когда два маршрута одинаково точно претендуют на один и тот же текст.
+const PROBES = [
+  'сделай смету по акту',
+  'проверь почту',
+  'объясни, как устроен шлюз',
+  'напечатай деталь на 3D',
+  'посчитай цену материала',
+  'заведи счётчик в пульсаре',
+  'проверь сеть и vpn',
+  'поставь задачу на срок',
+];
+
+function compile(route) {
+  try { return new RegExp(String((route && route.pattern) || ''), 'i'); } catch (e) { return null; }
+}
+
+// сколько символов в тексте захватил шаблон; -1 — не совпал
+function span(re, text) {
+  const m = re.exec(text);
+  return m ? m[0].length : -1;
+}
+
+// problems — так работать нельзя (выход 1), warnings — повод посмотреть глазами
+function validate(list) {
+  const problems = [];
+  const warnings = [];
+  const rows = Array.isArray(list) ? list : loadRoutes();
+  const ids = new Map();
+  const patterns = new Map();
+  const compiled = [];
+
+  for (const r of rows) {
+    const id = String(r.id || '(без id)');
+    const pattern = String(r.pattern || '');
+    if (!pattern) {
+      problems.push({ code: 'empty-pattern', id, message: 'пустой шаблон: маршрут никогда не сработает' });
+      continue;
+    }
+    const re = compile(r);
+    if (!re) {
+      problems.push({ code: 'bad-regex', id, message: 'не регулярное выражение: ' + pattern });
+      continue;
+    }
+    if (ids.has(id)) problems.push({ code: 'dup-id', id, message: 'id уже занят другим маршрутом' });
+    ids.set(id, id);
+    if (patterns.has(pattern)) problems.push({ code: 'dup-pattern', id, message: 'такой шаблон уже есть у ' + patterns.get(pattern) });
+    patterns.set(pattern, id);
+    if (!String(r.skill || '')) warnings.push({ code: 'no-skill', id, message: 'нет навыка: маршрут сработает, а вести задачу нечем' });
+    if (re.test('')) problems.push({ code: 'matches-empty', id, message: 'шаблон совпадает с пустой строкой: подойдёт к любому тексту и по длине совпадения перебьёт точные' });
+    if (PROBES.every((p) => re.test(p))) problems.push({ code: 'matches-all', id, message: 'шаблон подходит ко всем пробам: он не различает задачи, а забирает их все' });
+    if (pattern.startsWith('.*') || pattern.endsWith('.*')) {
+      warnings.push({ code: 'greedy-edge', id, message: 'шаблон начинается или кончается на .*: он захватывает весь текст и выигрывает у точных' });
+    }
+    compiled.push({ id, re });
+  }
+
+  // одинаково точные претенденты на один текст: выбор решит id, а не смысл
+  for (const probe of PROBES) {
+    const hits = compiled.map((c) => ({ id: c.id, score: span(c.re, probe) })).filter((h) => h.score >= 0);
+    if (!hits.length) continue;
+    const top = Math.max(...hits.map((h) => h.score));
+    const winners = hits.filter((h) => h.score === top);
+    if (winners.length > 1) {
+      warnings.push({ code: 'tie', id: winners.map((w) => w.id).join(' / '), message: 'на «' + probe + '» одинаковая специфичность (' + top + ' симв) — решит id' });
+    }
+  }
+
+  // маршрут, который на всех пробах проигрывает одному и тому же другому.
+  // Одной пробы мало: совпадение на одном примере — это ещё не смерть маршрута.
+  for (const a of compiled) {
+    const mine = PROBES.filter((p) => span(a.re, p) >= 0);
+    if (mine.length < 2) continue;
+    const killer = compiled.find((b) => b.id !== a.id && mine.every((p) => span(b.re, p) > span(a.re, p)));
+    if (killer) warnings.push({ code: 'dominated', id: a.id, message: 'на всех пробах его перебивает ' + killer.id + ': для этих текстов маршрут мёртв' });
+  }
+
+  return { problems, warnings, checked: compiled.length };
+}
+
+// объяснение выбора: кто претендовал, кто победил и почему
+function explain(text) {
+  const task = String(text || '');
+  const t = task.toLowerCase();
+  const rows = [];
+  for (const r of loadRoutes()) {
+    const re = compile(r);
+    if (!re) continue;
+    const m = re.exec(t);
+    if (!m) continue;
+    rows.push({
+      id: String(r.id || ''),
+      pattern: String(r.pattern || ''),
+      skill: String(r.skill || ''),
+      matched: m[0],
+      score: m[0].length,
+      source: r.fromFile ? 'data/routes.json' : 'builtin',
+    });
+  }
+  const byScore = (a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const own = rows.filter((r) => r.source === 'data/routes.json').sort(byScore);
+  const builtin = rows.filter((r) => r.source === 'builtin').sort(byScore);
+  const winner = own[0] || builtin[0] || null;
+
+  let reason = 'ни один шаблон не подошёл: поток берётся из классификатора';
+  if (winner) {
+    const same = (winner.source === 'data/routes.json' ? own : builtin).filter((r) => r.id !== winner.id && r.score === winner.score);
+    if (same.length) reason = 'равная специфичность (' + winner.score + ' симв) — решает id маршрута';
+    else reason = 'самое длинное совпадение: «' + winner.matched + '» (' + winner.score + ' симв)';
+    if (own.length && builtin.length && builtin[0].score > own[0].score) {
+      reason += '; встроенный ' + builtin[0].id + ' захватил больше, но свой маршрут приоритетнее';
+    }
+  }
+
+  return { task, chosen: winner ? winner.id : '', reason, candidates: rows.sort(byScore) };
+}
+
+function printValidate(v) {
+  console.log('проверено маршрутов: ' + v.checked);
+  if (!v.problems.length && !v.warnings.length) console.log('  чисто: широких шаблонов и перекрытий нет');
+  for (const p of v.problems) console.log('  ✗ [' + p.code + '] ' + p.id + ' — ' + p.message);
+  for (const w of v.warnings) console.log('  · [' + w.code + '] ' + w.id + ' — ' + w.message);
+  if (v.problems.length) console.log('\nнельзя работать: проблем ' + v.problems.length + ', предупреждений ' + v.warnings.length);
+  else if (v.warnings.length) console.log('\nработать можно: предупреждений ' + v.warnings.length + ' — это повод посмотреть глазами');
+}
+
+function printExplain(e) {
+  console.log('задача: ' + e.task);
+  console.log('выбран: ' + (e.chosen || '— (ни один шаблон не подошёл)'));
+  if (e.chosen) console.log('почему: ' + e.reason);
+  if (e.candidates.length > 1) {
+    console.log('претендовали:');
+    for (const c of e.candidates) console.log('  ' + (c.id === e.chosen ? '→ ' : '  ') + c.id + ' · «' + c.matched + '» ' + c.score + ' симв · ' + c.source);
+  }
+}
+
 function printHuman(d) {
   console.log('задача:  ' + (d.task || ''));
   console.log('поток:   ' + d.stream.toUpperCase() + '  (' + d.why + ')');
@@ -163,10 +306,26 @@ function printHuman(d) {
   console.log('проверки: ' + (d.checks.join(', ') || '—'));
 }
 
-module.exports = { decide, classify, loadRoutes, VERSION };
+module.exports = { decide, classify, loadRoutes, validate, explain, PROBES, printValidate, printExplain, VERSION };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
+  const json = args.includes('--json');
+  const rest = args.filter((a) => a !== '--json');
+  if (rest[0] === 'check') {
+    const v = validate(loadRoutes());
+    if (json) console.log(JSON.stringify(v, null, 1));
+    else printValidate(v);
+    process.exit(v.problems.length ? 1 : 0);
+  }
+  if (rest[0] === 'explain') {
+    const task = rest.slice(1).join(' ').trim();
+    if (!task) { console.log('нужно: router.js explain "<текст задачи>"'); process.exit(2); }
+    const e = explain(task);
+    if (json) console.log(JSON.stringify(e, null, 1));
+    else printExplain(e);
+    process.exit(0);
+  }
   if (args.includes('--json')) {
     const task = args.filter((a) => a !== '--json').join(' ').trim();
     if (!task) { console.log(JSON.stringify({ error: 'нужен текст задачи' })); process.exit(2); }
@@ -180,7 +339,7 @@ if (require.main === module) {
     process.exit(0);
   }
   const task = args.join(' ').trim();
-  if (!task) { console.log('нужно: router.js "<текст задачи>" | --json | list'); process.exit(2); }
+  if (!task) { console.log('нужно: router.js "<текст задачи>" | --json | list | check | explain "<текст>"'); process.exit(2); }
   const d = decide(task);
   d.task = task;
   printHuman(d);
