@@ -29,11 +29,8 @@ const FORBIDDEN = [
   { name: 'ключ API', re: /sk-[A-Za-z0-9]{20,}/ },
 ];
 
-// что не считаем утечкой: сам чек-лист и его тесты содержат образцы регулярок
-const SKIP = new Set([
-  path.join('tools', 'leak_check.js'),
-  path.join('tests', 'privacy.js'),
-]);
+// что не считаем утечкой: сам чек-лист и его тест содержат образцы регулярок
+const SKIP = new Set(['tools/leak_check.js', 'tests/privacy.js']);
 
 function files() {
   let list = [];
@@ -51,7 +48,9 @@ function files() {
     };
     walk(ROOT);
   }
-  return list.filter((f) => !SKIP.has(f) && !f.startsWith('data/') && !f.startsWith('certs/'));
+  return list
+    .map((f) => f.replace(/\\/g, '/'))
+    .filter((f) => !SKIP.has(f) && !f.startsWith('data/') && !f.startsWith('certs/'));
 }
 
 function main() {
