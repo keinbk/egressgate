@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.21.1] — 2026-12-09
+
+### Добавлено
+
+- README (оба языка): раздел «Принципы» — пять правил, на которых держится проект:
+  маршрутизация по последствиям, срок вместо «мы помним», сервис аренды как регистратура,
+  сертификат или отказ, доказательство вместо доверия.
+- README (оба языка): таблица всех 32 инструментов с одной строкой описания — раньше часть
+  (метки, префильтр, лимиты, демо, проверка утечек) в документации не упоминалась.
+
+### Проверено
+
+- синтаксис всех инструментов и тестов: ошибок 0
+- двадцать один набор тестов: все проходят (217 проверок)
+- проверка утечек: 71 файл, внутренних данных нет
+- гигиена: мусора в корне нет, неотслеживаемых файлов нет
+- ссылки в документации открываются (200)
+
 ## [0.21.0] — 2026-12-09
 
 ### Добавлено
@@ -449,7 +467,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/keinbk/egressgate/releases/tag/v0.21.1
 [0.21.0]: https://github.com/keinbk/egressgate/releases/tag/v0.21.0
 [0.20.1]: https://github.com/keinbk/egressgate/releases/tag/v0.20.1
 [0.20.0]: https://github.com/keinbk/egressgate/releases/tag/v0.20.0

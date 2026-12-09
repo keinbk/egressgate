@@ -53,6 +53,95 @@ code 9   the control service is unreachable — work locally, release nothing
 code 10  an estimate without the estimator's signature
 ```
 
+## Principles
+
+Five rules everything else rests on.
+
+### 1. Routing: decide what the task is before doing it
+
+Input is classified by consequences, not by topic:
+
+```
+tcp   important: estimates, money, deletion, configuration. No certificate, no release
+udp   reasoning, drafts. No certificate needed
+icmp  "ok", "got it" — a short reply without checks
+```
+
+A route answers "how to run this", not "which model": stream, skill, skill address, required
+checks. Routes are data (`data/routes.json`), edited without touching code.
+
+```
+node tools/route.js "make an estimate from the act"
+→ stream TCP · skill estimate-flow (10.2.0.1/16) · checks: check-estimate
+→ order: do → certify → send
+```
+
+A wrong route is a defect: fix the table, do not work around the rule.
+
+### 2. Rule validity: an expiry instead of "we remember"
+
+Every rule has a lifetime. Renewal is a check, not a click:
+
+```
+used within a week     72 hours
+rare                   +24 hours per idle week, at most 720 h
+idle 1000+ hours       review: is the rule needed at all
+/32                    permanent — never expires
+```
+
+Renewal verifies the rule text is not empty and the files it references exist. It does not
+pass — the rule goes to a report instead of being renewed silently.
+
+**Expiry deletes nothing.** A human decides.
+
+### 3. Lease service: who watches the clocks
+
+A separate process on the owner's machine. Not a brain, a registry desk:
+
+```
+GET  /api/health    alive, how many participants
+GET  /api/nonce     a string to sign (2 minutes)
+POST /api/lease     a 72 h lease by signature, rights from the role
+GET  /api/rules     a signed rule bundle with an expiry
+POST /api/presence  work time marks (start/stop)
+POST /api/relay     a message to the owner
+```
+
+How it works:
+
+```
+signature, not password   the worker signs a nonce with their own key
+rights from the role      the role changed — rights change on renewal
+everything expires        lease, rules and bundle all carry a deadline
+revocation wins           a revoked identity cannot renew or rotate
+no service — local only   keep working on your files, release nothing (code 9)
+```
+
+That is the "DHCP": id → role → key → lease → check → revocation.
+
+### 4. Release: a certificate or a refusal
+
+```
+certify   hash, checks, signature, 24 h TTL
+send      compare hash and signature, then release
+```
+
+Refusals always carry a reason: 4 no certificate · 5 expired or file changed · 6 signature
+mismatch · 7 approval required · 9 local-only mode · 10 estimate without the estimator.
+
+Approvals for dangerous actions are **exact** and **single-use**.
+
+### 5. Evidence, not trust
+
+```
+certificate   signed by the system key, bound to the file hash
+identity      signed by the system, carries rights and an expiry
+estimate sig  signed by a participant with sign:estimates, over the hash
+sealed box    encryption to the recipient plus the sender's signature
+registry      append-only, verifies hash and certificate signature
+logs          who released what, when — visible without trusting the agent
+```
+
 ## What you get
 
 ```
@@ -225,6 +314,43 @@ bus.js       send      2 unknown recipient
              broadcast 6 rate limit · 7 need approval
 anycast.js             0 model chosen · 3 queue (device unavailable or too hot)
 ```
+
+## All tools
+
+| инструмент | что делает |
+|---|---|
+| `tools/addresses.js` | addresses for rules, skills and documents (10.1/10.2/10.3) |
+| `tools/anycast.js` | pick a model by device state: hot — wait, warm — smaller |
+| `tools/audit_danger.js` | static audit: where code deletes or runs without a guard |
+| `tools/bump.js` | version, CHANGELOG, commit and tag in one step |
+| `tools/bus.js` | event bus: unicast, multicast, broadcast, dedup |
+| `tools/bus_echo.js` | example subscriber |
+| `tools/control.js` | lease service client: status, mode, lease, rules, presence |
+| `tools/control_server.js` | lease service: health, nonce, lease, rules, presence, relay |
+| `tools/demo.js` | short demo of the whole path |
+| `tools/exec.js` | the only path for dangerous commands, with a deny list |
+| `tools/firewall.js` | TCP/UDP/ICMP classification, certificates, the gate |
+| `tools/identity.js` | identities: keys, lease, renewal, rotation, revocation |
+| `tools/keys.js` | system key: create, show fingerprint |
+| `tools/labels.js` | labels: money, urgent, external, act, meters… |
+| `tools/leak_check.js` | check that no internal data leaked into the project |
+| `tools/mcp.js` | MCP server: certify, gate, seal, identity for any agent |
+| `tools/memory.js` | index over docs and code, word search |
+| `tools/ports.js` | channels: mail, telegram, file, webhook and their handlers |
+| `tools/prefilter.js` | raw input checks: type, size, spam, duplicate hash |
+| `tools/qos.js` | task queue: overdue → priority → due |
+| `tools/rate.js` | window rate limits |
+| `tools/registry.js` | artifact registry, append-only, verifies signatures |
+| `tools/roles.js` | roles: rights live in the role, not in the person |
+| `tools/route.js` | task route: stream, skill, address, checks |
+| `tools/rule_leases.js` | rule leases: 72 hours, renew after checks |
+| `tools/rules_audit.js` | rule registry audit: tags, short texts, duplicates, broken refs |
+| `tools/seal.js` | sealed envelope: encrypt to recipient, sign as sender |
+| `tools/setup_employee.js` | worker onboarding: keys, code, lease, MCP snippet |
+| `tools/sign.js` | estimate signature by a participant with sign:estimates |
+| `tools/start_agent.js` | launch the agent and mark work time automatically |
+| `tools/tls.js` | self-signed certificate for the HTTPS service |
+| `tools/walkthrough.js` | end-to-end path on a real file with exit codes |
 
 ## Tests
 
