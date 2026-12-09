@@ -1,0 +1,283 @@
+// Сборка контекста задачи: правила, знания и навык под конкретный маршрут.
+//
+//   node tools/context.js assemble "сделай смету по акту"
+//   node tools/context.js show <snapshot-id>
+//   node tools/context.js list
+//
+// Что делает:
+//   1. находит маршрут по тексту задачи (поток, навык, адрес, проверки);
+//   2. собирает правила по теме маршрута, отбрасывает отменённые и просроченные;
+//   3. собирает знания (документы) с проверенным сроком и версией;
+//   4. разрешает конфликты по фиксированной иерархии и пишет, кто победил;
+//   5. сохраняет неизменяемый снимок: что именно попало в контекст, с хешами.
+//
+// Иерархия (младший уровень не отменяет запрет старшего):
+//   1  глобальные запреты безопасности   маска /32
+//   2  обязательные правила организации  маска /24
+//   3  правила объекта или проекта       маска /16
+//   5  справочные знания                маска /8
+//
+// Снимок нужен для доказательства: «смета собрана на этих правилах и этих версиях
+// документов, вот их хеши». Если через месяц правило поменяли, снимок это покажет.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const RULES = path.join(DATA, 'rules.json');
+const LEASES = path.join(DATA, 'rule_leases.json');
+const KNOWLEDGE = path.join(DATA, 'knowledge.json');
+const ROUTES = path.join(DATA, 'routes.json');
+const SNAP_DIR = path.join(DATA, 'context');
+
+const DENY = /(^|\s)(нельзя|запрещ|запрет|never|deny|forbid)/i;
+const ALLOW = /(^|\s)(можно|разреш|allow|may)/i;
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function load(file, def) {
+  try {
+    const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return d == null ? def : d;
+  } catch (e) {
+    return def;
+  }
+}
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function cancelled(rule) {
+  const t = String(rule.text || '').replace(/^\*+/, '').trim().toUpperCase();
+  return t.startsWith('ОТМЕНЕНО') || t.startsWith('CANCELLED');
+}
+
+function level(mask) {
+  const m = Number(mask);
+  if (m === 32) return 1;
+  if (m === 24) return 2;
+  if (m === 16) return 3;
+  return 5;
+}
+
+function classify(text) {
+  // последствия важнее формы: короткая команда удаления — это не «просто реплика»
+  const t = String(text || '').toLowerCase();
+  const danger = ['удали', 'снеси', 'удал', 'rm -rf', 'drop ', 'format ', 'отключ', 'сброс', 'delete', 'wipe'];
+  if (danger.some((w) => t.includes(w))) return { stream: 'tcp', why: 'последствия: удаление или отключение' };
+  const important = ['смет', 'акт', 'деньг', 'цен', 'оплат', 'счёт', 'счет', 'договор', 'отправ', 'деплой', 'deploy'];
+  if (important.some((w) => t.includes(w))) return { stream: 'tcp', why: 'последствия: деньги или документ' };
+  if (t.trim().length <= 20) return { stream: 'icmp', why: 'короткая реплика' };
+  return { stream: 'udp', why: 'нет признаков важного' };
+}
+
+function findRoute(text) {
+  const routes = load(ROUTES, []);
+  const t = String(text || '').toLowerCase();
+  let best = null;
+  for (const r of routes) {
+    try {
+      if (new RegExp(r.pattern, 'i').test(t)) {
+        if (!best || String(r.pattern).length > String(best.pattern).length) best = r;
+      }
+    } catch (e) {}
+  }
+  return best;
+}
+
+// правила по теме маршрута: отменённые и просроченные не берём
+function collectRules(route) {
+  const rules = load(RULES, []);
+  const leases = load(LEASES, {});
+  const tag = route && route.tag ? String(route.tag).toLowerCase() : '';
+  const skill = route && route.skill ? String(route.skill).toLowerCase() : '';
+  const out = [];
+  const dropped = [];
+  for (const r of rules) {
+    const text = String(r.text || '');
+    const matches = !tag && !skill ? true
+      : (tag && String(r.tag || '').toLowerCase() === tag)
+        || (skill && text.toLowerCase().includes(skill))
+        || /глобальн|безопасн|safety/i.test(String(r.tag || ''));
+    if (!matches) continue;
+    if (cancelled(r)) { dropped.push({ id: r.id, why: 'отменено' }); continue; }
+    const lease = leases[r.id];
+    if (lease && !lease.permanent && lease.expires && new Date(lease.expires) < new Date()) {
+      dropped.push({ id: r.id, why: 'аренда истекла' });
+      continue;
+    }
+    out.push({ id: r.id, text, mask: r.mask, tag: r.tag || '', lvl: level(r.mask), sha: sha256(text) });
+  }
+  out.sort((a, b) => a.lvl - b.lvl || String(a.id).localeCompare(String(b.id)));
+  return { rules: out, dropped };
+}
+
+// знания: только проверенные и не просроченные
+function collectKnowledge(route) {
+  const items = load(KNOWLEDGE, []);
+  const tag = route && route.tag ? String(route.tag).toLowerCase() : '';
+  const out = [];
+  const dropped = [];
+  for (const k of items) {
+    const tags = (k.tags || []).map((x) => String(x).toLowerCase());
+    const matches = !tag || tags.includes(tag) || tags.includes('общее');
+    if (!matches) continue;
+    if (k.trust && String(k.trust) !== 'verified') { dropped.push({ id: k.id, why: 'не проверено' }); continue; }
+    if (k.valid_until && String(k.valid_until) < today()) { dropped.push({ id: k.id, why: 'срок истёк ' + k.valid_until }); continue; }
+    out.push({ id: k.id, title: k.title, version: k.version || '1', source: k.source || '', owner: k.owner || '', valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')) });
+  }
+  return { knowledge: out, dropped };
+}
+
+// конфликты: запрет старшего уровня не отменяется разрешением младшего
+function resolveConflicts(rules) {
+  const findings = [];
+  for (let i = 0; i < rules.length; i++) {
+    for (let j = i + 1; j < rules.length; j++) {
+      const a = rules[i];
+      const b = rules[j];
+      const aDeny = DENY.test(a.text);
+      const bDeny = DENY.test(b.text);
+      const aAllow = ALLOW.test(a.text);
+      const bAllow = ALLOW.test(b.text);
+      if (aDeny && bAllow && a.lvl < b.lvl) {
+        findings.push({ winner: a.id, loser: b.id, why: 'запрет уровня ' + a.lvl + ' сильнее разрешения уровня ' + b.lvl });
+      } else if (bDeny && aAllow && b.lvl < a.lvl) {
+        findings.push({ winner: b.id, loser: a.id, why: 'запрет уровня ' + b.lvl + ' сильнее разрешения уровня ' + a.lvl });
+      }
+    }
+  }
+  return findings;
+}
+
+function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped) {
+  const lines = [];
+  lines.push('# Контекст задачи');
+  lines.push('');
+  lines.push('Задача: ' + task);
+  lines.push('Поток: ' + cls.stream.toUpperCase() + ' (' + cls.why + ')');
+  lines.push('Маршрут: ' + (route ? route.pattern + ' → ' + route.skill + (route.address ? ' (' + route.address + ')' : '') : 'не найден'));
+  lines.push('');
+  if (rules.length) {
+    lines.push('## Правила (обязательны)');
+    lines.push('');
+    for (const r of rules) {
+      lines.push('- [' + r.id + ' · уровень ' + r.lvl + '] ' + r.text + (r.tag ? '  _(' + r.tag + ')_' : ''));
+    }
+    lines.push('');
+  }
+  if (knowledge.length) {
+    lines.push('## Знания (проверенные версии)');
+    lines.push('');
+    for (const k of knowledge) {
+      lines.push('- ' + k.title + ' · версия ' + k.version + (k.valid_until ? ' · актуально до ' + k.valid_until : '') + (k.source ? ' · источник: ' + k.source : ''));
+    }
+    lines.push('');
+  }
+  if (route && (route.checks || []).length) {
+    lines.push('## Проверки перед выпуском');
+    lines.push('');
+    for (const c of route.checks) lines.push('- ' + c);
+    lines.push('');
+  }
+  if (conflicts.length) {
+    lines.push('## Конфликты');
+    lines.push('');
+    for (const c of conflicts) lines.push('- победило ' + c.winner + ', отклонено ' + c.loser + ' — ' + c.why);
+    lines.push('');
+  }
+  if (dropped.length) {
+    lines.push('## Не включено');
+    lines.push('');
+    for (const d of dropped) lines.push('- ' + d.id + ' — ' + d.why);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function cmdAssemble() {
+  const task = process.argv.slice(3).filter((a) => !a.startsWith('--')).join(' ').trim();
+  if (!task) {
+    console.log('нужно: context.js assemble "<задача>"');
+    return 2;
+  }
+  const cls = classify(task);
+  const route = findRoute(task);
+  const { rules, dropped: droppedRules } = collectRules(route);
+  const { knowledge, dropped: droppedKnowledge } = collectKnowledge(route);
+  const conflicts = resolveConflicts(rules);
+  const dropped = [...droppedRules, ...droppedKnowledge];
+
+  const body = packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped);
+  const snapshot = {
+    id: 'ctx-' + Date.now(),
+    at: new Date().toISOString(),
+    task,
+    stream: cls.stream,
+    route: route ? { pattern: route.pattern, skill: route.skill, address: route.address || '', checks: route.checks || [] } : null,
+    rules: rules.map((r) => ({ id: r.id, level: r.lvl, sha256: r.sha })),
+    knowledge: knowledge.map((k) => ({ id: k.id, version: k.version, sha256: k.sha })),
+    conflicts,
+    dropped,
+    context_sha256: sha256(body),
+  };
+  fs.mkdirSync(SNAP_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SNAP_DIR, snapshot.id + '.json'), JSON.stringify(snapshot, null, 1), 'utf8');
+  fs.writeFileSync(path.join(SNAP_DIR, 'latest.json'), JSON.stringify(snapshot, null, 1), 'utf8');
+
+  console.log(body);
+  console.log('');
+  console.log('---');
+  console.log('снимок: ' + path.relative(ROOT, path.join(SNAP_DIR, snapshot.id + '.json')));
+  console.log('хеш контекста: ' + snapshot.context_sha256.slice(0, 16) + '… · правил ' + rules.length + ' · знаний ' + knowledge.length + ' · конфликтов ' + conflicts.length);
+  return 0;
+}
+
+function cmdShow() {
+  const id = process.argv[3] || 'latest';
+  const file = path.join(SNAP_DIR, id + '.json');
+  if (!fs.existsSync(file)) { console.log('нет снимка: ' + id); return 2; }
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  console.log('снимок:   ' + s.id);
+  console.log('когда:    ' + String(s.at).slice(0, 16).replace('T', ' '));
+  console.log('задача:   ' + s.task);
+  console.log('поток:    ' + s.stream.toUpperCase());
+  console.log('маршрут:  ' + (s.route ? s.route.skill + (s.route.address ? ' (' + s.route.address + ')' : '') : 'нет'));
+  console.log('правила:  ' + (s.rules.map((r) => r.id + '/L' + r.level).join(', ') || '—'));
+  console.log('знания:   ' + (s.knowledge.map((k) => k.id + ' v' + k.version).join(', ') || '—'));
+  console.log('конфликты: ' + (s.conflicts.map((c) => c.winner + '>' + c.loser).join(', ') || 'нет'));
+  console.log('хеш:      ' + s.context_sha256);
+  return 0;
+}
+
+function cmdList() {
+  if (!fs.existsSync(SNAP_DIR)) { console.log('снимков нет'); return 0; }
+  const files = fs.readdirSync(SNAP_DIR).filter((f) => f.endsWith('.json') && f !== 'latest.json');
+  if (!files.length) { console.log('снимков нет'); return 0; }
+  console.log('снимков: ' + files.length);
+  for (const f of files.slice(-15)) {
+    const s = JSON.parse(fs.readFileSync(path.join(SNAP_DIR, f), 'utf8'));
+    console.log('  ' + String(s.at).slice(0, 16).replace('T', ' ') + '  ' + String(s.task).slice(0, 40).padEnd(42) + 'правил ' + s.rules.length + ' · знаний ' + s.knowledge.length);
+  }
+  return 0;
+}
+
+module.exports = { classify, findRoute, collectRules, collectKnowledge, resolveConflicts, level };
+
+const cmd = (process.argv[2] || '').toLowerCase();
+let code = 2;
+if (cmd === 'assemble') code = cmdAssemble();
+else if (cmd === 'show') code = cmdShow();
+else if (cmd === 'list') code = cmdList();
+else console.log('команды: assemble "<задача>" | show [id] | list');
+process.exit(code);
