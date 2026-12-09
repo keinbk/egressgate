@@ -75,7 +75,13 @@ function main() {
       console.log('нужно: add <порт> --handler x --route y');
       return 2;
     }
-    cfg[name] = { handler: arg('--handler', 'acts'), route: arg('--route', 'акты'), note: arg('--note', '') };
+    cfg[name] = {
+      handler: arg('--handler', 'acts'),
+      route: arg('--route', 'акты'),
+      note: arg('--note', ''),
+      // команда обработчика: без неё dispatch только показывает выбор
+      run: arg('--run', ''),
+    };
     save(cfg);
     console.log('порт добавлен: ' + name);
     return 0;
@@ -139,6 +145,28 @@ function main() {
       file: file ? path.basename(file) : '', text: text.slice(0, 120),
     };
     fs.appendFileSync(LOG, JSON.stringify(rec) + '\n', 'utf8');
+
+    // обработчик запускается по-настоящему, если в порте задана команда (--run)
+    const dry = process.argv.includes('--dry');
+    if (port.run) {
+      if (dry) {
+        console.log('обработчик: ' + port.run + '  (--dry, не запускаю)');
+      } else {
+        try {
+          const out = execFileSync('cmd.exe', ['/c', port.run], {
+            cwd: ROOT, encoding: 'utf8', timeout: 300000,
+            env: { ...process.env, PORT_NAME: name, PORT_TEXT: text, PORT_FILE: file || '' },
+          });
+          rec.handler_exit = 0;
+          fs.appendFileSync(LOG, JSON.stringify({ at: rec.at, port: name, handler: port.handler, exit: 0, out: String(out || '').slice(0, 200) }) + '\n', 'utf8');
+          console.log('обработчик: выполнен, код 0');
+        } catch (e) {
+          rec.handler_exit = e.status == null ? 1 : e.status;
+          fs.appendFileSync(LOG, JSON.stringify({ at: rec.at, port: name, handler: port.handler, exit: rec.handler_exit, err: String(e.stderr || e.message || '').slice(0, 200) }) + '\n', 'utf8');
+          console.log('обработчик: ошибка, код ' + rec.handler_exit);
+        }
+      }
+    }
 
     console.log('порт:      ' + name + ' → ' + port.handler);
     console.log('маршрут:   ' + port.route);

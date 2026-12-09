@@ -1,0 +1,89 @@
+// Один маршрутизатор: route, context и firewall должны получать один ответ.
+//
+//   node tests/router.js
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const results = [];
+
+function run(args, env) {
+  try {
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, env: { ...process.env, ...(env || {}) } });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+
+function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+const router = require(path.join(ROOT, 'tools', 'router.js'));
+
+// 1. базовое решение
+{
+  const d = router.decide('сделай смету по акту 213-Н');
+  check('маршрут найден', d.matched && d.id === 'estimate', d.id || 'не найден');
+  check('поток и навык на месте', d.stream === 'tcp' && d.skill === 'smeta-po-aktu', d.stream + ' · ' + d.skill);
+  check('проверки переданы', (d.checks || []).includes('smeta_check'), (d.checks || []).join(', '));
+  check('есть версия маршрута', Number.isInteger(d.version) && d.version >= 1, 'v' + d.version);
+}
+
+// 2. последствия важнее формы
+{
+  const del = router.decide('удали бэкап');
+  check('короткое удаление — TCP', del.cls === 'tcp' && del.stream === 'tcp', del.cls);
+  const draft = router.decide('напиши черновик письма');
+  check('черновик — UDP', draft.stream === 'udp', draft.stream);
+}
+
+// 3. детерминированность и специфичность
+{
+  const a = router.decide('пробная задача по смете');
+  const b = router.decide('пробная задача по смете');
+  check('два вызова — один ответ', a.id === b.id && a.skill === b.skill, a.id);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-router-'));
+  fs.writeFileSync(path.join(tmp, 'routes.json'), JSON.stringify([
+    { id: 'short', pattern: 'смет', skill: 'short-skill', stream: 'tcp', tag: 'estimates', checks: ['a'] },
+    { id: 'long', pattern: 'смету по акту', skill: 'long-skill', stream: 'tcp', tag: 'estimates', checks: ['b'] },
+  ], null, 1), 'utf8');
+  const r1 = run(['-e', `process.env.EGRESSGATE_DATA=${JSON.stringify(tmp)}; const r=require('./tools/router.js'); console.log(JSON.stringify(r.decide('сделай смету по акту 5')));`]);
+  let d1 = {};
+  try { d1 = JSON.parse(r1.out.split('\n').pop()); } catch (e) {}
+  check('выигрывает более точный шаблон', d1.id === 'long', d1.id || 'нет');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// 4. три потребителя получают одно и то же
+{
+  const task = 'сделай смету по акту 213-Н';
+  const viaRoute = run([path.join('tools', 'route.js'), task]);
+  const viaRouter = run([path.join('tools', 'router.js'), '--json', task]);
+  let rid = '';
+  try { rid = JSON.parse(viaRouter.out).id; } catch (e) {}
+  check('route.js и router.js дают один маршрут', viaRoute.out.includes('smeta-po-aktu') && rid === 'estimate', rid);
+
+  const ctx = run([path.join('tools', 'context.js'), 'assemble', task]);
+  check('context.js берёт тот же навык', ctx.out.includes('smeta-po-aktu'), 'совпало');
+
+  const fw = run([path.join('tools', 'firewall.js'), 'route', task]);
+  check('firewall.js берёт тот же маршрут', fw.out.includes('estimate') && fw.out.includes('smeta-po-aktu'), 'совпало');
+}
+
+// 5. нет маршрута — честный ответ, а не выдуманный
+{
+  const d = router.decide('посчитай что-нибудь интересное');
+  check('без маршрута skill пустой и matched false', d.matched === false && d.skill === '', 'matched ' + d.matched);
+}
+
+const okAll = results.every(Boolean);
+console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+if (!okAll) process.exit(1);
+console.log('маршрутизация едина: route, context и firewall отвечают одинаково');

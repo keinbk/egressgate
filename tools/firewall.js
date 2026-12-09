@@ -18,26 +18,15 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
+const router = require('./router');
 
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'conntrack.json');
 const CERT_DIR = path.join(ROOT, 'certs');
-const ROUTES = path.join(ROOT, 'routes.json');
 const LOG = path.join(ROOT, 'data', 'firewall_log.jsonl');
 const APPROVALS = path.join(ROOT, 'data', 'approvals.json');
 const APPROVAL_TTL_MIN = 15;
 const CERT_TTL_HOURS = 24;
-
-const DEFAULT_ROUTES = {
-  'смета|смету|кп|коммерческое': { skill: 'smeta-po-aktu', checks: ['smeta_check', 'smeta_act_check'] },
-  'акт|дефектац|замер': { skill: 'raspoznavanie-skanov', checks: ['ручная сверка'] },
-  'задач|срок|напомн': { skill: 'zhurnal-zadach', checks: ['tasks_digest'] },
-  'почт|письм|папк': { skill: 'proverka-pochty', checks: ['mail_digest'] },
-  'счётчик|пульсар|eui|lorawan': { skill: 'zamena-schetchika', checks: ['сверка номеров владельцем'] },
-  'сеть|роутер|микротик|vpn|туннел': { skill: 'set-i-routery', checks: ['obhod_check'] },
-  'печат|3d|stl|слайсер|напечатай': { skill: 'pechat-3d', checks: ['check_stl'] },
-  'цена|поставщик|прайс': { skill: 'ceny-postavshchikov', checks: ['ссылка и дата у каждой цены'] },
-};
 
 function loadState() {
   try {
@@ -50,12 +39,10 @@ function saveState(s) {
   fs.mkdirSync(path.dirname(STATE), { recursive: true });
   fs.writeFileSync(STATE, JSON.stringify(s, null, 1), 'utf8');
 }
-function routes() {
-  try {
-    return JSON.parse(fs.readFileSync(ROUTES, 'utf8'));
-  } catch (e) {
-    return DEFAULT_ROUTES;
-  }
+function routeFor(text) {
+  // один источник маршрутов: tools/router.js (данные — data/routes.json)
+  const d = router.decide(text);
+  return { id: d.id, skill: d.skill, checks: d.checks, address: d.address, stream: d.stream, matched: d.matched };
 }
 function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 16);
@@ -136,39 +123,10 @@ function matchApproval(cmd) {
 
 // --- классификация входящего сообщения -------------------------------
 function classify(text) {
-  const t = String(text || '').toLowerCase();
-  const len = t.length;
-  let cls = 'udp';
-  const why = [];
-
-  const tcpWords = /(важн|срочн|сделай|посчитай|проверь|подготов|отправ|запусти|исправ|настрой|удали|добавь|напечатай|собери|закажи|поменяй|прошей|сравни|сверь|calculate|compute|send|fix|delete|build|create|deploy|check|verify|update|install|remove|write|generate)/i;
-  const udpWords = /(расскажи|объясни|как думаешь|что скажешь|интересно|мнение|поболта|предложи|explain|tell me|what do you think|curious|opinion|describe|why)/i;
-  const icmpWords = /^(ау|привет|ок|да|нет|спасибо|готово|hi|ok|okay|yes|no|thanks|done|\+)\W*$/i;
-
-  if (icmpWords.test(t.trim())) {
-    cls = 'icmp';
-    why.push('служебная реплика');
-  } else if (udpWords.test(t) && len > 200) {
-    cls = 'udp';
-    why.push('просьба про смысл, объём ' + len + ' симв');
-  } else if (tcpWords.test(t) || len > 800) {
-    cls = 'tcp';
-    why.push(tcpWords.test(t) ? 'есть действие с последствиями' : 'большой объём — нужен разбор по шагам');
-  } else {
-    cls = 'udp';
-    why.push('обычный текст без действия');
-  }
-  if (/деньг|₽|руб|смет|счёт|оплат|money|price|cost|invoice|payment|estimate/i.test(t)) {
-    why.push('внутри деньги — подтверждение обязательно');
-    if (cls !== 'tcp') { cls = 'tcp'; why.push('деньги всегда TCP'); }
-  }
-  if (/удал|удали|удалить|снеси|delete|remove|drop|wipe/i.test(t)) {
-    why.push('внутри удаление — нужен явный ответ');
-    if (cls !== 'tcp') { cls = 'tcp'; why.push('удаление всегда TCP'); }
-  }
-  return { cls, why };
+  // один классификатор на проект: tools/router.js
+  const r = router.classify(text);
+  return { cls: r.cls, why: r.why };
 }
-
 // --- таблица соединений ----------------------------------------------
 function find(st, id) {
   return (st.flows || []).find((f) => String(f.id) === String(id));
@@ -256,17 +214,14 @@ if (cmd === 'classify') {
 }
 
 if (cmd === 'route') {
-  const q = rest.join(' ').toLowerCase();
-  const table = routes();
-  for (const [pattern, dst] of Object.entries(table)) {
-    if (new RegExp(pattern, 'i').test(q)) {
-      console.log('маршрут: ' + pattern);
-      console.log('  навык: ' + dst.skill);
-      console.log('  проверки: ' + (dst.checks || []).join(', '));
-      process.exit(0);
-    }
+  const d = routeFor(rest.join(' '));
+  if (!d.matched) {
+    console.log('маршрут не найден — работаю по общим правилам');
+    process.exit(0);
   }
-  console.log('маршрут не найден — работаю по общим правилам');
+  console.log('маршрут: ' + d.id);
+  console.log('  навык: ' + d.skill);
+  console.log('  проверки: ' + (d.checks || []).join(', '));
   process.exit(0);
 }
 
@@ -385,17 +340,10 @@ if (cmd === 'open') {
   st.seq = (st.seq || 0) + 1;
   const id = 'f' + st.seq;
   const cls = classify(task).cls;
-  const table = routes();
-  let dst = null;
-  for (const [pattern, d] of Object.entries(table)) {
-    if (new RegExp(pattern, 'i').test(task)) {
-      dst = { pattern, ...d };
-      break;
-    }
-  }
+  const dst = routeFor(task);
   st.flows.push({
     id, task, cls, state: 'new', opened: now(),
-    skill: dst ? dst.skill : '', required: dst ? dst.checks : [], questions: [],
+    skill: dst && dst.matched ? dst.skill : '', required: dst && dst.matched ? dst.checks : [], questions: [],
   });
   saveState(st);
   console.log('соединение ' + id + ' открыто · тип ' + cls.toUpperCase() + (dst ? ' · маршрут: ' + dst.skill : ''));

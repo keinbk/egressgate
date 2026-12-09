@@ -60,6 +60,20 @@ check('порт отбрасывает мусор на входе', d4.code === 
 const list = run([path.join('tools', 'ports.js'), 'list']);
 check('список портов содержит 5 каналов', /портов: [5-9]/.test(list.out), (list.out.split('\n')[0] || '').trim());
 
+
+// обработчик порта действительно запускается
+{
+  const probe = path.join(ROOT, 'data', '_port_probe.js');
+  fs.writeFileSync(probe, "console.log('порт', process.env.PORT_NAME);\n", 'utf8');
+  run([path.join('tools', 'ports.js'), 'add', 'test:run', '--handler', 'probe', '--run', 'node data/_port_probe.js']);
+  const r = run([path.join('tools', 'ports.js'), 'dispatch', 'test:run', '--text', 'проверка обработчика']);
+  check('обработчик запускается', /обработчик: выполнен, код 0/.test(r.out), 'код 0');
+  const dry = run([path.join('tools', 'ports.js'), 'dispatch', 'test:run', '--text', 'проверка', '--dry']);
+  check('с --dry обработчик не запускается', /--dry, не запускаю/.test(dry.out), 'сухой прогон');
+  run([path.join('tools', 'ports.js'), 'remove', 'test:run']);
+  try { fs.unlinkSync(probe); } catch (e) {}
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);

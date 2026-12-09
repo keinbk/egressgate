@@ -23,13 +23,15 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const signing = require('./lib/signing');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const RULES = path.join(DATA, 'rules.json');
 const LEASES = path.join(DATA, 'rule_leases.json');
 const KNOWLEDGE = path.join(DATA, 'knowledge.json');
-const ROUTES = path.join(DATA, 'routes.json');
+const router = require('./router');
 const SNAP_DIR = path.join(DATA, 'context');
 
 const DENY = /(^|\s)(нельзя|запрещ|запрет|never|deny|forbid)/i;
@@ -51,6 +53,10 @@ function load(file, def) {
 
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
+
+function snapshotId() {
+  return 'ctx-' + new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14) + '-' + crypto.randomBytes(3).toString('hex');
 }
 
 function today() {
@@ -82,28 +88,15 @@ function level(mask) {
 }
 
 function classify(text) {
-  // последствия важнее формы: короткая команда удаления — это не «просто реплика»
-  const t = String(text || '').toLowerCase();
-  const danger = ['удали', 'снеси', 'удал', 'rm -rf', 'drop ', 'format ', 'отключ', 'сброс', 'delete', 'wipe'];
-  if (danger.some((w) => t.includes(w))) return { stream: 'tcp', why: 'последствия: удаление или отключение' };
-  const important = ['смет', 'акт', 'деньг', 'цен', 'оплат', 'счёт', 'счет', 'договор', 'отправ', 'деплой', 'deploy'];
-  if (important.some((w) => t.includes(w))) return { stream: 'tcp', why: 'последствия: деньги или документ' };
-  if (t.trim().length <= 20) return { stream: 'icmp', why: 'короткая реплика' };
-  return { stream: 'udp', why: 'нет признаков важного' };
+  const d = router.decide(text);
+  return { stream: d.cls, why: d.why };
 }
 
 function findRoute(text) {
-  const routes = load(ROUTES, []);
-  const t = String(text || '').toLowerCase();
-  let best = null;
-  for (const r of routes) {
-    try {
-      if (new RegExp(r.pattern, 'i').test(t)) {
-        if (!best || String(r.pattern).length > String(best.pattern).length) best = r;
-      }
-    } catch (e) {}
-  }
-  return best;
+  const d = router.decide(text);
+  if (!d.matched) return null;
+  // тег нужен, чтобы подобрать правила по теме маршрута
+  return { pattern: d.id, id: d.id, skill: d.skill, address: d.address, tag: d.tag || '', checks: d.checks };
 }
 
 // правила по теме маршрута: отменённые и просроченные не берём
@@ -123,9 +116,19 @@ function collectRules(route) {
     if (!matches) continue;
     if (cancelled(r)) { dropped.push({ id: r.id, why: 'отменено' }); continue; }
     const lease = leases[r.id];
-    if (lease && !lease.permanent && lease.expires && new Date(lease.expires) < new Date()) {
-      dropped.push({ id: r.id, why: 'аренда истекла' });
+    if (!lease) {
+      dropped.push({ id: r.id, why: 'нет аренды — карантин (rule_leases.js init)' });
       continue;
+    }
+    if (!lease.permanent) {
+      if (!lease.expires || Number.isNaN(new Date(lease.expires).getTime())) {
+        dropped.push({ id: r.id, why: 'в аренде нет срока — карантин' });
+        continue;
+      }
+      if (new Date(lease.expires) < new Date()) {
+        dropped.push({ id: r.id, why: 'аренда истекла' });
+        continue;
+      }
     }
     out.push({ id: r.id, text, mask: r.mask, tag: r.tag || '', lvl: level(r.mask), sha: sha256(text) });
   }
@@ -143,10 +146,12 @@ function collectKnowledge(route) {
     const tags = (k.tags || []).map((x) => String(x).toLowerCase());
     const matches = !tag || tags.includes(tag) || tags.includes('общее');
     if (!matches) continue;
-    if (k.trust && String(k.trust) !== 'verified') { dropped.push({ id: k.id, why: 'не проверено' }); continue; }
+    // fail-closed: нет статуса — значит не проверено; сомнительное в контекст не идёт
+    if (String(k.trust || '') !== 'verified') { dropped.push({ id: k.id, why: 'не проверено (нет trust=verified)' }); continue; }
     if (k.valid_until && String(k.valid_until) < today()) { dropped.push({ id: k.id, why: 'срок истёк ' + k.valid_until }); continue; }
     // актуальность содержимого: хеш файла-источника должен совпасть с записанным
     // generated: документ собирает инструмент (например, карта структуры) — хеш сверять нечего
+    if (k.source && !k.generated && !k.sha256) { dropped.push({ id: k.id, why: 'нет эталонного хеша' }); continue; }
     if (k.source && !k.generated) {
       const actual = fileSha(k.source);
       if (actual === null) { dropped.push({ id: k.id, why: 'источник не найден: ' + k.source }); continue; }
@@ -178,7 +183,7 @@ function resolveConflicts(rules) {
   return findings;
 }
 
-function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped) {
+function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, excluded) {
   const lines = [];
   lines.push('# Контекст задачи');
   lines.push('');
@@ -208,10 +213,11 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped) {
     for (const c of route.checks) lines.push('- ' + c);
     lines.push('');
   }
-  if (conflicts.length) {
-    lines.push('## Конфликты');
+  if (excluded && excluded.length) {
+    lines.push('## Аудит конфликтов (в контекст не передаётся)');
     lines.push('');
     for (const c of conflicts) lines.push('- победило ' + c.winner + ', отклонено ' + c.loser + ' — ' + c.why);
+    for (const r of excluded) lines.push('- исключено правило ' + r.id + ' (уровень ' + r.lvl + ')');
     lines.push('');
   }
   if (dropped.length) {
@@ -234,21 +240,34 @@ function cmdAssemble() {
   const { rules, dropped: droppedRules } = collectRules(route);
   const { knowledge, dropped: droppedKnowledge } = collectKnowledge(route);
   const conflicts = resolveConflicts(rules);
+  // отклонённые правилом старшего уровня не идут в контекст — только в аудит
+  const losers = new Set(conflicts.map((c) => c.loser));
+  const effective = rules.filter((r) => !losers.has(r.id));
+  const excluded = rules.filter((r) => losers.has(r.id));
   const dropped = [...droppedRules, ...droppedKnowledge];
 
-  const body = packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped);
+  const body = packMarkdown(task, cls, route, effective, knowledge, conflicts, dropped, excluded);
   const snapshot = {
-    id: 'ctx-' + Date.now(),
+    id: snapshotId(),
     at: new Date().toISOString(),
     task,
     stream: cls.stream,
     route: route ? { pattern: route.pattern, skill: route.skill, address: route.address || '', checks: route.checks || [] } : null,
-    rules: rules.map((r) => ({ id: r.id, level: r.lvl, sha256: r.sha })),
+    rules: effective.map((r) => ({ id: r.id, level: r.lvl, sha256: r.sha })),
+    excluded: excluded.map((r) => ({ id: r.id, level: r.lvl, why: 'проиграл конфликт' })),
     knowledge: knowledge.map((k) => ({ id: k.id, version: k.version, sha256: k.sha })),
     conflicts,
     dropped,
     context_sha256: sha256(body),
   };
+  // подпись: снимок нельзя переписать, не сломав подпись
+  const bodyForSign = { ...snapshot };
+  delete bodyForSign.signature;
+  try {
+    snapshot.signature = signing.sign(bodyForSign);
+  } catch (e) {
+    snapshot.signature = '';
+  }
   fs.mkdirSync(SNAP_DIR, { recursive: true });
   fs.writeFileSync(path.join(SNAP_DIR, snapshot.id + '.json'), JSON.stringify(snapshot, null, 1), 'utf8');
   fs.writeFileSync(path.join(SNAP_DIR, 'latest.json'), JSON.stringify(snapshot, null, 1), 'utf8');
@@ -275,6 +294,12 @@ function cmdShow() {
   console.log('знания:   ' + (s.knowledge.map((k) => k.id + ' v' + k.version).join(', ') || '—'));
   console.log('конфликты: ' + (s.conflicts.map((c) => c.winner + '>' + c.loser).join(', ') || 'нет'));
   console.log('хеш:      ' + s.context_sha256);
+  const body = { ...s };
+  const sig = body.signature;
+  delete body.signature;
+  let ok = false;
+  try { ok = Boolean(sig) && signing.verify(body, sig); } catch (e) { ok = false; }
+  console.log('подпись:  ' + (ok ? 'сходится' : 'НЕТ или не сходится — снимок могли переписать'));
   return 0;
 }
 

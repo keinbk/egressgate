@@ -7,13 +7,17 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+const os = require('os');
+// данные только во временном каталоге: рабочую систему тест не трогает
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-ctx-'));
+process.env.EGRESSGATE_DATA = TMP;
+const DATA = TMP;
 const SNAP = path.join(DATA, 'context');
 const results = [];
 
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, env: process.env });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -152,11 +156,53 @@ if (smetaSnap) {
   fs.unlinkSync(gen);
 }
 
+
+// 10. fail-closed: знание без trust и без хеша не проходит
+{
+  write('knowledge.json', [
+    { id: 'K-300', title: 'Без статуса доверия', version: '1', tags: ['estimates'], valid_until: '2099-12-31' },
+    { id: 'K-301', title: 'Источник без хеша', version: '1', source: 'docs/FORMATS.md', trust: 'verified', tags: ['estimates'], valid_until: '2099-12-31' },
+  ]);
+  const r = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('знание без trust не попадает', !/Без статуса доверия/.test(r.out), 'K-300');
+  check('источник без хеша не попадает', !/Источник без хеша/.test(r.out), 'K-301');
+  check('причина названа', /не проверено|нет эталонного хеша/.test(r.out), 'в «Не включено»');
+}
+
+// 11. fail-closed: правило без аренды уходит в карантин
+{
+  write('rules.json', [
+    { id: 'R-400', text: 'НЕЛЬЗЯ что-то делать без аренды', mask: 32, tag: 'estimates' },
+  ]);
+  write('rule_leases.json', {});
+  const r = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('правило без аренды не в контексте', !/R-400 · уровень/.test(r.out), 'R-400');
+  check('сказано про карантин', /нет аренды — карантин/.test(r.out), 'причина есть');
+}
+
+// 12. конфликт: проигравшее правило не передаётся модели
+{
+  write('rules.json', [
+    { id: 'R-500', text: 'НЕЛЬЗЯ завышать цену материала в смете', mask: 32, tag: 'estimates' },
+    { id: 'R-501', text: 'Можно завышать цену материала по желанию', mask: 16, tag: 'estimates' },
+  ]);
+  write('rule_leases.json', {
+    'R-500': { mask: 32, permanent: true },
+    'R-501': { mask: 16, expires: new Date(Date.now() + 72 * 3600e3).toISOString() },
+  });
+  const r = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  const rulesBlock = (r.out.match(/## Правила[\s\S]*?(?=\n## |\n---)/) || [''])[0];
+  check('проигравшее правило не в списке обязательных', !rulesBlock.includes('R-501'), 'R-501 вне контекста');
+  check('аудит конфликта сохранён', /победило R-500, отклонено R-501/.test(r.out), 'видно в аудите');
+}
+
 // уборка
 for (const f of ['rules.json', 'rule_leases.json', 'knowledge.json', 'routes.json']) {
   try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
 }
 try { fs.rmSync(SNAP, { recursive: true, force: true }); } catch (e) {}
+
+try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
 
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
