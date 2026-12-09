@@ -388,8 +388,29 @@ function cmdAdopt() {
   return 0;
 }
 
+
+// Показать код по уже созданным ключам (без перевыпуска)
+function cmdCode() {
+  const pk = path.join(DIR, 'pending.key');
+  if (!fs.existsSync(pk)) {
+    console.log('нет ключей: сначала node tools/identity.js keygen');
+    return 2;
+  }
+  const pub = crypto.createPublicKey(crypto.createPrivateKey(fs.readFileSync(pk, 'utf8')));
+  const ek = path.join(DIR, 'pending.enc.key');
+  const encPub = ek ? crypto.createPublicKey(crypto.createPrivateKey(fs.readFileSync(ek, 'utf8'))) : null;
+  const req = {
+    v: 1,
+    pubkey: String(pub.export({ type: 'spki', format: 'pem' })),
+    enckey: encPub ? String(encPub.export({ type: 'spki', format: 'pem' })) : '',
+    at: new Date().toISOString(),
+  };
+  console.log(Buffer.from(JSON.stringify(req), 'utf8').toString('base64'));
+  return 0;
+}
+
 const cmd = (process.argv[2] || 'list').toLowerCase();
-const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt };
+const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt, code: cmdCode };
 if (!map[cmd]) {
   console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke');
   process.exit(2);
