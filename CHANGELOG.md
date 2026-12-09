@@ -7,6 +7,17 @@
 
 Ничего пока.
 
+## [0.19.1] — 2026-12-09
+
+### Изменено
+
+- README (оба языка) начинается с объяснения простыми словами: аналогия проходной,
+  какую проблему решает, как выглядит в жизни, что вы получаете, чего здесь нет,
+  попробовать за минуту. Раньше первые строки были для тех, кто уже знает, что искать.
+- В русском README убран дубль раздела «Чего здесь нет».
+- В английском README появился раздел Stability со ссылкой на `docs/FORMATS.md`
+  (в русском он уже был).
+
 ## [0.19.0] — 2026-12-09
 
 ### Добавлено
@@ -386,7 +397,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/keinbk/egressgate/releases/tag/v0.19.1
 [0.19.0]: https://github.com/keinbk/egressgate/releases/tag/v0.19.0
 [0.18.0]: https://github.com/keinbk/egressgate/releases/tag/v0.18.0
 [0.17.0]: https://github.com/keinbk/egressgate/releases/tag/v0.17.0
