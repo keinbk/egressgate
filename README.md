@@ -4,7 +4,7 @@
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A signed certificate for every artifact an agent releases.** EgressGate decides whether a
+**A signed certificate for every artifact an agent releases.** Русская версия: [README.ru.md](README.ru.md). EgressGate decides whether a
 result may leave the agent at all, and produces evidence for the decision — not another wrapper
 around an LLM call.
 
