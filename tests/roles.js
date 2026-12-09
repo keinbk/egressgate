@@ -108,6 +108,24 @@ let id = '';
   try { fs.unlinkSync(path.join(DIR, id3 + '.json')); } catch (e) {}
 }
 
+// 8. подключение без передачи приватного ключа: keygen → register → adopt
+let codeId = '';
+{
+  const kg = run([path.join('tools', 'identity.js'), 'keygen']);
+  const code = (kg.out.split('\n').filter((l) => l.length > 100)[0] || '').trim();
+  check('сотрудник создаёт ключи и код', code.length > 100, code.length + ' символов');
+
+  const reg = run([path.join('tools', 'identity.js'), 'register', code, '--name', 'По коду', '--role', 'engineer', '--days', '3']);
+  codeId = (reg.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  check('владелец регистрирует по коду', Boolean(codeId) && /приватный остался у сотрудника/.test(reg.out), 'id ' + codeId);
+
+  const adopt = run([path.join('tools', 'identity.js'), 'adopt', codeId]);
+  check('сотрудник привязывает свои ключи к id', adopt.code === 0 && fs.existsSync(path.join(DIR, codeId + '.key')), 'ключ на месте');
+
+  const show = run([path.join('tools', 'identity.js'), 'show', codeId]);
+  check('удостоверение по коду действует', show.code === 0 && /действует/.test(show.out), 'ok');
+}
+
 // уборка
 for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
 try { fs.unlinkSync(ROLES); } catch (e) {}

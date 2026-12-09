@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.13.0] — 2026-12-09
+
+### Добавлено
+
+- `identity.js keygen` — сотрудник создаёт ключи у себя и получает короткий код
+  (публичные ключи в base64). Приватные не покидают его машину.
+- `identity.js register <код> --name --role` — владелец регистрирует код и выдаёт id,
+  права берутся из роли. Приватного ключа у владельца нет и быть не должно.
+- `identity.js adopt <id>` — сотрудник привязывает свои ключи к выданному id.
+- `control.js url <адрес>` — записать адрес сервиса управления и сразу увидеть режим.
+- `control_server.js` печатает адрес в локальной сети, если слушает `0.0.0.0`.
+- README: подключение по коду и настройка в локальной сети (адрес, брандмауэр, режим).
+
+### Изменено
+
+- `tests/roles.js` — 15 проверок (добавлены keygen, register, adopt).
+- `npm test` прогоняет двенадцать наборов: 121 + 4 = 125 проверок.
+
 ## [0.12.0] — 2026-12-09
 
 ### Добавлено
@@ -226,7 +244,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/keinbk/egressgate/releases/tag/v0.13.0
 [0.12.0]: https://github.com/keinbk/egressgate/releases/tag/v0.12.0
 [0.11.0]: https://github.com/keinbk/egressgate/releases/tag/v0.11.0
 [0.10.0]: https://github.com/keinbk/egressgate/releases/tag/v0.10.0
