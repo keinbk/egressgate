@@ -7,6 +7,27 @@
 
 Ничего пока.
 
+## [0.16.1] — 2026-12-09
+
+### Исправлено
+
+- В репозиторий попадала служебная копия `data_bak/` вместе с тестовым приватным ключом,
+  и мусорный файл `{}`. Удалены из дерева, добавлены в `.gitignore`. Подробности и что
+  делать, если вы клонировали репозиторий раньше, — в `SECURITY.md`.
+- `CHANGELOG`: раздел 0.9.0 был пустым («Ничего пока»), хотя релиз содержал адаптеры
+  LangChain и LlamaIndex. Раздел заполнен, описание релиза на GitHub исправлено.
+
+### Добавлено
+
+- `SECURITY.md` — известные ограничения и случай с тестовым ключом в истории.
+- `README.ru.md` переписан под 0.16.0 (был от 0.7.0): MCP, адаптеры, роли и аренда,
+  сервис управления, локальный режим, подпись смет, учёт времени, раздел стабильности.
+
+### Изменено
+
+- В `README.md` добавлены ссылка на русскую версию и раздел «Stability»: до 1.0 форматы
+  могут меняться.
+
 ## [0.16.0] — 2026-12-09
 
 ### Добавлено
@@ -146,7 +167,16 @@
 
 ## [0.9.0] — 2026-12-09
 
-Ничего пока.
+### Добавлено
+
+- `integrations/langchain/egressgate.js` — адаптер без зависимостей: `asTools()` возвращает
+  описания в форме LangChain `Tool`, `Callback` проверяет результат цепочки и говорит,
+  можно ли выпускать.
+- `integrations/llamaindex/egressgate.py` — то же для Python: `as_llamaindex_tools()`,
+  `certify_file_and_gate()`.
+- `tests/integrations.js` — 10 проверок: форма инструментов, вызовы, обработчик цепочки,
+  пломба, запуск питоновского адаптера.
+- `integrations/README.md` — примеры подключения к LangChain и LlamaIndex.
 
 ## [0.8.0] — 2026-12-09
 
@@ -301,7 +331,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/keinbk/egressgate/releases/tag/v0.16.1
 [0.16.0]: https://github.com/keinbk/egressgate/releases/tag/v0.16.0
 [0.15.0]: https://github.com/keinbk/egressgate/releases/tag/v0.15.0
 [0.14.1]: https://github.com/keinbk/egressgate/releases/tag/v0.14.1

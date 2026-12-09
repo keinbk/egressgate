@@ -6,3 +6,10 @@ certs/*
 *.log
 .DS_Store
 config.local.json
+
+# служебные копии и мусор
+data_bak/
+data_backup/
+*.bak
+{}
+*.tmp
