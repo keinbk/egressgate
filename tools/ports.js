@@ -2,36 +2,58 @@
 // а не «куда угадаю по тексту».
 //
 //   node tools/ports.js list
-//   node tools/ports.js add mail:сметы --handler smeta --route "смета" --note "только папка Кати"
+//   node tools/ports.js add mail:сметы --handler smeta --route estimate --note "только папка Кати"
 //   node tools/ports.js dispatch mail:сметы --text "акт 213-Н, нужна смета" [--file payload.json]
 //   node tools/ports.js remove mail:сметы
 //
-// dispatch: prefilter (raw) → метки (mangle) → класс потока (firewall) → обработчик.
-// Результат пишется в данные\порты_журнал.jsonl, чтобы было видно, куда что ушло.
+// dispatch: prefilter (raw) → метки (mangle) → решение маршрутизатора → сверка с портом → обработчик.
+// Маршрут берётся у tools/router.js (RouteDecision целиком), а не из настроек порта:
+// у порта записано ожидание (какой маршрут тут уместен), и расхождение — отказ, код 11.
+// Обработчик получает решение: PORT_SKILL, PORT_STREAM, PORT_TAG, PORT_CHECKS и файл PORT_DECISION.
+// Результат пишется в data/ports_log.jsonl, чтобы было видно, куда что ушло и почему.
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const router = require('./router');
 
 const ROOT = path.join(__dirname, '..');
-const CFG = path.join(ROOT, 'data', 'ports.json');
-const LOG = path.join(ROOT, 'data', 'ports_log.jsonl');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const CFG = path.join(DATA, 'ports.json');
+const LOG = path.join(DATA, 'ports_log.jsonl');
+const DECISIONS = path.join(DATA, 'decisions');
 
+// route — ожидание: какой маршрут уместен для этого порта (id из router.js).
+// Пустая строка — маршрут не проверяется (тревога, служебный канал без документов).
 const DEFAULT = {
   'mail:acts': { handler: 'acts', route: 'acts', note: 'all engineers, registry only' },
   'mail:estimates': { handler: 'smeta', route: 'estimate', note: 'one trusted folder only' },
-  'telegram:voice': { handler: 'voice', route: 'task', note: 'transcribe, then task' },
+  'telegram:voice': { handler: 'voice', route: 'tasks', note: 'transcribe, then task' },
   'file:drop': { handler: 'quarantine', route: 'acts', note: 'quarantine first' },
-  'webhook:alarm': { handler: 'alarm', route: 'alarm', note: 'no document parsing' },
+  'webhook:alarm': { handler: 'alarm', route: '', note: 'no document parsing' },
 };
+
+// старые имена в уже сохранённых портах приводим к id маршрутизатора
+const ALIASES = { task: 'tasks', alarms: '', estimate: 'estimate', estimates: 'estimate', acts: 'acts' };
+
+function normalize(cfg) {
+  for (const p of Object.values(cfg)) {
+    if (!p || typeof p !== 'object') continue;
+    const r = String(p.route == null ? '' : p.route);
+    if (Object.prototype.hasOwnProperty.call(ALIASES, r)) p.route = ALIASES[r];
+  }
+  return cfg;
+}
 
 function load() {
   try {
-    return JSON.parse(fs.readFileSync(CFG, 'utf8'));
+    return normalize(JSON.parse(fs.readFileSync(CFG, 'utf8')));
   } catch (e) {
-    return { ...DEFAULT };
+    return normalize(JSON.parse(JSON.stringify(DEFAULT)));
   }
 }
+
 
 function save(cfg) {
   fs.mkdirSync(path.dirname(CFG), { recursive: true });
@@ -72,18 +94,25 @@ function main() {
   if (cmd === 'add') {
     const name = process.argv[3];
     if (!name) {
-      console.log('нужно: add <порт> --handler x --route y');
+      console.log('нужно: add <порт> --handler x --route <id маршрута>');
+      return 2;
+    }
+    const route = String(arg('--route', ''));
+    const known = router.loadRoutes().map((r) => r.id);
+    if (route && !known.includes(route)) {
+      console.log('маршрута «' + route + '» нет: известны ' + known.join(', '));
+      console.log('нужен канал без проверки маршрута — оставь --route пустым');
       return 2;
     }
     cfg[name] = {
       handler: arg('--handler', 'acts'),
-      route: arg('--route', 'акты'),
+      route,
       note: arg('--note', ''),
       // команда обработчика: без неё dispatch только показывает выбор
       run: arg('--run', ''),
     };
     save(cfg);
-    console.log('порт добавлен: ' + name);
+    console.log('порт добавлен: ' + name + (route ? ' · ожидает маршрут ' + route : ' · маршрут не проверяется'));
     return 0;
   }
 
@@ -134,15 +163,38 @@ function main() {
     // mangle: метки
     const labels = JSON.parse(run([path.join(__dirname, 'labels.js'), text]) || '{"labels":[],"priority":3}');
 
-    // класс потока
-    const clsOut = run([path.join(__dirname, 'firewall.js'), 'classify', text]);
-    const cls = (clsOut.match(/тип потока:\s*(\w+)/) || [])[1] || 'udp';
+    // решение маршрутизатора целиком: поток, навык, проверки, причина
+    const decision = router.decide(text);
+    const want = String(port.route || '');
+
+    // сверка: порт знает, какой маршрут тут уместен; расхождение — отказ, а не «отдал и забыл»
+    if (want && (!decision.matched || decision.id !== want)) {
+      const got = decision.matched ? decision.id : '(маршрут не найден)';
+      const rec = {
+        at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        port: name, handler: port.handler, mismatch: true, expected: want, got,
+        stream: decision.stream, text: text.slice(0, 120),
+      };
+      fs.appendFileSync(LOG, JSON.stringify(rec) + '\n', 'utf8');
+      console.log('порт:      ' + name + ' → ' + port.handler);
+      console.log('отказ:     порт ждёт маршрут ' + want + ', а решение дало ' + got + '   (код 11)');
+      console.log('почему так: node tools/router.js explain "' + text.slice(0, 60) + '"');
+      return 11;
+    }
+
+    // решение сохраняется рядом: обработчику нужны не «догадки», а проверки и навык
+    fs.mkdirSync(DECISIONS, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const decisionFile = path.join(DECISIONS, name.replace(/[^\wа-яё-]+/gi, '_') + '-' + stamp + '.json');
+    fs.writeFileSync(decisionFile, JSON.stringify({ port: name, at: stamp, decision, labels }, null, 1), 'utf8');
 
     const rec = {
       at: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      port: name, handler: port.handler, route: port.route, cls,
+      port: name, handler: port.handler,
+      route: decision.matched ? decision.id : '', expected: want, matched: decision.matched,
+      skill: decision.skill, stream: decision.stream, checks: decision.checks, tag: decision.tag, why: decision.why,
       labels: labels.labels || [], object: labels.object || '', priority: labels.priority || 3,
-      file: file ? path.basename(file) : '', text: text.slice(0, 120),
+      file: file ? path.basename(file) : '', text: text.slice(0, 120), decision_file: path.basename(decisionFile),
     };
     fs.appendFileSync(LOG, JSON.stringify(rec) + '\n', 'utf8');
 
@@ -157,7 +209,19 @@ function main() {
           const shell = process.platform === 'win32' ? ['cmd.exe', ['/c', port.run]] : ['/bin/sh', ['-c', port.run]];
           const out = execFileSync(shell[0], shell[1], {
             cwd: ROOT, encoding: 'utf8', timeout: 300000,
-            env: { ...process.env, PORT_NAME: name, PORT_TEXT: text, PORT_FILE: file || '' },
+            env: {
+              ...process.env,
+              PORT_NAME: name,
+              PORT_TEXT: text,
+              PORT_FILE: file || '',
+              // решение маршрутизатора, а не статичный route из настроек порта
+              PORT_ROUTE: decision.matched ? decision.id : '',
+              PORT_SKILL: decision.skill,
+              PORT_STREAM: decision.stream,
+              PORT_TAG: decision.tag,
+              PORT_CHECKS: decision.checks.join(','),
+              PORT_DECISION: decisionFile,
+            },
           });
           rec.handler_exit = 0;
           fs.appendFileSync(LOG, JSON.stringify({ at: rec.at, port: name, handler: port.handler, exit: 0, out: String(out || '').slice(0, 200) }) + '\n', 'utf8');
@@ -170,12 +234,14 @@ function main() {
       }
     }
 
-    console.log('порт:      ' + name + ' → ' + port.handler);
-    console.log('маршрут:   ' + port.route);
-    console.log('поток:     ' + cls);
+    console.log('порт:      ' + name + ' → ' + port.handler + (want ? ' (ждёт ' + want + ')' : ' (маршрут не проверяется)'));
+    console.log('маршрут:   ' + (decision.matched ? decision.id + ' · ' + decision.skill : 'не найден'));
+    console.log('поток:     ' + decision.stream.toUpperCase());
+    console.log('проверки:  ' + (decision.checks.join(', ') || '—'));
     console.log('метки:     ' + (rec.labels.join(', ') || '—') + (rec.object ? ' · объект: ' + rec.object : ''));
     console.log('приоритет: ' + rec.priority);
-    if (cls === 'TCP') console.log('правило:   без сертификата результат не отдаю');
+    console.log('решение:   ' + path.basename(decisionFile));
+    if (decision.stream === 'tcp') console.log('правило:   без сертификата результат не отдаю');
     return 0;
   }
 
