@@ -12,7 +12,8 @@
     "audit": "node tools/audit_danger.js",
     "bump": "node tools/bump.js",
     "demo": "node tools/demo.js",
-    "leak": "node tools/leak_check.js"
+    "leak": "node tools/leak_check.js",
+    "release:check": "node tools/release_check.js"
   },
   "keywords": [
     "agent",

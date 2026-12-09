@@ -65,3 +65,15 @@ jobs:
         run: node tests/labels.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
+
+  release-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: версия и журнал согласованы
+        run: node tools/release_check.js

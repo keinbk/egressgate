@@ -16,7 +16,7 @@ major   несовместимое изменение              0.1.0 → 1.0
 2. Гоняешь тесты:
 
 ```bash
-node tests/smoke.js
+npm test
 ```
 
 3. Поднимаешь версию одной командой:
@@ -49,9 +49,30 @@ git push origin vX.Y.Z
 ## Проверка перед тегом
 
 ```bash
-node tests/smoke.js          # 17 проверок
+npm test          # 17 проверок
 node tools/audit_danger.js   # где удаляют данные без замка
 git status --short           # не осталось лишнего
 ```
 
 Если тест красный — релиза нет. Версия без зелёных тестов ничего не значит.
+
+## Проверка перед публикацией
+
+```
+npm test                        полный прогон, все наборы
+node tools/release_check.js     версия, журнал, тег, README, число наборов
+```
+
+`release_check` обязателен: он ловит рассинхронизацию, когда main, CHANGELOG, тег и Release
+показывают разные версии. Без него выпуск не публикуется.
+
+Порядок:
+
+```
+1. npm test                       всё зелёное
+2. node tools/bump.js patch       версия, CHANGELOG, коммит, тег + release_check
+3. git push origin main
+4. git push origin vX.Y.Z
+5. GitHub Release с описанием из CHANGELOG
+6. node tools/release_check.js --tag vX.Y.Z   ещё раз, уже по тегу
+```
