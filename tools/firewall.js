@@ -50,6 +50,37 @@ function now() {
 }
 
 
+// Снимок контекста: на каких правилах и знаниях готовилась задача.
+// Явный снимок (--context id) — точная привязка. Проверяем его подпись: переписанный
+// снимок не должен попасть в сертификат.
+function loadContext(ctxId) {
+  // тот же каталог данных, что у context.js: data/context (или EGRESSGATE_DATA)
+  const dataDir = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+  const dir = path.join(dataDir, 'context');
+  const name = ctxId ? path.basename(String(ctxId)).replace(/\.json$/, '') : 'latest';
+  let snap;
+  try {
+    snap = JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8'));
+  } catch (e) {
+    return ctxId ? { error: 'нет снимка контекста: ' + ctxId } : null;
+  }
+  const body = { ...snap };
+  const sig = body.signature;
+  delete body.signature;
+  let sigOk = false;
+  try { sigOk = Boolean(sig) && signing.verify(body, sig); } catch (e) { sigOk = false; }
+  return {
+    exact: Boolean(ctxId),
+    id: snap.id,
+    task: snap.task,
+    context_sha256: snap.context_sha256,
+    at: snap.at,
+    rules: (snap.rules || []).map((r) => r.id),
+    knowledge: (snap.knowledge || []).map((k) => k.id + ' v' + k.version),
+    signed: sigOk,
+  };
+}
+
 function sha256(file) {
   try {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -133,7 +164,17 @@ function find(st, id) {
   return (st.flows || []).find((f) => String(f.id) === String(id));
 }
 
-function certify(st, flow, target) {
+function certify(st, flow, target, ctxId) {
+  // одобрение обязательно, если политика его требует
+  if (flow.policy && flow.policy.verdict === 'approval' && !flow.approved) {
+    return { refused: 'нужно подтверждение владельца: approve-flow ' + flow.id };
+  }
+  // привязка к снимку: плохой или неподписанный снимок — не сертифицируем
+  let snap = loadContext(ctxId);
+  if (ctxId && snap && snap.error) return { refused: snap.error };
+  if (ctxId && snap && snap.signed === false) return { refused: 'подпись снимка контекста не сходится — снимок правили' };
+  // автоматический снимок с плохой подписью не подставляем: лучше без ссылки, чем с фальшивой
+  if (!ctxId && snap && snap.signed === false) snap = null;
   const id = flow.id;
   const date = now();
   const checks = [];
@@ -173,13 +214,19 @@ function certify(st, flow, target) {
     ttl_hours: CERT_TTL_HOURS,
     checks,
     verdict: ok ? 'пройдено' : 'не пройдено',
+    // снимок контекста входит в подпись: доказательство связано с сертификатом
+    context: loadContext(ctxId),
   };
-  // подпись: без приватного ключа такую же запись не подделать
+  if (cert.context && cert.context.error) return { refused: cert.context.error };
+  // подпись обязательна: сертификата без действительной подписи не существует
   try {
     cert.key_fingerprint = signing.fingerprint();
     cert.signature = signing.sign(cert);
   } catch (e) {
-    cert.signature = '';
+    return { refused: 'не удалось подписать сертификат: ' + String(e.message).slice(0, 80) + ' — сертификат не выдан' };
+  }
+  if (!cert.signature || !signing.verify(cert, cert.signature)) {
+    return { refused: 'подпись сертификата не проверяется — сертификат не выдан' };
   }
   fs.mkdirSync(CERT_DIR, { recursive: true });
   fs.writeFileSync(path.join(CERT_DIR, id + '.json'), JSON.stringify(cert, null, 1), 'utf8');
@@ -290,6 +337,25 @@ if (cmd === 'acl') {
   process.exit(7);
 }
 
+if (cmd === 'approve-flow') {
+  const flow = find(st, rest[0]);
+  if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
+  const comment = (() => { const i = rest.indexOf('--comment'); return i >= 0 ? rest[i + 1] : ''; })();
+  if (flow.policy && flow.policy.verdict === 'approval' && !comment) {
+    console.log('❌ подтверждение без причины не принимаю: добавь --comment "почему можно"');
+    process.exit(2);
+  }
+  flow.approved = true;
+  flow.approved_at = now();
+  flow.approved_comment = String(comment || '').slice(0, 200);
+  flow.state = 'approved';
+  saveState(st);
+  logEvent('approve', flow, { comment: flow.approved_comment });
+  console.log('подтверждено: ' + flow.id + ' · ' + (flow.approved_comment || 'без комментария'));
+  console.log('дальше: certify ' + flow.id + ' "<файл>"');
+  process.exit(0);
+}
+
 if (cmd === 'approve') {
   const c = rest.filter((a, i) => a !== '--comment' && rest[i - 1] !== '--comment').join(' ');
   const ci = rest.indexOf('--comment');
@@ -359,7 +425,16 @@ if (cmd === 'open') {
     console.log('❌ ОТКАЗ: политика запрещает операцию — код 8');
     process.exit(8);
   }
-  if (pol.requiresApproval) console.log('нужно подтверждение владельца: код 7');
+  if (pol.requiresApproval) {
+    // поток остаётся ждать: ни certify, ни send дальше не пройдут
+    const flow = st.flows.find((f) => f.id === id);
+    flow.state = 'waiting-approval';
+    flow.approved = false;
+    saveState(st);
+    console.log('❌ СТОП: нужно подтверждение владельца — код 7');
+    console.log('   подтвердить: firewall.js approve-flow ' + id + ' --comment "почему можно"');
+    process.exit(7);
+  }
   process.exit(0);
 }
 
@@ -386,15 +461,40 @@ if (cmd === 'answer') {
 if (cmd === 'certify') {
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
-  const target = rest[1] || '';
+  // аргументы: <id> <файл> [--context ctx-…]
+  const args = rest.slice();
+  const ctxAt = args.indexOf('--context');
+  let ctxId = '';
+  if (ctxAt >= 0) {
+    ctxId = args[ctxAt + 1] || '';
+    if (!ctxId || ctxId.startsWith('--')) {
+      console.log('❌ после --context нужен id снимка (context.js list покажет)');
+      process.exit(2);
+    }
+    args.splice(ctxAt, 2);
+  }
+  const target = args[1] || '';
+  if (!target) {
+    console.log('❌ не указан файл: certify <id> "<файл>" [--context <id>]');
+    process.exit(2);
+  }
   if (flow.state === 'waiting-answer') {
     console.log('❌ нельзя: есть неотвеченный вопрос — сначала answer');
     process.exit(2);
   }
-  const cert = certify(st, flow, target);
+  const cert = certify(st, flow, target, ctxId);
+  if (cert.refused) {
+    console.log('❌ ' + cert.refused);
+    process.exit(cert.refused.includes('подтверждение') ? 7 : 3);
+  }
   console.log('сертификат: ' + cert.verdict);
   cert.checks.forEach((c) => console.log('  ' + (c.pass === true ? '✅' : c.pass === false ? '❌' : '• ') + ' ' + c.check + ' — ' + c.note));
   console.log('файл: ' + flow.certificate);
+  if (cert.context) {
+    console.log('контекст: ' + cert.context.id + ' (' + (cert.context.exact ? 'выбран явно' : 'последний собранный') + ', подпись ' + (cert.context.signed ? 'сходится' : 'НЕТ') + ')');
+  } else {
+    console.log('контекст: снимка нет — правила задачи не зафиксированы');
+  }
   process.exit(cert.verdict === 'пройдено' ? 0 : 3);
 }
 
@@ -421,6 +521,12 @@ if (cmd === 'send') {
     console.log('   причина: документ не проходил проверок — сначала certify');
     process.exit(4);
   }
+  if (flow.policy && flow.policy.verdict === 'approval' && !flow.approved) {
+    logEvent('reject', flow, { reason: 'нет подтверждения владельца' });
+    console.log('❌ ОТКАЗ: политика требует подтверждения владельца (код 7)');
+    console.log('   подтвердить: firewall.js approve-flow ' + flow.id + ' --comment "почему можно"');
+    process.exit(7);
+  }
   const cert = JSON.parse(fs.readFileSync(path.join(ROOT, flow.certificate), 'utf8'));
   if (cert.verdict !== 'пройдено') {
     logEvent('reject', flow, { reason: 'сертификат не пройден' });
@@ -428,15 +534,15 @@ if (cmd === 'send') {
     process.exit(4);
   }
   // подпись: сертификат должен быть выдан нами, а не подделан руками
-  if (cert.signature) {
-    if (!signing.verify(cert, cert.signature)) {
-      logEvent('reject', flow, { reason: 'подпись не сходится' });
-      console.log('❌ ОТКАЗ: подпись сертификата не сходится — файл сертификата подделан');
-      process.exit(6);
-    }
-  } else if (require('fs').existsSync(signing.PRIV)) {
+  // подпись обязательна всегда: нет подписи — нет сертификата
+  if (!cert.signature) {
     logEvent('reject', flow, { reason: 'сертификат без подписи' });
-    console.log('❌ ОТКАЗ: сертификат без подписи, а ключи в системе есть — проверь заново');
+    console.log('❌ ОТКАЗ: у сертификата нет подписи — такой сертификат недействителен');
+    process.exit(6);
+  }
+  if (!signing.verify(cert, cert.signature)) {
+    logEvent('reject', flow, { reason: 'подпись не сходится' });
+    console.log('❌ ОТКАЗ: подпись сертификата не сходится — файл сертификата подделан');
     process.exit(6);
   }
 

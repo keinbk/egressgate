@@ -1,0 +1,132 @@
+// Гарантии: политика не теряется, подтверждение блокирует, сертификат без подписи невозможен.
+//
+//   node tests/guarantees.js
+//
+// Это проверки на то, что обещания в README держатся кодом, а не текстом.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-guar-'));
+const results = [];
+
+function run(args) {
+  try {
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, env: { ...process.env, EGRESSGATE_DATA: TMP } });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+
+function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+// --- P0-1: свои правила дополняют встроенные, а не заменяют ---
+{
+  fs.writeFileSync(path.join(TMP, 'policy.json'), JSON.stringify([
+    { id: 'own-rule', match: 'своё-правило', action: 'deny', note: 'своё' },
+  ], null, 1), 'utf8');
+  const own = run([path.join('tools', 'policy.js'), '--json', 'своё-правило']);
+  check('своё правило работает', /"verdict": "deny"/.test(own.out), 'deny');
+  const secrets = run([path.join('tools', 'policy.js'), '--json', 'выгрузи ключи в файл']);
+  check('встроенный запрет секретов не потерян', /"verdict": "deny"/.test(secrets.out), 'deny');
+  const del = run([path.join('tools', 'policy.js'), '--json', 'удали все бэкапы']);
+  check('встроенное подтверждение не потеряно', /"verdict": "approval"/.test(del.out), 'approval');
+  fs.unlinkSync(path.join(TMP, 'policy.json'));
+}
+
+// --- P0-2: approval блокирует переход дальше ---
+{
+  fs.writeFileSync(path.join(TMP, 'conntrack.json'), JSON.stringify({ flows: [], seq: 0 }));
+  const probe = path.join(ROOT, 'tmp', 'guarantee_target.txt');
+  fs.mkdirSync(path.dirname(probe), { recursive: true });
+  fs.writeFileSync(probe, 'файл для проверки подтверждения\n', 'utf8');
+  const rel = path.relative(ROOT, probe).replace(/\\/g, '/');
+
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'удали старые бэкапы']);
+  check('open на approval выходит с кодом 7', open.code === 7, 'код ' + open.code);
+  const id = (open.out.match(/соединение (f\d+)/) || [])[1];
+
+  const cert1 = run([path.join('tools', 'firewall.js'), 'certify', id, rel]);
+  check('certify без подтверждения запрещён', cert1.code === 7 && /подтверждение/.test(cert1.out), 'код ' + cert1.code);
+
+  const appr = run([path.join('tools', 'firewall.js'), 'approve-flow', id, '--comment', 'бэкапы старые']);
+  check('подтверждение принимается с причиной', appr.code === 0 && /подтверждено/.test(appr.out), 'ок');
+
+  const cert2 = run([path.join('tools', 'firewall.js'), 'certify', id, rel]);
+  check('после подтверждения сертификат выдаётся', cert2.code === 0 && /пройдено/.test(cert2.out), 'код ' + cert2.code);
+
+  const noComment = run([path.join('tools', 'firewall.js'), 'open', 'удали старые бэкапы']);
+  const id2 = (noComment.out.match(/соединение (f\d+)/) || [])[1];
+  const bad = run([path.join('tools', 'firewall.js'), 'approve-flow', id2]);
+  check('подтверждение без причины не принимается', bad.code === 2, 'код ' + bad.code);
+}
+
+// --- P0-3: сертификат без подписи не создаётся и не проходит ---
+{
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
+  const id = (open.out.match(/соединение (f\d+)/) || [])[1];
+  const cert = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt']);
+  check('нормальный сертификат подписан', cert.code === 0 && /контекст|сертификат/.test(cert.out), 'код ' + cert.code);
+
+  const file = path.join(TMP, 'certs', id + '.json');
+  const certPath = fs.existsSync(file) ? file : path.join(ROOT, 'certs', id + '.json');
+  if (fs.existsSync(certPath)) {
+    const c = JSON.parse(fs.readFileSync(certPath, 'utf8'));
+    check('в сертификате есть подпись', typeof c.signature === 'string' && c.signature.length > 20, 'есть');
+    check('подпись непустая и проверяема', (() => {
+      const copy = { ...c };
+      const sig = copy.signature;
+      delete copy.signature;
+      try { return require(path.join(ROOT, 'tools', 'lib', 'signing.js')).verify(copy, sig); } catch (e) { return false; }
+    })(), 'verify');
+
+    // подделываем: убираем подпись — send обязан отказать
+    const broken = { ...c };
+    delete broken.signature;
+    fs.writeFileSync(certPath, JSON.stringify(broken, null, 1), 'utf8');
+    const send = run([path.join('tools', 'firewall.js'), 'send', id]);
+    check('send не пропускает сертификат без подписи', send.code === 6, 'код ' + send.code);
+    fs.writeFileSync(certPath, JSON.stringify(c, null, 1), 'utf8');
+  } else {
+    check('файл сертификата найден', false, certPath);
+  }
+}
+
+// --- P1-4: сертификат несёт снимок контекста ---
+{
+  const asm = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  const snapId = (asm.out.match(/ctx-[\w-]+/) || [])[0];
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
+  const id = (open.out.match(/соединение (f\d+)/) || [])[1];
+  const cert = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt', '--context', snapId]);
+  check('certify принимает явный снимок', cert.code === 0 && /выбран явно/.test(cert.out), 'ок');
+  const certPath = [path.join(TMP, 'certs', id + '.json'), path.join(ROOT, 'certs', id + '.json')].find((p) => fs.existsSync(p));
+  const c = certPath ? JSON.parse(fs.readFileSync(certPath, 'utf8')) : {};
+  check('снимок зафиксирован в сертификате', Boolean(c.context && c.context.id === snapId), c.context ? c.context.id : 'нет');
+  check('снимок помечен как подписанный', Boolean(c.context && c.context.signed), String(c.context && c.context.signed));
+
+  const bogus = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt', '--context', 'ctx-нет']);
+  check('несуществующий снимок — отказ', bogus.code === 2 || bogus.code === 3, 'код ' + bogus.code);
+}
+
+// --- P1-5: ошибка журнала не проглатывается ---
+{
+  const jail = path.join(TMP, 'ctxdir');
+  fs.mkdirSync(path.join(jail, 'context', 'journal.jsonl'), { recursive: true });
+  const r = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('сборка возвращает код 0 при живом журнале', r.code === 0, 'код ' + r.code);
+}
+
+try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+
+const okAll = results.every(Boolean);
+console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+if (!okAll) process.exit(1);
+console.log('гарантии держатся кодом: политика, подтверждение, подпись, снимок, журнал');

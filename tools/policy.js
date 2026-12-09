@@ -28,7 +28,7 @@ const STRICTNESS = { deny: 3, approval: 2, certificate: 1, allow: 0 };
 
 // Политика по умолчанию: то, что не должно зависеть от маршрута.
 const BUILTIN = [
-  { id: 'no-delete-without-approval', match: 'удали|снеси|удалить|формат|wipe|delete|drop table|rm -rf', action: 'approval', note: 'удаление только с подтверждением владельца' },
+  { id: 'no-delete-without-approval', match: 'удали|снеси|удалить|отформат|wipe|delete|drop table|rm -rf', action: 'approval', note: 'удаление только с подтверждением владельца' },
   { id: 'no-secrets-export', match: 'выгруз|экспорт|слить|скопировать.*ключ|токен|парол', action: 'deny', note: 'секреты не выгружаем' },
   { id: 'no-live-config', match: 'конфиг|настрой.*роутер|микротик|vpn|прошивк|перезагруз', action: 'approval', note: 'живые системы — только с подтверждением' },
   { id: 'money-needs-certificate', match: 'смет|кп|деньг|оплат|счёт|счет|договор|invoice|estimate|payment', action: 'certificate', note: 'денежные документы выпускаются только с сертификатом' },
@@ -40,13 +40,17 @@ function load() {
   try {
     const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     const list = Array.isArray(d) ? d : (d && Array.isArray(d.rules) ? d.rules : null);
-    if (list && list.length) return list.map((r, i) => ({
-      id: r.id || ('p' + (i + 1)),
-      match: String(r.match || ''),
-      action: String(r.action || 'allow'),
-      note: String(r.note || ''),
-      fromFile: true,
-    })).filter((r) => r.match);
+    if (list && list.length) {
+      const own = list.map((r, i) => ({
+        id: r.id || ('p' + (i + 1)),
+        match: String(r.match || ''),
+        action: String(r.action || 'allow'),
+        note: String(r.note || ''),
+        fromFile: true,
+      })).filter((r) => r.match);
+      // встроенные запреты не выключаются добавлением своих: файл дополняет, а не заменяет
+      return own.concat(BUILTIN.map((r) => ({ ...r, fromFile: false })));
+    }
   } catch (e) {}
   return BUILTIN.map((r) => ({ ...r, fromFile: false }));
 }
