@@ -385,6 +385,17 @@ For plain HTTP on a home LAN that is acceptable; for a shared office network put
 front (self-signed certificate is enough for integrity of the transport) or restrict the
 port by source address.
 
+### TLS for the control plane
+
+On a home LAN plain HTTP is fine; for an office network enable HTTPS with one command:
+
+```bash
+node tools/tls.js gen --host 192.168.77.10
+node tools/control_server.js --host 0.0.0.0 --port 8099 --https
+```
+
+The client trusts exactly that certificate (`data/tls.crt`) instead of disabling verification.
+
 ### Local-only mode (deliberate default)
 
 If the service is configured but unreachable, the worker keeps working **on its own files**

@@ -7,6 +7,23 @@
 
 Ничего пока.
 
+## [0.17.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/tls.js` — самоподписанный сертификат для сервиса управления: `gen --host <адрес>`,
+  `info`. Находит openssl сам (в том числе в Git for Windows).
+- `control_server.js --https` — сервис по HTTPS; адрес в локальной сети печатается сразу.
+- Клиент `control.js` доверяет именно своему сертификату (`data/tls.crt`) через
+  `NODE_EXTRA_CA_CERTS`, а не отключает проверку целиком. Нет сертификата — не доверяет
+  и уходит в локальный режим.
+- `tests/tls.js` — 6 проверок: создание сертификата, info, подъём HTTPS, режим online
+  без отключения проверки, https в статусе, отказ доверять без сертификата.
+
+### Изменено
+
+- `npm test` прогоняет шестнадцать наборов: 151 + 6 = 157 проверок.
+
 ## [0.16.1] — 2026-12-09
 
 ### Исправлено
@@ -331,7 +348,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/keinbk/egressgate/releases/tag/v0.17.0
 [0.16.1]: https://github.com/keinbk/egressgate/releases/tag/v0.16.1
 [0.16.0]: https://github.com/keinbk/egressgate/releases/tag/v0.16.0
 [0.15.0]: https://github.com/keinbk/egressgate/releases/tag/v0.15.0
