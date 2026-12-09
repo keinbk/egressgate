@@ -423,6 +423,33 @@ revocation           beats rotation: a revoked lease cannot be rotated
 Why a role and not per-person rights: at five people, rights live in one place. A person
 leaves — the role stays.
 
+## Estimate signatures and work time
+
+A certificate says the file was checked; a signature says **who** checked it, and only a
+participant with `sign:estimates` can sign an estimate.
+
+```bash
+node tools/sign.js sign out/estimate.xlsx --as p1a2b3   # needs sign:estimates
+node tools/sign.js verify out/estimate.xlsx
+node tools/firewall.js send <flow>                      # estimate without signature → code 10
+```
+
+```
+signature covers   file hash, author, role, time
+tampering          file changed → signature no longer valid, gate refuses
+gate rule          a flow whose task looks like an estimate requires a valid signature
+```
+
+Work time is tracked by the agent itself:
+
+```bash
+node tools/control.js presence start
+node tools/control.js presence stop
+```
+
+The service appends to `data/presence.jsonl`; only participants with `track:time` may
+report. Hours are the sum of start/stop pairs.
+
 ## Approvals: exact, single-use, time-boxed
 
 A dangerous action needs the owner's answer:

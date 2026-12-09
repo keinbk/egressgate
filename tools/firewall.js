@@ -505,6 +505,23 @@ if (cmd === 'send') {
   flow.state = 'sent';
   saveState(st);
   logEvent('send', flow, { file: cert.file });
+  // Смету выпускает только подписанная: кто-то с правом sign:estimates
+  // должен подписать именно этот файл (по хешу).
+  {
+    const isEstimate = /смет/i.test(flow.task || '') || (flow.required || []).some((r) => /smeta|смет/i.test(String(r)));
+    if (isEstimate) {
+      const signer = require('./sign');
+      const check = signer.checkSignature(cert.hash);
+      if (!check.ok) {
+        logEvent('reject', flow, { reason: 'смета без подписи: ' + check.why });
+        console.log('❌ ОТКАЗ: смета без подписи сметчика (' + check.why + ')');
+        console.log('   подписать: node tools/sign.js sign <файл> --as <id с правом sign:estimates>');
+        process.exit(10);
+      }
+      console.log('   подпись сметчика: ' + check.by + ' (' + check.role + ')');
+    }
+  }
+
   console.log('✅ отправлено: ' + flow.task + ' · сертификат ' + cert.date);
   process.exit(0);
 }

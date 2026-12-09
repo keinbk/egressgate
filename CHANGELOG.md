@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.15.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/sign.js` — подпись артефакта участником: `sign <файл> --as <id>`, `verify`, `list`.
+  Подпись покрывает хеш файла, автора, роль и время; подписать может только тот, у кого
+  право `sign:estimates`.
+- Шлюз не выпускает смету без подписи: `firewall send` для смет возвращает код 10,
+  а при наличии подписи печатает, кто подписал.
+- Учёт рабочего времени: `POST /api/presence` (события `start`/`stop`) и команды
+  `control.js presence start|stop`. Отметку может поставить только участник с `track:time`.
+- `tests/sign.js` — 11 проверок: отказ без права, подпись, проверка, подмена файла,
+  код 10 без подписи, выпуск с подписью, отказ и приём отметок времени.
+
+### Изменено
+
+- `npm test` прогоняет четырнадцать наборов: 133 + 11 = 144 проверки.
+
 ## [0.14.1] — 2026-12-09
 
 ### Исправлено
@@ -269,7 +287,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/keinbk/egressgate/releases/tag/v0.15.0
 [0.14.1]: https://github.com/keinbk/egressgate/releases/tag/v0.14.1
 [0.14.0]: https://github.com/keinbk/egressgate/releases/tag/v0.14.0
 [0.13.0]: https://github.com/keinbk/egressgate/releases/tag/v0.13.0

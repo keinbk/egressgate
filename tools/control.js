@@ -32,6 +32,15 @@ function arg(name, def) {
   return i >= 0 ? process.argv[i + 1] : def;
 }
 
+function currentId() {
+  try {
+    const keys = fs.readdirSync(DIR).filter((f) => /^p[0-9a-f]+\.key$/.test(f));
+    return keys.length ? keys[0].replace('.key', '') : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function baseUrl() {
   if (process.env.EGRESSGATE_CONTROL_URL) return String(process.env.EGRESSGATE_CONTROL_URL).replace(/\/$/, '');
   try {
@@ -185,6 +194,24 @@ async function main() {
     return m === 'online' ? 0 : 3;
   }
 
+  if (cmd === 'presence') {
+    const event = (process.argv[3] || '').toLowerCase();
+    if (event !== 'start' && event !== 'stop') { console.log('нужно: control.js presence start|stop'); return 2; }
+    const me = currentId();
+    if (!me) { console.log('нет привязанного id — выполните setup_employee.js'); return 2; }
+    const base = baseUrl();
+    if (!base) { console.log('адрес сервиса не задан'); return 3; }
+    if (!(await health(1500)).ok) { console.log('сервис недоступен — отметку не ставим'); return 3; }
+    const r = await fetch(base + '/api/presence', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: me, event }),
+    });
+    const d = await r.json();
+    if (!d.ok) { console.log('ОТКАЗ: ' + d.error); return 3; }
+    console.log('отметка поставлена: ' + event + ' · ' + new Date().toLocaleTimeString('ru-RU'));
+    return 0;
+  }
+
   if (cmd === 'rules') {
     const r = await rules();
     if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
@@ -193,7 +220,7 @@ async function main() {
     return 0;
   }
 
-  console.log('команды: status | mode | url <адрес> | lease <id> | rules');
+  console.log('команды: status | mode | url <адрес> | lease <id> | rules | presence start|stop');
   return 2;
 }
 
@@ -201,4 +228,4 @@ if (require.main === module) {
   main().then((c) => process.exit(c));
 }
 
-module.exports = { health, mode, modeSync, lease, rules, cachedLease, baseUrl };
+module.exports = { health, mode, modeSync, lease, rules, cachedLease, baseUrl, currentId };
