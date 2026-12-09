@@ -67,6 +67,8 @@ jobs:
         run: node tests/router.js
       - name: policy
         run: node tests/policy.js
+      - name: journal
+        run: node tests/journal.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
 

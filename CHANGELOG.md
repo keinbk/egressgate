@@ -7,6 +7,23 @@
 
 Ничего пока.
 
+## [0.28.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/snapshot_log.js` — append-only журнал снимков контекста. Каждая запись содержит
+  номер, время, id снимка, хеш контекста, число правил и знаний, `prev` (хеш предыдущей
+  записи) и собственную `hash`. `verify` проверяет цепочку и наличие файлов; `list` — сводку.
+- Сборка контекста пишет снимок в журнал автоматически.
+- `tests/journal.js` — 8 проверок: пустой журнал, три записи подряд, подмена снимка,
+  удаление снимка, правка строки журнала.
+
+### Изменено
+
+- Оба README: раздел «Доказательство: снимок, подпись, журнал» — что именно доказывает
+  каждый слой и чем журнал сильнее отдельной подписи.
+- `npm test` прогоняет двадцать шесть наборов: 282 + 8 = 290 проверок.
+
 ## [0.27.0] — 2026-12-09
 
 ### Добавлено
@@ -661,7 +678,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
 [0.26.1]: https://github.com/keinbk/egressgate/releases/tag/v0.26.1
 [0.26.0]: https://github.com/keinbk/egressgate/releases/tag/v0.26.0
