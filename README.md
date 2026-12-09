@@ -4,7 +4,9 @@
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Control what an AI agent is allowed to release — not just which model it calls.**
+**A signed certificate for every artifact an agent releases.** EgressGate decides whether a
+result may leave the agent at all, and produces evidence for the decision — not another wrapper
+around an LLM call.
 
 Most "LLM routers" decide *where a request goes* (cheap model vs strong model, provider
 failover, cost). EgressGate sits on the other side: it decides **whether a result may
@@ -229,3 +231,40 @@ Not a framework; a small set of tools you can read in an afternoon.
 ## License
 
 MIT
+
+## MCP server: call it from any agent
+
+Instead of wiring the CLI by hand, connect the MCP server and the agent gets four tools:
+`certify`, `gate`, `seal`, `identity`.
+
+```json
+{
+  "mcpServers": {
+    "egressgate": { "command": "node", "args": ["/path/to/egressgate/tools/mcp.js"] }
+  }
+}
+```
+
+```
+certify  file, task?      → signed certificate: hash, checks, TTL
+gate     id               → release, or refuse with a reason (no certificate / expired /
+                            file changed / signature mismatch)
+seal     file, to, from?  → encrypted envelope only the recipient can open
+identity id               → rights, expiry, revocation state
+```
+
+## Walkthrough: one document, end to end
+
+```bash
+node tools/walkthrough.js
+```
+
+A real path, not a synthetic demo: attachment arrives → raw check → work → attempt to send
+without a certificate (refused) → certify → send → file swapped afterwards (refused) →
+sealed envelope to the client. Every step prints its exit code.
+
+## Operations
+
+Keys, backups, rotation, hiring and firing a participant, incident response:
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
+

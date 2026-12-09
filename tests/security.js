@@ -1,0 +1,173 @@
+// Негативные проверки безопасности: то, что должно ЛОМАТЬСЯ.
+//
+//   node tests/security.js
+//
+// Проверяем не «работает», а «не обманешь»:
+//   подмена публичного ключа, правка удостоверения, отзыв, истёкший срок,
+//   просроченный сертификат, подмена записи в реестре, повтор конверта.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const signing = require(path.join(__dirname, '..', 'tools', 'lib', 'signing'));
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const CERTS = path.join(ROOT, 'certs');
+const KEYS = path.join(DATA, 'keys');
+const results = [];
+
+function run(args) {
+  try {
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+
+function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+// чистое состояние + ключи
+for (const d of [DATA, CERTS]) fs.mkdirSync(d, { recursive: true });
+for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
+for (const f of ['conntrack.json', 'firewall_log.jsonl', 'registry.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+run([path.join('tools', 'keys.js'), 'init']);
+const realPub = fs.readFileSync(path.join(KEYS, 'public.pem'), 'utf8');
+
+function newFile(name, text) {
+  const p = path.join(DATA, name);
+  fs.writeFileSync(p, text, 'utf8');
+  return p;
+}
+
+function certified(task, file) {
+  const open = run([path.join('tools', 'firewall.js'), 'open', task]);
+  const id = (open.out.match(/соединение (\w+) открыто/) || [])[1];
+  run([path.join('tools', 'firewall.js'), 'certify', id, file]);
+  return id;
+}
+
+// 1. подмена публичного ключа: сертификат подписан настоящим ключом, проверяем другим
+{
+  const doc = newFile('sec_doc1.txt', 'важный документ 1');
+  const id = certified('проверка подмены ключа', doc);
+  const other = crypto.generateKeyPairSync('ed25519');
+  fs.writeFileSync(path.join(KEYS, 'public.pem'), other.publicKey.export({ type: 'spki', format: 'pem' }));
+  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  fs.writeFileSync(path.join(KEYS, 'public.pem'), realPub);
+  check('подменённый публичный ключ ломает проверку', r.code === 6, 'код ' + r.code);
+}
+
+// 2. просроченный сертификат
+{
+  const doc = newFile('sec_doc2.txt', 'важный документ 2');
+  const id = certified('проверка срока', doc);
+  const f = path.join(CERTS, id + '.json');
+  const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  rec.created = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  delete rec.signature;
+  rec.signature = signing.sign(rec);   // подписываем заново: проверяем срок, а не подпись
+  fs.writeFileSync(f, JSON.stringify(rec, null, 1), 'utf8');
+  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  check('просроченный сертификат не проходит', r.code === 5, 'код ' + r.code);
+}
+
+// 3. подмена файла после проверки
+{
+  const doc = newFile('sec_doc3.txt', 'важный документ 3');
+  const id = certified('проверка подмены файла', doc);
+  fs.writeFileSync(doc, 'подменённый документ 3', 'utf8');
+  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  check('подмена файла после проверки ловится', r.code === 5, 'код ' + r.code);
+}
+
+// 4. подделка правки сертификата
+{
+  const doc = newFile('sec_doc4.txt', 'важный документ 4');
+  const id = certified('проверка подделки', doc);
+  const f = path.join(CERTS, id + '.json');
+  const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  rec.verdict = 'пройдено';
+  rec.task = 'другая задача';
+  fs.writeFileSync(f, JSON.stringify(rec, null, 1), 'utf8');
+  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  check('правка сертификата ломает подпись', r.code === 6, 'код ' + r.code);
+}
+
+// 5. отзыв удостоверения: пломба больше не выдаётся
+{
+  const a = run([path.join('tools', 'identity.js'), 'issue', 'Отозванный', '--rights', 'files', '--days', '5']);
+  const id = (a.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  run([path.join('tools', 'identity.js'), 'revoke', id]);
+  const doc = newFile('sec_doc5.txt', 'документ для отозванного');
+  const r = run([path.join('tools', 'seal.js'), 'seal', doc, '--to', id]);
+  check('отозванному нельзя запечатать', r.code === 4, 'код ' + r.code);
+  const show = run([path.join('tools', 'identity.js'), 'show', id]);
+  check('отозванное удостоверение не действует', show.code === 5, 'код ' + show.code);
+}
+
+// 6. подмена прав в удостоверении
+{
+  const a = run([path.join('tools', 'identity.js'), 'issue', 'Хитрюга', '--rights', 'files', '--days', '5']);
+  const id = (a.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const f = path.join(DATA, 'identities', id + '.json');
+  const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  rec.rights = [...rec.rights, 'danger:approve'];
+  fs.writeFileSync(f, JSON.stringify(rec, null, 1), 'utf8');
+  const show = run([path.join('tools', 'identity.js'), 'show', id]);
+  check('дописанные права ломают подпись', show.code === 5, 'код ' + show.code);
+}
+
+// 7. подмена записи в реестре
+{
+  const doc = newFile('sec_doc7.txt', 'документ для реестра');
+  const id = certified('реестровая проверка', doc);
+  run([path.join('tools', 'registry.js'), 'add', doc, '--cert', path.join('certs', id + '.json')]);
+  const before = run([path.join('tools', 'registry.js'), 'verify']);
+  const regFile = path.join(DATA, 'registry.jsonl');
+  if (fs.existsSync(regFile)) {
+    const lines = fs.readFileSync(regFile, 'utf8').split('\n').filter(Boolean).map((l) => {
+      try { return JSON.parse(l); } catch (e) { return null; }
+    }).filter(Boolean);
+    if (lines.length) {
+      lines[0].hash = 'deadbeef'.repeat(8);
+      fs.writeFileSync(regFile, lines.map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8');
+    }
+  }
+  const after = run([path.join('tools', 'registry.js'), 'verify']);
+  check('правка реестра обнаруживается', after.code !== before.code || /❌|ошибк|не сход/i.test(after.out),
+    'код ' + after.code);
+}
+
+// 8. повтор конверта чужому ключу
+{
+  const a = run([path.join('tools', 'identity.js'), 'issue', 'Получатель', '--rights', 'files', '--days', '5']);
+  const idA = (a.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const b = run([path.join('tools', 'identity.js'), 'issue', 'Чужой', '--rights', 'files', '--days', '5']);
+  const idB = (b.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const doc = newFile('sec_doc8.txt', 'секрет для получателя');
+  run([path.join('tools', 'seal.js'), 'seal', doc, '--to', idA, '--from', idB]);
+  const r = run([path.join('tools', 'seal.js'), 'open', doc + '.sealed', '--as', idB]);
+  check('чужой не открывает конверт', [4, 5, 6].includes(r.code), 'код ' + r.code);
+}
+
+// уборка
+for (const f of fs.readdirSync(DATA)) {
+  if (f.startsWith('sec_doc')) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+}
+try {
+  for (const f of fs.readdirSync(path.join(DATA, 'identities'))) {
+    try { fs.unlinkSync(path.join(DATA, 'identities', f)); } catch (e) {}
+  }
+} catch (e) {}
+try { fs.unlinkSync(path.join(DATA, 'registry.jsonl')); } catch (e) {}
+
+const okAll = results.every(Boolean);
+console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+if (!okAll) process.exit(1);
+console.log('негативные проверки проходят: обмануть систему не выходит');

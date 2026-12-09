@@ -29,5 +29,9 @@ jobs:
         run: node tests/identity.js
       - name: seal
         run: node tests/seal.js
+      - name: mcp
+        run: node tests/mcp.js
+      - name: security
+        run: node tests/security.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

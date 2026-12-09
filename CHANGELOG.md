@@ -7,6 +7,27 @@
 
 Ничего пока.
 
+## [0.8.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/mcp.js` — MCP-сервер (stdio, JSON-RPC 2.0): инструменты `certify`, `gate`, `seal`,
+  `identity`. Любой MCP-клиент зовёт шлюз нативно, без ручной обвязки CLI.
+- `tools/walkthrough.js` — сквозной путь на реальном файле: вложение → проверка → отказ без
+  сертификата → сертификат → отправка → подмена файла → пломба клиенту.
+- `tests/mcp.js` — 10 проверок протокола и инструментов.
+- `tests/security.js` — 9 негативных проверок: подмена публичного ключа, просроченный
+  сертификат, подмена файла, правка сертификата, отозванное удостоверение, дописанные права,
+  подделка записи реестра, чужой ключ на конверте.
+- `docs/OPERATIONS.md` — ключи, резервные копии, ротация, приём и увольнение участника,
+  действия при инциденте.
+
+### Изменено
+
+- `registry.js verify` теперь проверяет не только хеш файла, но и подпись сертификата
+  и совпадение его хеша: подделка записи в реестре обнаруживается.
+- `npm test` прогоняет восемь наборов: 17 + 12 + 7 + 8 + 11 + 8 + 10 + 9 = 82 проверки.
+
 ## [0.7.0] — 2026-12-08
 
 ### Изменено
@@ -138,7 +159,8 @@
 
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/keinbk/egressgate/releases/tag/v0.8.0
 [0.7.0]: https://github.com/keinbk/egressgate/releases/tag/v0.7.0
 [0.6.0]: https://github.com/keinbk/egressgate/releases/tag/v0.6.0
 [0.5.0]: https://github.com/keinbk/egressgate/releases/tag/v0.5.0

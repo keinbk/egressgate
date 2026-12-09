@@ -1,0 +1,221 @@
+// MCP-сервер: EgressGate как инструмент для любого агента.
+//
+//   node tools/mcp.js          запускается клиентом (Claude Desktop, Cursor, свой агент)
+//
+// Протокол: JSON-RPC 2.0 по stdio, сообщения через перевод строки (MCP 2025-06-18).
+// Наружу отдаём четыре инструмента:
+//   certify   проверить файл и получить подписанный сертификат
+//   gate      попробовать выпустить артефакт: отказ с причиной, а не тихий дроп
+//   seal      запечатать файл под получателя (шифрование + подпись)
+//   identity  состояние удостоверения: права, срок, отзыв
+//
+// Пример подключения в конфиге клиента:
+//   { "mcpServers": { "egressgate": { "command": "node",
+//       "args": ["/путь/к/egressgate/tools/mcp.js"] } } }
+
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const CERTS = path.join(ROOT, 'certs');
+
+function run(args) {
+  try {
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+
+// ---- инструменты ----
+
+function toolCertify(args) {
+  const file = String(args.file || '');
+  if (!file) return { ok: false, error: 'нужен файл' };
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  if (!fs.existsSync(abs)) return { ok: false, error: 'файла нет: ' + file };
+
+  const task = String(args.task || path.basename(abs));
+  const open = run([path.join('tools', 'firewall.js'), 'open', task]);
+  const flowId = (open.out.match(/соединение (\w+) открыто/) || [])[1];
+  if (!flowId) return { ok: false, error: 'не удалось открыть соединение: ' + open.out.slice(0, 100) };
+
+  const cert = run([path.join('tools', 'firewall.js'), 'certify', flowId, abs]);
+  let data = null;
+  const certFile = path.join(CERTS, flowId + '.json');
+  if (fs.existsSync(certFile)) {
+    try { data = JSON.parse(fs.readFileSync(certFile, 'utf8')); } catch (e) {}
+  }
+  return {
+    ok: cert.code === 0,
+    id: flowId,
+    verdict: data ? data.verdict : 'не выдан',
+    hash: data ? data.hash : '',
+    signed: Boolean(data && data.signature),
+    checks: data ? data.checks : [],
+    certificate: path.relative(ROOT, certFile),
+    reason: cert.out.split('\n')[0],
+  };
+}
+
+function toolGate(args) {
+  const id = String(args.id || '');
+  if (!id) return { ok: false, error: 'нужен id сертификата' };
+  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  const allowed = r.code === 0;
+  // неизвестное соединение — это тот же отказ «нет сертификата», только с кодом 1
+  const code = r.code === 1 ? 4 : r.code;
+  const reasons = {
+    4: 'сертификата нет — сначала certify',
+    5: 'сертификат просрочен или файл изменился',
+    6: 'подпись не сходится — сертификат подделан',
+    7: 'нужно подтверждение владельца',
+    8: 'действие запрещено навсегда',
+  };
+  return { ok: allowed, allowed, id, code, reason: allowed ? 'выпущено' : (reasons[code] || r.out.split('\n')[0]) };
+}
+
+function toolSeal(args) {
+  const file = String(args.file || '');
+  const to = String(args.to || '');
+  if (!file || !to) return { ok: false, error: 'нужны файл и получатель' };
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  const cli = [path.join('tools', 'seal.js'), 'seal', abs, '--to', to];
+  if (args.from) cli.push('--from', String(args.from));
+  const r = run(cli);
+  return { ok: r.code === 0, envelope: abs + '.sealed', reason: r.out.split('\n')[0] };
+}
+
+function toolIdentity(args) {
+  const id = String(args.id || '');
+  if (!id) return { ok: false, error: 'нужен id' };
+  const r = run([path.join('tools', 'identity.js'), 'show', id]);
+  return { ok: r.code === 0, valid: r.code === 0, id, detail: r.out.split('\n').join(' · ') };
+}
+
+const TOOLS = [
+  {
+    name: 'certify',
+    title: 'Сертифицировать файл',
+    description: 'Проверяет файл (существует, хеш, содержимое) и выдаёт подписанный сертификат со сроком. Без сертификата артефакт нельзя выпустить.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'путь к файлу' },
+        task: { type: 'string', description: 'что это за работа (для журнала)' },
+      },
+      required: ['file'],
+    },
+  },
+  {
+    name: 'gate',
+    title: 'Выпустить артефакт',
+    description: 'Проверяет сертификат и выпускает артефакт. Отказ всегда с причиной: нет сертификата, просрочен, файл изменился, подпись не сходится.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'id сертификата из certify' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'seal',
+    title: 'Запечатать файл',
+    description: 'Шифрует файл под получателя и подписывает отправителем. Конверт можно отправить любым каналом — прочитает только получатель.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string' },
+        to: { type: 'string', description: 'id получателя' },
+        from: { type: 'string', description: 'id отправителя (необязательно)' },
+      },
+      required: ['file', 'to'],
+    },
+  },
+  {
+    name: 'identity',
+    title: 'Состояние удостоверения',
+    description: 'Показывает права, срок и отзыв удостоверения участника.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+    },
+  },
+];
+
+const HANDLERS = { certify: toolCertify, gate: toolGate, seal: toolSeal, identity: toolIdentity };
+
+// ---- протокол ----
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+function reply(id, result) {
+  send({ jsonrpc: '2.0', id, result });
+}
+
+function fail(id, code, message) {
+  send({ jsonrpc: '2.0', id, error: { code, message } });
+}
+
+const SERVER_INFO = { name: 'egressgate', title: 'EgressGate — контроль выпуска артефактов', version: '0.8.0' };
+
+function handle(msg) {
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    const asked = (params && params.protocolVersion) || '2025-06-18';
+    return reply(id, {
+      protocolVersion: asked,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: SERVER_INFO,
+      instructions:
+        'Перед выпуском любого артефакта вызови certify, затем gate. ' +
+        'gate может отказать: это нормальный результат, передай причину человеку. ' +
+        'Для передачи документа конкретному человеку используй seal.',
+    });
+  }
+  if (method === 'notifications/initialized' || method === 'initialized') return;
+  if (method === 'ping') return reply(id, {});
+  if (method === 'tools/list') return reply(id, { tools: TOOLS });
+  if (method === 'tools/call') {
+    const name = params && params.name;
+    const fn = HANDLERS[name];
+    if (!fn) return fail(id, -32602, 'неизвестный инструмент: ' + name);
+    let result;
+    try {
+      result = fn((params && params.arguments) || {});
+    } catch (e) {
+      result = { ok: false, error: String(e.message).slice(0, 200) };
+    }
+    return reply(id, {
+      content: [{ type: 'text', text: JSON.stringify(result, null, 1) }],
+      isError: result.ok === false,
+    });
+  }
+  if (method && method.startsWith('resources/') || method && method.startsWith('prompts/')) {
+    return fail(id, -32601, 'не поддерживается: ' + method);
+  }
+  return fail(id, -32601, 'неизвестный метод: ' + method);
+}
+
+if (require.main === module) {
+  // Пока сервер работает, ничего лишнего в stdout — только MCP-сообщения
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', (line) => {
+    const text = line.trim();
+    if (!text) return;
+    let msg;
+    try { msg = JSON.parse(text); } catch (e) {
+      return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'не JSON' } });
+    }
+    if (Array.isArray(msg)) return msg.forEach(handle);
+    handle(msg);
+  });
+  rl.on('close', () => process.exit(0));
+}
+
+module.exports = { handle, TOOLS };
