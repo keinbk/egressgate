@@ -7,6 +7,13 @@
 
 Ничего пока.
 
+## [0.20.1] — 2026-12-09
+
+### Исправлено
+
+- `tools/leak_check.js` ругался на сам себя и на `tests/privacy.js`: в них лежат образцы
+  регулярок. Служебные файлы исключены, сравнение путей не зависит от разделителя.
+
 ## [0.20.0] — 2026-12-09
 
 ### Добавлено
@@ -424,7 +431,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/keinbk/egressgate/releases/tag/v0.20.1
 [0.20.0]: https://github.com/keinbk/egressgate/releases/tag/v0.20.0
 [0.19.1]: https://github.com/keinbk/egressgate/releases/tag/v0.19.1
 [0.19.0]: https://github.com/keinbk/egressgate/releases/tag/v0.19.0
