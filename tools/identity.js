@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
+const roles = require('./roles');
 
 const ROOT = path.join(__dirname, '..');
 const DIR = path.join(ROOT, 'data', 'identities');
@@ -62,7 +63,10 @@ function cmdIssue() {
     return 2;
   }
   const role = arg('--role', 'staff');
-  const rights = parseRights(arg('--rights', ''));
+  // права: явные --rights важнее; иначе берём из роли
+  const explicit = parseRights(arg('--rights', ''));
+  const fromRole = roles.rightsOf(role);
+  const rights = explicit.length ? explicit : (fromRole || []);
   const days = Number(arg('--days', 30));
   const id = 'p' + crypto.randomBytes(3).toString('hex');
 
@@ -146,8 +150,13 @@ function cmdShow() {
   const v = verifyIdentity(rec);
   console.log('id:      ' + rec.id);
   console.log('имя:     ' + rec.name + ' (' + rec.role + ')');
-  console.log('права:   ' + ((rec.rights || []).join(', ') || '—'));
+  const nowRights = (roles.rightsOf(rec.role) || rec.rights || []);
+  console.log('роль:    ' + (rec.role || '—'));
+  console.log('права:   ' + ((nowRights || []).join(', ') || '—') +
+    (nowRights.join(',') !== (rec.rights || []).join(',') ? '  (из роли, изменились после выдачи)' : ''));
   console.log('выдано:  ' + rec.issued.slice(0, 10) + ' · до ' + rec.expires.slice(0, 10));
+  const ageH = Math.round((Date.now() - new Date(rec.issued).getTime()) / 36e5);
+  console.log('аренда:  ' + ageH + ' ч из ' + Math.round((new Date(rec.expires) - new Date(rec.issued)) / 36e5) + ' ч');
   console.log('проверка: ' + (v.ok ? 'действует' : 'НЕ действует — ' + v.why));
   return v.ok ? 0 : 5;
 }
@@ -212,11 +221,19 @@ function cmdRenew() {
     return 5;
   }
   // проверка актуальности: у роли должны остаться права, а человек — не истечь давно
-  if (!(rec.rights || []).length) {
+  const roleNow = roles.rightsOf(rec.role);
+  if (!(rec.rights || []).length && !roleNow) {
     console.log('ОТКАЗ: у удостоверения нет прав — продлевать нечего, пересмотри роль');
     return 5;
   }
-  const updated = { ...rec, expires: daysFromNow(days), renewed: new Date().toISOString() };
+  // роль исчезла и своих прав нет — продлевать нечего; если права выданы явно, они остаются
+  if (rec.role && !roleNow && !(rec.rights || []).length) {
+    console.log('ОТКАЗ: роль «' + rec.role + '» больше не существует — выдай новую роль, продление невозможно');
+    return 5;
+  }
+  // права при продлении берутся из роли: сменилась роль — сменились права
+  const updatedRights = roleNow || rec.rights || [];
+  const updated = { ...rec, rights: updatedRights, expires: daysFromNow(days), renewed: new Date().toISOString() };
   delete updated.signature;
   updated.signature = signing.sign(updated);
   saveIdentity(updated);
@@ -242,10 +259,45 @@ function cmdRevoke() {
   return 0;
 }
 
+
+function cmdRotate() {
+  const id = process.argv[3];
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет такого удостоверения: ' + (id || ''));
+    return 2;
+  }
+  const v = verifyIdentity(rec);
+  if (!v.ok) {
+    console.log('ОТКАЗ: ' + v.why);
+    return 5;
+  }
+  // новая пара ключей; старый приватный ключ перестаёт действовать
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const enc = crypto.generateKeyPairSync('x25519');
+  const next = { ...rec };
+  next.pubkey = String(publicKey.export({ type: 'spki', format: 'pem' }));
+  next.enckey = String(enc.publicKey.export({ type: 'spki', format: 'pem' }));
+  next.rotated = new Date().toISOString();
+  delete next.signature;
+  next.signature = signing.sign(next);
+  saveIdentity(next);
+
+  // старые файлы ключей перезаписываем: ими больше нельзя подписать
+  fs.writeFileSync(path.join(DIR, id + '.key'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  fs.writeFileSync(path.join(DIR, id + '.enc.key'), enc.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  appendIndex({ id, name: rec.name, role: rec.role, rights: rec.rights, issued: rec.issued, expires: rec.expires, revoked: false, rotated: next.rotated });
+
+  console.log('ключи заменены: ' + rec.name + ' (' + id + ')');
+  console.log('  старые ключи больше не действуют, новые лежат в ' + path.relative(ROOT, path.join(DIR, id + '.key')));
+  console.log('  передай участнику новые файлы лично');
+  return 0;
+}
+
 const cmd = (process.argv[2] || 'list').toLowerCase();
-const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke };
+const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate };
 if (!map[cmd]) {
-  console.log('команды: issue | list | show | challenge | check | renew | revoke');
+  console.log('команды: issue | list | show | challenge | check | renew | rotate | revoke');
   process.exit(2);
 }
 process.exit(map[cmd]());
