@@ -2,6 +2,8 @@
 //
 //   node tools/route.js "сделай смету по акту"
 //   node tools/route.js list
+//   node tools/route.js check                     проверить маршруты: широкие шаблоны, перекрытия
+//   node tools/route.js explain "текст задачи"    кто претендовал и почему выбран этот маршрут
 //   node tools/route.js add --pattern "смет" --stream tcp --skill estimate-flow \
 //        --address 10.2.0.1/16 --checks "check-estimate"
 //   node tools/route.js remove <id>
@@ -14,7 +16,9 @@ const path = require('path');
 const router = require('./router');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных можно переопределить — так же, как в router.js: тесты работают
+// во временном каталоге и не трогают настоящий data/routes.json
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const FILE = path.join(DATA, 'routes.json');
 
 function arg(name, def) {
@@ -66,6 +70,19 @@ function cmdList() {
   return 0;
 }
 
+function cmdCheck() {
+  const v = router.validate(router.loadRoutes());
+  router.printValidate(v);
+  return v.problems.length ? 1 : 0;
+}
+
+function cmdExplain() {
+  const task = process.argv.slice(3).join(' ').trim();
+  if (!task) { console.log('нужно: route.js explain "<текст задачи>"'); return 2; }
+  router.printExplain(router.explain(task));
+  return 0;
+}
+
 function cmdAdd() {
   const pattern = arg('--pattern', '');
   const skill = arg('--skill', '');
@@ -79,6 +96,13 @@ function cmdAdd() {
   }
   if (stream && !['tcp', 'udp', 'icmp'].includes(stream)) { console.log('поток: tcp | udp | icmp'); return 2; }
   try { new RegExp(pattern, 'i'); } catch (e) { console.log('pattern — не регулярка: ' + e.message.slice(0, 60)); return 2; }
+  // широкий шаблон не добавляем: он совпадёт со всем и будет выигрывать у точных
+  const single = router.validate([{ id: id || skill, pattern, skill, stream: stream || 'udp', checks }]);
+  if (single.problems.length) {
+    for (const p of single.problems) console.log('шаблон отклонён: ' + p.message);
+    return 2;
+  }
+  for (const w of single.warnings) console.log('осторожно: ' + w.message);
   // в файл пишем только свои маршруты: встроенные остаются в router.js
   const list = load() || [];
   const routeId = id || (skill + '-' + (list.length + 1));
@@ -103,6 +127,8 @@ function cmdRemove() {
 const cmd = (process.argv[2] || '').toLowerCase();
 let code = 2;
 if (cmd === 'list') code = cmdList();
+else if (cmd === 'check') code = cmdCheck();
+else if (cmd === 'explain') code = cmdExplain();
 else if (cmd === 'add') code = cmdAdd();
 else if (cmd === 'remove') code = cmdRemove();
 else code = cmdRoute();
