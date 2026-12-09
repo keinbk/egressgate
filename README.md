@@ -4,59 +4,82 @@
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A signed certificate for every artifact an agent releases.** Русская версия: [README.ru.md](README.ru.md). EgressGate decides whether a
-result may leave the agent at all, and produces evidence for the decision — not another wrapper
-around an LLM call.
+## What this is, in plain words
 
-Most "LLM routers" decide *where a request goes* (cheap model vs strong model, provider
-failover, cost). EgressGate sits on the other side: it decides **whether a result may
-leave the agent at all**, and it produces evidence for every decision.
+Think of a factory gate. To take a box out of the warehouse you need a **pass for that exact
+box**: what it is, who checked it, and until when the pass is valid. The guard does not trust
+your face or your word — he checks the pass and matches it to the box.
+
+EgressGate is that gate, for an **AI agent**. The agent writes estimates, letters, reports and
+sends them to people. We cannot review every line it produces, but we can make sure that
+**nothing leaves without a pass**.
 
 ```
-      input                route                work                 egress
- ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌────────────────────┐
- │ classify     │ → │ skill/route  │ → │ model by     │ → │ certificate → send │
- │ TCP/UDP/ICMP │   │ + address    │   │ device state │   │ hash, TTL, checks  │
- └──────────────┘   └──────────────┘   └──────────────┘   └────────────────────┘
-                                                                    │
-                                                    no certificate → back to work
+a normal agent        "I was careful, I think I checked"   → sends
+an agent behind the gate  "here is a pass for a file with this hash" → and only then sends
 ```
 
-## Why
+## The problem it solves
 
-An agent that "seems careful" is not the same as an agent that cannot hand over an
-unchecked file. EgressGate makes the difference structural:
+An agent looks careful, but its mistakes are in details, not in reasoning:
 
-- important work is classified as **TCP** and cannot be released without a **certificate**;
-- the certificate is bound to the file **hash** and **expires** (default 24 h);
-- a changed file invalidates the certificate — you cannot check one file and send another;
-- inbound material goes through a **DMZ** (quarantine) before it reaches any registry;
-- dangerous actions require an **explicit, one-time approval** from a human;
-- every decision is written to an audit log.
+```
+checked one file      sent another (rebuilt after the check)
+checked yesterday     sent today, when the numbers are stale
+wrong recipient       the letter went to the client instead of the engineer
+no evidence           "I checked it" — prove it
+```
 
-## Components
+All four are about **egress**, not about the model. That is why the tool is about egress.
 
-| file | role |
-|---|---|
-| `tools/firewall.js` | flow classes (TCP/UDP/ICMP), connection tracking, certificates, approvals, audit log |
-| `tools/bus.js` | event bus: unicast (one recipient), multicast (topic fan-out), broadcast (all, gated) |
-| `tools/exec.js` | the only path for dangerous commands: allow / need approval / never |
-| `tools/lib/guard.js` | deletion guard inside your own tools: temp is free, user data needs approval |
-| `tools/anycast.js` | model selection from device state (temperature, load) and task class |
-| `tools/rate.js` | simple window limiter (e.g. max 40 inbound files per hour) |
-| `tools/audit_danger.js` | static audit: which tools can delete data without a guard |
+## What it looks like in practice
 
-## See it in 30 seconds
+```
+1. the agent produced an estimate   the file exists, nothing has left yet
+2. it asks for a pass              certify: hashes the file, runs checks, signs
+3. it tries to send                send: the gate compares hash and signature
+4. the file was swapped            hash mismatch → refused, the result goes back to work
+5. an estimate needs a signature   without sign:estimates it will not be released
+```
+
+A refusal always carries a reason, never a silent drop:
+
+```
+code 4   no pass — check it first
+code 5   the pass expired or the file changed
+code 6   the signature does not match — the pass is forged
+code 7   the owner's approval is required
+code 9   the control service is unreachable — work locally, release nothing
+code 10  an estimate without the estimator's signature
+```
+
+## What you get
+
+```
+evidence      every released file carries a signature, a hash and an expiry
+tamper guard  checked one file, sent another — refused
+roles/leases  rights come from a role for 72 hours and renew with a check
+offline work  service down — keep working, release nothing
+integrations  MCP server and LangChain / LlamaIndex adapters
+```
+
+## What this is not
+
+```
+prompt filtering    other tools do that
+model calls         EgressGate decides what leaves, not what is asked
+TLS out of the box  the service speaks HTTP; one command enables HTTPS for an office LAN
+```
+
+## Try it in a minute
 
 ```bash
-git clone https://github.com/keinbk/egressgate
-cd egressgate
-node tools/demo.js
+git clone https://github.com/keinbk/egressgate && cd egressgate
+node tools/walkthrough.js
 ```
 
-The demo walks a document through the whole path: classification, a blocked send with no
-certificate, a question that holds the flow, a certificate bound to the file hash, then a
-tampered file that is refused. Nothing to configure; it cleans up after itself.
+The walkthrough runs the whole path on a real file: attachment → refusal without a pass →
+certificate → release → swapped file → sealed envelope. Every step prints its exit code.
 
 ## Quick start
 
@@ -490,6 +513,14 @@ single use     used once, marked "used", the next identical call needs a new ans
 wildcard       only when the approved command explicitly ends with *
 expiry         15 minutes, after that the answer is stale
 ```
+
+## Stability
+
+Data formats are frozen as **v1**: see [docs/FORMATS.md](docs/FORMATS.md). Fields may be
+added; removing a field or changing its type and meaning is breaking and requires v2.
+`tests/formats.js` fails when a format drifts.
+
+Before 1.0 the command-line interface may still change.
 
 ## Operations
 
