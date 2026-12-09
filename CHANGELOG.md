@@ -7,6 +7,22 @@
 
 Ничего пока.
 
+## [0.24.0] — 2026-12-09
+
+### Добавлено
+
+- `docs/ROUTING.md`: три раздела, которых не хватало для полной картины:
+  • «Каналы и обработка» — raw (prefilter) → метки (mangle) → маршрут → обработчик,
+    с лимитами и журналом портов;
+  • «Рассылка» — unicast лично, multicast по подписке с дедупликацией, broadcast
+    только с подтверждением (код 7);
+  • «Преобразование адресов» — что именно уходит наружу при выпуске, а что остаётся.
+- Оба README ссылаются на эти разделы.
+
+### Изменено
+
+- Ничего в поведении: только документация. `npm test` — 241 проверка, как было.
+
 ## [0.23.1] — 2026-12-09
 
 ### Добавлено
@@ -524,7 +540,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/keinbk/egressgate/releases/tag/v0.24.0
 [0.23.1]: https://github.com/keinbk/egressgate/releases/tag/v0.23.1
 [0.23.0]: https://github.com/keinbk/egressgate/releases/tag/v0.23.0
 [0.22.0]: https://github.com/keinbk/egressgate/releases/tag/v0.22.0
