@@ -135,6 +135,23 @@ if (smetaSnap) {
   check('пропавший источник выкидывает знание', /источник не найден/.test(goneRun.out), 'K-100');
 }
 
+
+// 9. generated: сгенерированный документ по хешу не сверяется
+{
+  const crypto = require('crypto');
+  const gen = path.join(ROOT, 'docs', '_generated_probe.md');
+  fs.writeFileSync(gen, '# собрано инструментом\n', 'utf8');
+  write('knowledge.json', [
+    { id: 'K-200', title: 'Собранный документ', version: '1', source: 'docs/_generated_probe.md', generated: true, owner: 'инструмент', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: crypto.createHash('sha256').update('не совпадёт').digest('hex') },
+  ]);
+  const r = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('generated не сверяется по хешу', /Собранный документ/.test(r.out), 'K-200');
+  fs.appendFileSync(gen, '\nправка\n', 'utf8');
+  const r2 = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('generated не выпадает после правки', /Собранный документ/.test(r2.out), 'K-200');
+  fs.unlinkSync(gen);
+}
+
 // уборка
 for (const f of ['rules.json', 'rule_leases.json', 'knowledge.json', 'routes.json']) {
   try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}

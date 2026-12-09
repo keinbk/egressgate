@@ -7,6 +7,20 @@
 
 Ничего пока.
 
+## [0.23.1] — 2026-12-09
+
+### Добавлено
+
+- Знания с `generated: true` (документы, которые собирает инструмент: карта структуры,
+  отчёты) по хешу не сверяются — иначе они выпадали бы из контекста после каждой
+  пересборки. Срок и доверие к ним применяются как обычно.
+- `tests/context.js`: две проверки — generated попадает в контекст и не выпадает после правки.
+
+### Изменено
+
+- `docs/ROUTING.md`: в правилах актуальности знаний появился пункт про generated.
+- `npm test` прогоняет двадцать два набора: 239 + 2 = 241 проверка.
+
 ## [0.23.0] — 2026-12-09
 
 ### Добавлено
@@ -510,7 +524,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/keinbk/egressgate/releases/tag/v0.23.1
 [0.23.0]: https://github.com/keinbk/egressgate/releases/tag/v0.23.0
 [0.22.0]: https://github.com/keinbk/egressgate/releases/tag/v0.22.0
 [0.21.1]: https://github.com/keinbk/egressgate/releases/tag/v0.21.1
