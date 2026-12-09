@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.21.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/memory.js` — индекс по документам и коду и поиск по словам: `build`, `search`,
+  `stats`. Каждое слово запроса должно найтись; синонимы расширяют слово («пропуск» →
+  «сертификат»), а не размывают выдачу.
+- `tools/rules_audit.js` — аудит реестра правил: сколько действующих и отменённых, раскладка
+  по темам, слишком короткие тексты, дубликаты, правила без аренды, битые ссылки на файлы.
+  Ничего не меняет.
+- `docs/ROUTING.md` — модель целиком на одной странице: вход, маршрут, работа, выпуск,
+  адреса и маски важности, аренда правил, очередь, что считается ошибкой маршрута.
+- `tests/memory.js` — 12 проверок индекса, поиска, синонимов и аудита.
+
+### Изменено
+
+- `npm test` прогоняет двадцать один набор: 205 + 12 = 217 проверок.
+
 ## [0.20.1] — 2026-12-09
 
 ### Исправлено
@@ -431,7 +449,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/keinbk/egressgate/releases/tag/v0.21.0
 [0.20.1]: https://github.com/keinbk/egressgate/releases/tag/v0.20.1
 [0.20.0]: https://github.com/keinbk/egressgate/releases/tag/v0.20.0
 [0.19.1]: https://github.com/keinbk/egressgate/releases/tag/v0.19.1

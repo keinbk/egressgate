@@ -57,5 +57,7 @@ jobs:
         run: node tests/addressing.js
       - name: privacy
         run: node tests/privacy.js
+      - name: memory
+        run: node tests/memory.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
