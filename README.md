@@ -315,6 +315,33 @@ bus.js       send      2 unknown recipient
 anycast.js             0 model chosen · 3 queue (device unavailable or too hot)
 ```
 
+## Evidence: snapshot, signature, journal
+
+A certificate says "this file was checked". But the work was done against rules and knowledge —
+those must be showable too.
+
+```
+snapshot   data/context/ctx-*.json: route, rules with levels and hashes,
+           knowledge with versions, hash of the whole context
+signature  signed with the system key: any edit shows
+journal    data/context/journal.jsonl: append-only chain, each entry
+           references the previous entry's hash
+```
+
+```bash
+node tools/snapshot_log.js verify
+→ snapshots in journal: 14
+→ chain is intact, no substitutions or gaps
+```
+
+The journal catches what a per-file signature cannot:
+
+```
+snapshot replaced    context hash does not match the journal entry
+snapshot deleted     entry exists, file does not
+journal edited       line hash does not match or prev breaks
+```
+
 ## All tools
 
 | инструмент | что делает |

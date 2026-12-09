@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
+const snapshotLog = require('./snapshot_log');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -271,6 +272,8 @@ function cmdAssemble() {
   fs.mkdirSync(SNAP_DIR, { recursive: true });
   fs.writeFileSync(path.join(SNAP_DIR, snapshot.id + '.json'), JSON.stringify(snapshot, null, 1), 'utf8');
   fs.writeFileSync(path.join(SNAP_DIR, 'latest.json'), JSON.stringify(snapshot, null, 1), 'utf8');
+  // append-only журнал: видно, что ни один снимок не выпал
+  try { snapshotLog.append(snapshot); } catch (e) {}
 
   console.log(body);
   console.log('');
