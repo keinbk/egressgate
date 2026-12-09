@@ -27,6 +27,27 @@ const CONFIG = path.join(DATA, 'control.json');
 const LEASE = path.join(DATA, 'lease.json');
 const RULES = path.join(DATA, 'rules.bundle.json');
 
+// Если сервис на https, а рядом лежит его самоподписанный сертификат (data/tls.crt),
+// доверяем именно ему. NODE_EXTRA_CA_CERTS читается только при старте процесса,
+// поэтому перезапускаем себя с этой переменной — безопаснее, чем отключать проверку.
+if (!process.env.NODE_EXTRA_CA_CERTS && !process.argv.includes('--insecure')) {
+  const crt = path.join(DATA, 'tls.crt');
+  let httpsUrl = false;
+  try {
+    const c = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+    httpsUrl = String(c.url || '').startsWith('https:');
+  } catch (e) {}
+  if (httpsUrl && fs.existsSync(crt)) {
+    const { spawnSync } = require('child_process');
+    const r = spawnSync(process.execPath, [__filename, ...process.argv.slice(2)], {
+      stdio: 'inherit',
+      env: { ...process.env, NODE_EXTRA_CA_CERTS: crt },
+    });
+    process.exit(r.status == null ? 1 : r.status);
+  }
+}
+
+
 function arg(name, def) {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : def;

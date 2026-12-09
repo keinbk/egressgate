@@ -15,6 +15,7 @@
 // файлами можно, выпускать что-то наружу — нельзя (код 9).
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -28,6 +29,8 @@ const DIR = path.join(DATA, 'identities');
 const RULES = path.join(DATA, 'rules.json');
 const RELAY = path.join(DATA, 'relay.jsonl');
 const LEASES = path.join(DATA, 'leases.jsonl');
+const TLS_KEY = path.join(DATA, 'tls.key');
+const TLS_CRT = path.join(DATA, 'tls.crt');
 const PRESENCE = path.join(DATA, 'presence.jsonl');
 
 const LEASE_HOURS = 72;
@@ -93,8 +96,7 @@ function append(file, rec) {
   fs.appendFileSync(file, JSON.stringify(rec) + '\n', 'utf8');
 }
 
-function server() {
-  return http.createServer(async (req, res) => {
+async function handler(req, res) {
     const parsed = url.parse(req.url, true);
     const p = parsed.pathname;
 
@@ -193,15 +195,33 @@ function server() {
       return json(res, 200, { ok: true });
     }
 
-    return json(res, 404, { ok: false, error: 'нет такого адреса' });
-  });
+  return json(res, 404, { ok: false, error: 'нет такого адреса' });
+}
+
+function server() {
+  return http.createServer(handler);
 }
 
 if (require.main === module) {
   const port = Number(arg('--port', process.env.CONTROL_PORT || 8099));
   const host = arg('--host', '127.0.0.1');
-  server().listen(port, host, () => {
-    console.log('сервис управления: http://' + host + ':' + port);
+  const useTls = process.argv.includes('--https') || process.env.CONTROL_TLS === '1';
+  const scheme = useTls ? 'https' : 'http';
+  let srv;
+  if (useTls) {
+    const keyFile = arg('--key', TLS_KEY);
+    const certFile = arg('--cert', TLS_CRT);
+    if (!fs.existsSync(keyFile) || !fs.existsSync(certFile)) {
+      console.log('нет сертификата: ' + certFile);
+      console.log('создай: node tools/tls.js gen --host <адрес>');
+      process.exit(4);
+    }
+    srv = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }, handler);
+  } else {
+    srv = http.createServer(handler);
+  }
+  srv.listen(port, host, () => {
+    console.log('сервис управления: ' + scheme + '://' + host + ':' + port);
     if (host === '0.0.0.0' || host === '::') {
       for (const u of lanUrls(port)) console.log('  в локальной сети: ' + u);
     }
