@@ -7,6 +7,31 @@
 
 Ничего пока.
 
+## [0.25.1] — 2026-12-09
+
+### Исправлено
+
+- Рассинхронизация выпуска: `main` нёс `package.json` 0.24.0 при `CHANGELOG` 0.25.0 и теге
+  v0.25.0. Причина — `bump.js` сообщал «✓ коммит», не проверив, что коммит действительно
+  создан и содержит новую версию; тег при этом создавался вручную поверх старого коммита.
+  Теперь bump проверяет `HEAD:package.json`, при расхождении отказывается создавать тег
+  и завершается с кодом 1.
+
+### Добавлено
+
+- `tools/release_check.js` — сверка выпуска: версия в `package.json` = верхний раздел
+  `CHANGELOG` = последний тег = версия в коммите тега; число наборов в `npm test` = числу
+  файлов `tests/*.js`; в README нет чужой версии; рабочее дерево чистое. Адреса вида
+  `10.2.0.1` версией не считаются.
+- CI-задача `release-check`: рассинхронизация версий роняет сборку.
+- `npm run release:check` для запуска вручную.
+
+### Изменено
+
+- `RELEASING.md`: проверка перед выпуском — полный `npm test` (было `tests/smoke.js`) плюс
+  обязательный `release_check`, с пошаговым порядком публикации.
+- `npm test` прогоняет двадцать три набора: 249 проверок.
+
 ## [0.25.0] — 2026-12-09
 
 ### Исправлено
@@ -576,7 +601,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.25.1...HEAD
+[0.25.1]: https://github.com/keinbk/egressgate/releases/tag/v0.25.1
 [0.25.0]: https://github.com/keinbk/egressgate/releases/tag/v0.25.0
 [0.24.1]: https://github.com/keinbk/egressgate/releases/tag/v0.24.1
 [0.24.0]: https://github.com/keinbk/egressgate/releases/tag/v0.24.0
