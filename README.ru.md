@@ -155,7 +155,7 @@ node tools/setup_employee.js                 # ключи и код (публи�
 node tools/identity.js register "<код>" --name "Анна" --role engineer --days 3
 
 # снова у сотрудника
-node tools/setup_employee.js <id> --url http://192.168.77.10:8099
+node tools/setup_employee.js <id> --url http://192.168.1.10:8099
 node tools/setup_employee.js --check         # id, сервис, режим, остаток аренды
 ```
 
@@ -165,7 +165,7 @@ node tools/setup_employee.js --check         # id, сервис, режим, о�
 
 ```bash
 node tools/control_server.js --host 0.0.0.0 --port 8099   # на машине владельца
-echo '{"url":"http://192.168.77.10:8099"}' > data/control.json
+echo '{"url":"http://192.168.1.10:8099"}' > data/control.json
 node tools/control.js status                             # online | local-only | standalone
 node tools/control.js lease <id>
 ```
@@ -184,7 +184,7 @@ POST /api/relay     сообщение владельцу
 В локальной сети HTTP достаточно; для офисной сети включите HTTPS одной командой:
 
 ```bash
-node tools/tls.js gen --host 192.168.77.10     # самоподписанный сертификат
+node tools/tls.js gen --host 192.168.1.10     # самоподписанный сертификат
 node tools/control_server.js --host 0.0.0.0 --port 8099 --https
 ```
 
@@ -201,6 +201,42 @@ local-only   сервис настроен, но связи нет: со сво�
 ```
 
 Не выпустить дешевле, чем выпустить без проверки.
+
+## Адреса, маршруты, очередь и аренда правил
+
+«Сеть» вокруг шлюза: правила, навыки и документы получают адреса, задача — маршрут,
+работа — очередь по важности, правило — срок жизни.
+
+```bash
+# адреса: 10.1.<группа>.<номер> правила, 10.2.0.x навыки, 10.3.0.x документы
+node tools/addresses.js assign --group rules --id R-001 --mask 32 --tag safety
+node tools/addresses.js assign --group skills --id estimate-flow --mask 16
+node tools/addresses.js lookup R-001
+node tools/addresses.js map                    # ADDRESS_MAP.md
+
+# маршрут задачи: поток, навык, адрес, обязательные проверки
+node tools/route.js add --pattern "смет" --stream tcp --skill estimate-flow \
+     --address 10.2.0.1/16 --checks "check-estimate"
+node tools/route.js "сделай смету по акту"
+
+# очередь: сначала просроченное, потом важное
+node tools/qos.js add "сделать смету" --priority 1 --due 2026-12-10
+node tools/qos.js next
+
+# аренда правила: 72 часа, продление после проверки
+node tools/rule_leases.js add "Нельзя удалять данные без подтверждения" --mask 32
+node tools/rule_leases.js init && node tools/rule_leases.js auto
+node tools/rule_leases.js report               # RULES_TTL.md
+```
+
+```
+маска      /32 бессрочное · /24 важное · /16 обычное · /8 справочное
+маршрут    TCP без сертификата не выпускается, UDP/ICMP — без проверок
+очередь    просроченное → приоритет → срок
+аренда     живое 72 ч, редкое до 720 ч, простой 1000+ ч — на разбор
+```
+
+Истечение правила **ничего не удаляет**: правило попадает в отчёт, решает человек.
 
 ## Подпись смет и учёт времени
 

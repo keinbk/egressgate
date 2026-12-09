@@ -7,6 +7,33 @@
 
 Ничего пока.
 
+## [0.20.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/addresses.js` — адресация правил, навыков и документов: `10.1.<группа>.<номер>`,
+  `10.2.0.<номер>`, `10.3.0.<номер>`; маска — важность (/32 бессрочное … /8 справочное);
+  `assign`, `set`, `lookup`, `list`, `map` (строит `ADDRESS_MAP.md`).
+- `tools/route.js` — маршрут задачи: поток (TCP/UDP/ICMP), навык, адрес навыка, обязательные
+  проверки. Маршруты — данные в `data/routes.json`, правятся командой `add`.
+- `tools/qos.js` — очередь задач: просроченное → приоритет → срок; `add`, `next`, `list`,
+  `done`, `drop` с причиной.
+- `tools/rule_leases.js` — аренда правил: 72 часа, продление только после проверки,
+  редкие до 720 ч, простой 1000+ ч — на разбор, /32 бессрочны; истечение ничего не удаляет.
+- `tools/leak_check.js` + `tests/privacy.js` — проверка, что в публичный проект не попали
+  адреса домашней сети, пути машины, имена заказчиков, рабочие почты, телефоны и ключи.
+  Блокирующая проверка в CI.
+- `tests/addressing.js` — 19 проверок адресации, маршрутов, очереди и аренды правил.
+
+### Исправлено
+
+- Из репозитория убраны примеры с настоящими данными: адрес домашней сети, путь машины,
+  название объекта. Заменены на обезличенные (`192.168.1.10`, `/tmp/work`, «объект А»).
+
+### Изменено
+
+- `npm test` прогоняет двадцать наборов: 181 + 19 + 5 = 205 проверок.
+
 ## [0.19.1] — 2026-12-09
 
 ### Изменено
@@ -397,7 +424,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/keinbk/egressgate/releases/tag/v0.20.0
 [0.19.1]: https://github.com/keinbk/egressgate/releases/tag/v0.19.1
 [0.19.0]: https://github.com/keinbk/egressgate/releases/tag/v0.19.0
 [0.18.0]: https://github.com/keinbk/egressgate/releases/tag/v0.18.0

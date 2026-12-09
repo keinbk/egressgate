@@ -4,7 +4,7 @@
 //   node tools/control.js lease <id>    получить аренду (нужен приватный ключ <id>.key)
 //   node tools/control.js rules         забрать подписанный набор правил
 //   node tools/control.js mode          online | local-only | standalone
-//   node tools/control.js url http://192.168.77.10:8099   записать адрес сервиса
+//   node tools/control.js url http://192.168.1.10:8099   записать адрес сервиса
 //
 // Адрес сервиса: data/control.json {"url": "http://..."} или переменная EGRESSGATE_CONTROL_URL.
 //

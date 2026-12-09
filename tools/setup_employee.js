@@ -1,7 +1,7 @@
 // Подключение сотрудника одной командой: ключи, код, привязка, аренда, проверка.
 //
 //   node tools/setup_employee.js                    шаг 1: создать ключи и получить код
-//   node tools/setup_employee.js <id> --url http://192.168.77.10:8099
+//   node tools/setup_employee.js <id> --url http://192.168.1.10:8099
 //                                                   шаг 2: привязать ключи, указать сервис, взять аренду
 //   node tools/setup_employee.js --check            проверить, что всё на месте
 //
@@ -115,7 +115,7 @@ async function step2(id) {
 
   const url = arg('--url', '') || serviceUrl();
   if (!url) {
-    console.log('не указан адрес сервиса: --url http://192.168.77.10:8099');
+    console.log('не указан адрес сервиса: --url http://192.168.1.10:8099');
     return 2;
   }
 

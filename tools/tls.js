@@ -1,6 +1,6 @@
 // Самоподписанный сертификат для сервиса управления.
 //
-//   node tools/tls.js gen --host 192.168.77.10 [--days 825]
+//   node tools/tls.js gen --host 192.168.1.10 [--days 825]
 //   node tools/tls.js info
 //
 // Кладёт data/tls.key и data/tls.crt. Сертификат самоподписанный: браузер и клиент

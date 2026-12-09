@@ -1,0 +1,275 @@
+// Аренда правил: правило живёт 72 часа, продление — только после проверки.
+//
+//   node tools/rule_leases.js init                 завести аренды по реестру правил
+//   node tools/rule_leases.js report               что истекает и что на разбор
+//   node tools/rule_leases.js auto                 продлить живые, проблемные — в отчёт
+//   node tools/rule_leases.js check <id>           почему правило не продлевается
+//   node tools/rule_leases.js renew <id>
+//   node tools/rule_leases.js add "<текст>" --mask 16 --tag estimates
+//
+// Логика:
+//   /32  бессрочное — не истекает никогда, продление не требуется
+//   живое (использовалось за неделю) — 72 часа
+//   редкое — 72 + 24 за каждую неделю простоя, максимум 720 часов
+//   простой 1000+ часов — в раздел «на разбор»: нужно ли правило вообще
+//
+// Истечение НИЧЕГО не удаляет: правило попадает в отчёт, решение принимает человек.
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const RULES = path.join(DATA, 'rules.json');
+const LEASES = path.join(DATA, 'rule_leases.json');
+const REPORT = path.join(ROOT, 'RULES_TTL.md');
+
+const LEASE_MIN_H = 72;
+const LEASE_STEP_H = 24;
+const LEASE_MAX_H = 720;
+const IDLE_REVIEW_H = 1000;
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function loadRules() {
+  try {
+    const d = JSON.parse(fs.readFileSync(RULES, 'utf8'));
+    return Array.isArray(d) ? d : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveRules(list) {
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(RULES, JSON.stringify(list, null, 1), 'utf8');
+}
+
+function loadLeases() {
+  try {
+    const d = JSON.parse(fs.readFileSync(LEASES, 'utf8'));
+    return d && typeof d === 'object' ? d : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLeases(obj) {
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(LEASES, JSON.stringify(obj, null, 1), 'utf8');
+}
+
+function hours(n, unit) {
+  return n * (unit === 'd' ? 24 : 1) * 3600000;
+}
+
+function isCancelled(rule) {
+  const text = String(rule.text || '').replace(/^\*+/, '').trim().toUpperCase();
+  return text.startsWith('ОТМЕНЕНО') || text.startsWith('CANCELLED');
+}
+
+function idleHours(lease) {
+  const last = new Date(lease.last_used || lease.issued || 0).getTime();
+  return Math.max(0, (Date.now() - last) / 3600000);
+}
+
+function leaseHours(lease) {
+  if (lease.permanent) return 0;
+  const idle = idleHours(lease);
+  if (idle <= 24 * 7) return LEASE_MIN_H;
+  return Math.min(LEASE_MAX_H, LEASE_MIN_H + Math.floor(idle / (24 * 7)) * LEASE_STEP_H);
+}
+
+function health(rule) {
+  const problems = [];
+  const text = String(rule.text || '');
+  if (text.trim().length < 15) problems.push('текст правила слишком короткий');
+  // проверяем только настоящие пути (со слэшем): голое имя файла — обычно пример
+  const re = /([\w\-./\\а-яёА-ЯЁ]+\.(?:jsonl|json|xlsx|docx|md|py|js|txt))/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const raw = m[1].replace(/\\/g, '/');
+    if (!raw.includes('/')) continue;
+    if (raw.startsWith('~') || raw.includes('.dsh')) continue;
+    const name = raw.split('/').pop();
+    const dirs = ['tools', 'docs', 'data', 'integrations', 'tests', '.'];
+    const found = dirs.some((d) => fs.existsSync(path.join(ROOT, d, name)));
+    if (!found) problems.push('файл не найден: ' + name);
+  }
+  return problems;
+}
+
+function fmtDate(ms) {
+  const d = new Date(ms);
+  return d.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function cmdAdd() {
+  const text = process.argv[3];
+  const mask = Number(arg('--mask', 16));
+  const tag = arg('--tag', '');
+  if (!text) {
+    console.log('нужно: rule_leases.js add "<текст>" --mask 32|24|16|8 [--tag тема]');
+    return 2;
+  }
+  const rules = loadRules();
+  const id = 'R-' + String(rules.length + 1).padStart(3, '0');
+  rules.push({ id, text, mask, tag, at: new Date().toISOString() });
+  saveRules(rules);
+  console.log('правило добавлено: ' + id + (mask === 32 ? ' — бессрочное' : ' — важно /' + mask));
+  return 0;
+}
+
+function cmdInit() {
+  const rules = loadRules();
+  if (!rules.length) {
+    console.log('правил нет — добавь: rule_leases.js add "<текст>" --mask 16');
+    return 2;
+  }
+  const leases = loadLeases();
+  const now = Date.now();
+  let added = 0;
+  for (const r of rules) {
+    if (leases[r.id]) continue;
+    const permanent = Number(r.mask) === 32;
+    leases[r.id] = {
+      mask: r.mask, tag: r.tag || '', permanent,
+      issued: new Date(now).toISOString(),
+      last_used: new Date(now).toISOString(),
+      expires: permanent ? null : new Date(now + hours(LEASE_MIN_H, 'h')).toISOString(),
+    };
+    added++;
+  }
+  saveLeases(leases);
+  const perm = Object.values(leases).filter((l) => l.permanent).length;
+  console.log('правил: ' + rules.length + ' · добавлено аренд: ' + added + ' · бессрочных (/32): ' + perm);
+  return 0;
+}
+
+function cmdReport() {
+  const rules = loadRules();
+  const byId = Object.fromEntries(rules.map((r) => [r.id, r]));
+  const leases = loadLeases();
+  if (!Object.keys(leases).length) {
+    console.log('аренд нет — сначала init');
+    return 2;
+  }
+  const rows = [];
+  for (const [id, l] of Object.entries(leases)) {
+    if (l.permanent) continue;
+    if (!l.expires) continue;
+    rows.push({ id, l, left: (new Date(l.expires).getTime() - Date.now()) / 3600000 });
+  }
+  rows.sort((a, b) => a.left - b.left);
+  const expired = rows.filter((r) => r.left < 0);
+  const soon = rows.filter((r) => r.left >= 0 && r.left <= 24);
+  const perms = Object.values(leases).filter((l) => l.permanent).length;
+  const review = Object.entries(leases).filter(([, l]) => !l.permanent && idleHours(l) >= IDLE_REVIEW_H);
+
+  console.log('бессрочных (/32): ' + perms);
+  console.log('истекло: ' + expired.length + ' · истекает за сутки: ' + soon.length + ' · на разбор (простой 1000+ ч): ' + review.length);
+
+  const lines = ['# Сроки правил', '', 'Правила с маской /32 бессрочны и здесь не показываются.', '',
+    'Аренда: живое правило — 72 часа, редкое — дольше (до 720 ч). Простой 1000+ часов — на разбор.', ''];
+  if (review.length) {
+    lines.push('## На разбор: нужно ли правило', '', '| правило | тема | простой |', '|---|---|---|');
+    for (const [id, l] of review.slice(0, 40)) lines.push('| ' + id + ' | ' + (l.tag || '') + ' | ' + Math.round(idleHours(l)) + ' ч |');
+    lines.push('');
+  }
+  if (expired.length) {
+    lines.push('## Истекли — требуют пересмотра', '', '| правило | тема | срок |', '|---|---|---|');
+    for (const r of expired) lines.push('| ' + r.id + ' | ' + (byId[r.id] ? byId[r.id].tag || '' : '') + ' | ' + fmtDate(new Date(r.l.expires).getTime()) + ' |');
+    lines.push('');
+  }
+  if (soon.length) {
+    lines.push('## Истекают за сутки', '', '| правило | тема | осталось |', '|---|---|---|');
+    for (const r of soon) lines.push('| ' + r.id + ' | ' + (byId[r.id] ? byId[r.id].tag || '' : '') + ' | ' + Math.round(r.left) + ' ч |');
+    lines.push('');
+  }
+  fs.writeFileSync(REPORT, lines.join('\n'), 'utf8');
+  console.log('отчёт: RULES_TTL.md · истечение ничего не удаляет');
+  return 0;
+}
+
+function cmdAuto() {
+  const rules = loadRules();
+  const byId = Object.fromEntries(rules.map((r) => [r.id, r]));
+  const leases = loadLeases();
+  if (!Object.keys(leases).length) { console.log('аренд нет — сначала init'); return 2; }
+  let renewed = 0;
+  const problems = [];
+  const review = [];
+  for (const [id, lease] of Object.entries(leases)) {
+    if (lease.permanent) continue;
+    const rule = byId[id] || {};
+    if (isCancelled(rule)) { lease.cancelled = true; continue; }
+    const pr = health(rule);
+    if (pr.length) { problems.push(id + ': ' + pr.join('; ')); continue; }
+    const h = leaseHours(lease);
+    lease.expires = new Date(Date.now() + hours(h, 'h')).toISOString();
+    lease.lease_hours = h;
+    renewed++;
+    if (idleHours(lease) >= IDLE_REVIEW_H) review.push(id + ' (простой ' + Math.round(idleHours(lease)) + ' ч)');
+  }
+  saveLeases(leases);
+  if (problems.length) {
+    console.log('правил требуют пересмотра: ' + problems.length);
+    for (const p of problems.slice(0, 10)) console.log('  ' + p);
+  }
+  if (review.length) {
+    console.log('на разбор (простой 1000+ ч): ' + review.length);
+    for (const r of review.slice(0, 10)) console.log('  ' + r);
+  }
+  if (!problems.length && !review.length) console.log('продлено правил: ' + renewed);
+  return 0;
+}
+
+function cmdCheck() {
+  const id = process.argv[3] || '';
+  const rule = loadRules().find((r) => r.id === id);
+  const lease = loadLeases()[id];
+  if (!lease) { console.log('нет аренды у ' + (id || '—')); return 2; }
+  if (lease.permanent) { console.log(id + ' — бессрочное правило, продление не требуется'); return 0; }
+  if (!rule) { console.log(id + ' — правило не найдено в реестре'); return 5; }
+  if (isCancelled(rule)) { console.log(id + ' — отменено, не продлевается'); return 0; }
+  const pr = health(rule);
+  if (pr.length) {
+    console.log(id + ' — не продлевается:');
+    for (const p of pr) console.log('   · ' + p);
+    return 5;
+  }
+  console.log(id + ' — проверки прошли, можно продлевать');
+  return 0;
+}
+
+function cmdRenew() {
+  const id = process.argv[3] || '';
+  const leases = loadLeases();
+  const lease = leases[id];
+  if (!lease) { console.log('нет аренды у ' + (id || '—')); return 2; }
+  if (lease.permanent) { console.log(id + ' — бессрочное, менять нечего'); return 0; }
+  const rule = loadRules().find((r) => r.id === id) || {};
+  const pr = health(rule);
+  if (pr.length) {
+    console.log('не продлеваю ' + id + ':');
+    for (const p of pr) console.log('   · ' + p);
+    return 5;
+  }
+  const h = leaseHours(lease);
+  lease.expires = new Date(Date.now() + hours(h, 'h')).toISOString();
+  lease.lease_hours = h;
+  saveLeases(leases);
+  console.log(id + ' продлено на ' + h + ' ч (до ' + fmtDate(new Date(lease.expires).getTime()) + ')');
+  return 0;
+}
+
+const cmd = (process.argv[2] || 'report').toLowerCase();
+const map = { add: cmdAdd, init: cmdInit, report: cmdReport, auto: cmdAuto, check: cmdCheck, renew: cmdRenew };
+if (!map[cmd]) {
+  console.log('команды: add | init | report | auto | check <id> | renew <id>');
+  process.exit(2);
+}
+process.exit(map[cmd]());

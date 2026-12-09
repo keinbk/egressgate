@@ -314,7 +314,7 @@ Two runs and a double-clickable launcher (`setup_employee.cmd`) cover the whole 
 
 ```bash
 node tools/setup_employee.js                       # creates keys, prints the code to send
-node tools/setup_employee.js <id> --url http://192.168.77.10:8099   # binds keys, fetches lease
+node tools/setup_employee.js <id> --url http://192.168.1.10:8099   # binds keys, fetches lease
 node tools/setup_employee.js --check               # what is my id, mode, lease
 ```
 
@@ -338,7 +338,7 @@ node tools/identity.js register "<code>" --name "Анна" --role engineer --day
 
 # back on the worker's machine — bind the local keys to that id
 node tools/identity.js adopt <id>
-node tools/control.js url http://192.168.77.10:8099
+node tools/control.js url http://192.168.1.10:8099
 node tools/control.js lease <id>
 ```
 
@@ -379,10 +379,10 @@ No tunnel needed: the service listens on the LAN interface and the worker points
 ```bash
 # on the owner's machine
 node tools/control_server.js --host 0.0.0.0 --port 8099
-# prints: в локальной сети: http://192.168.77.10:8099
+# prints: в локальной сети: http://192.168.1.10:8099
 
 # on the worker's machine
-node tools/control.js url http://192.168.77.10:8099
+node tools/control.js url http://192.168.1.10:8099
 node tools/control.js lease <id>
 ```
 
@@ -413,7 +413,7 @@ port by source address.
 On a home LAN plain HTTP is fine; for an office network enable HTTPS with one command:
 
 ```bash
-node tools/tls.js gen --host 192.168.77.10
+node tools/tls.js gen --host 192.168.1.10
 node tools/control_server.js --host 0.0.0.0 --port 8099 --https
 ```
 

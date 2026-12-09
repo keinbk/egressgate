@@ -53,5 +53,9 @@ jobs:
         run: node tests/fuzz.js
       - name: formats
         run: node tests/formats.js
+      - name: addressing
+        run: node tests/addressing.js
+      - name: privacy
+        run: node tests/privacy.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

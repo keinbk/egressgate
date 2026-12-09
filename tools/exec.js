@@ -1,6 +1,6 @@
 // Единственный путь для опасных команд: проверка ACL -> подтверждение владельца -> выполнение -> журнал.
 //
-//   node tools/exec.js "rm -rf C:\agent\tmp\мусор"
+//   node tools/exec.js "rm -rf /tmp/work/мусор"
 //   node tools/exec.js --dry "git push"
 //
 // Коды выхода:

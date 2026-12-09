@@ -1,7 +1,7 @@
 // «Фаервол агента»: типы потока, conntrack и сертификаты.
 //
 //   node tools/firewall.js classify "текст сообщения"      определить тип потока
-//   node tools/firewall.js open "смета Арцеуловская 23к1"   открыть соединение (вернёт id)
+//   node tools/firewall.js open "смета: объект А, корпус 1"   открыть соединение (вернёт id)
 //   node tools/firewall.js ask <id> "вопрос"                задать вопрос владельцу (TCP)
 //   node tools/firewall.js answer <id> "ответ"              получить ответ
 //   node tools/firewall.js certify <id> "файл.xlsx"        прогнать проверки и выдать сертификат
