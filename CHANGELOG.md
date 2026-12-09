@@ -7,6 +7,23 @@
 
 Ничего пока.
 
+## [0.14.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/setup_employee.js` — подключение сотрудника одной командой: шаг 1 создаёт ключи
+  и печатает код, шаг 2 привязывает id, записывает адрес сервиса, показывает удостоверение,
+  берёт аренду и печатает готовый MCP-фрагмент для конфига агента. `--check` показывает
+  состояние: id, сервис, режим, сколько часов аренды осталось.
+- `setup_employee.cmd` — то же для двойного клика в Windows.
+- `identity.js code` — показать код по уже созданным ключам, не перевыпуская их.
+- `tests/setup.js` — 8 проверок: код, сохранность ключей, повторный запуск, регистрация,
+  требование адреса, привязка, объяснение недоступности сервиса, режим проверки.
+
+### Изменено
+
+- `npm test` прогоняет тринадцать наборов: 125 + 8 = 133 проверки.
+
 ## [0.13.0] — 2026-12-09
 
 ### Добавлено
@@ -244,7 +261,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/keinbk/egressgate/releases/tag/v0.14.0
 [0.13.0]: https://github.com/keinbk/egressgate/releases/tag/v0.13.0
 [0.12.0]: https://github.com/keinbk/egressgate/releases/tag/v0.12.0
 [0.11.0]: https://github.com/keinbk/egressgate/releases/tag/v0.11.0

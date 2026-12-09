@@ -285,6 +285,23 @@ ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
 A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
 Details: [integrations/README.md](integrations/README.md).
 
+### One script for the worker
+
+Two runs and a double-clickable launcher (`setup_employee.cmd`) cover the whole onboarding:
+
+```bash
+node tools/setup_employee.js                       # creates keys, prints the code to send
+node tools/setup_employee.js <id> --url http://192.168.77.10:8099   # binds keys, fetches lease
+node tools/setup_employee.js --check               # what is my id, mode, lease
+```
+
+```
+step 1   keys stay local, prints one code (public keys only)
+step 2   adopts the id, writes the service URL, shows the identity, fetches a signed lease,
+         and prints the MCP snippet to paste into the agent config
+check    id, service, identity, mode, remaining lease hours
+```
+
 ### Onboarding without sending a private key
 
 The private key should never travel. Three commands, two machines:
