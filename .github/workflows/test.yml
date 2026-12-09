@@ -45,5 +45,7 @@ jobs:
         run: node tests/setup.js
       - name: sign
         run: node tests/sign.js
+      - name: launch
+        run: node tests/launch.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
