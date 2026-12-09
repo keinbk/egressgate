@@ -1,0 +1,132 @@
+// Проверка MCP-сервера: рукопожатие, список инструментов, вызовы.
+//
+//   node tests/mcp.js
+
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const CERTS = path.join(ROOT, 'certs');
+const results = [];
+
+function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+// чистое состояние
+fs.mkdirSync(DATA, { recursive: true });
+fs.mkdirSync(CERTS, { recursive: true });
+for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
+for (const f of ['conntrack.json', 'firewall_log.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+for (const f of ['mcp_doc.txt', 'mcp_doc.txt.sealed']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+
+const child = spawn(process.execPath, [path.join(ROOT, 'tools', 'mcp.js')], {
+  cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+});
+
+let buffer = '';
+const pending = new Map();
+let nextId = 1;
+
+child.stdout.on('data', (chunk) => {
+  buffer += chunk.toString('utf8');
+  let idx;
+  while ((idx = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, idx).trim();
+    buffer = buffer.slice(idx + 1);
+    if (!line) continue;
+    let msg;
+    try { msg = JSON.parse(line); } catch (e) { continue; }
+    if (msg.id != null && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  }
+});
+
+function rpc(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('нет ответа на ' + method)), 20000);
+    pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+}
+
+function callTool(name, args) {
+  return rpc('tools/call', { name, arguments: args }).then((msg) => {
+    if (!msg.result) return { ok: false, error: msg.error && msg.error.message };
+    const text = msg.result.content[0].text;
+    try { return JSON.parse(text); } catch (e) { return { raw: text }; }
+  });
+}
+
+(async () => {
+  try {
+    const init = await rpc('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '1.0.0' },
+    });
+    check('рукопожатие проходит', init.result && init.result.protocolVersion === '2025-06-18',
+      init.result ? 'версия ' + init.result.protocolVersion : 'нет ответа');
+    check('сервер представляется', init.result && init.result.serverInfo && init.result.serverInfo.name === 'egressgate',
+      init.result ? init.result.serverInfo.name + ' ' + init.result.serverInfo.version : '');
+
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+    const list = await rpc('tools/list', {});
+    const names = (list.result ? list.result.tools : []).map((t) => t.name).sort();
+    check('список инструментов', names.join(',') === 'certify,gate,identity,seal', names.join(', '));
+
+    const doc = path.join(DATA, 'mcp_doc.txt');
+    fs.writeFileSync(doc, 'Смета для клиента, итого 25 309,20', 'utf8');
+
+    const cert = await callTool('certify', { file: doc, task: 'смета для клиента' });
+    check('certify выдаёт сертификат', cert.ok && cert.signed && cert.hash, 'id ' + cert.id + ', подпись ' + (cert.signed ? 'есть' : 'нет'));
+
+    const gateOk = await callTool('gate', { id: cert.id });
+    check('gate выпускает с сертификатом', gateOk.ok && gateOk.allowed, gateOk.reason);
+
+    const gateBad = await callTool('gate', { id: 'f999' });
+    check('gate отказывает без сертификата', gateBad.ok === false && gateBad.code === 4, 'код ' + gateBad.code + ' · ' + gateBad.reason);
+
+    // файл изменился после проверки
+    fs.writeFileSync(doc, 'Смета для клиента, итого 99 999,99', 'utf8');
+    const gateChanged = await callTool('gate', { id: cert.id });
+    check('gate ловит изменение файла', gateChanged.ok === false && gateChanged.code === 6 || gateChanged.code === 5,
+      'код ' + gateChanged.code + ' · ' + gateChanged.reason);
+
+    // пломба
+    const people = require('child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'identity.js'), 'issue', 'Тест Получатель', '--rights', 'files', '--days', '1'], { cwd: ROOT, encoding: 'utf8' });
+    const pid = (people.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+    const sealed = await callTool('seal', { file: doc, to: pid });
+    check('seal создаёт конверт', sealed.ok && fs.existsSync(path.join(DATA, 'mcp_doc.txt.sealed')), path.basename(sealed.envelope || ''));
+
+    const idn = await callTool('identity', { id: pid });
+    check('identity показывает состояние', idn.ok === true, (idn.detail || '').slice(0, 40));
+
+    const unknown = await callTool('nope', {});
+    check('неизвестный инструмент отклоняется', unknown.ok === false, String(unknown.error || '').slice(0, 40));
+
+    // уборка участника
+    try {
+      const dir = path.join(DATA, 'identities');
+      for (const f of fs.readdirSync(dir)) {
+        if (f.startsWith(pid)) fs.unlinkSync(path.join(dir, f));
+      }
+    } catch (e) {}
+    try { fs.unlinkSync(doc); } catch (e) {}
+    try { fs.unlinkSync(doc + '.sealed'); } catch (e) {}
+  } finally {
+    child.kill();
+  }
+
+  const okAll = results.every(Boolean);
+  console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+  if (!okAll) process.exit(1);
+  console.log('MCP-сервер работает: агент может звать certify и gate');
+})();

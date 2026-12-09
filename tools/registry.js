@@ -125,18 +125,50 @@ function cmdVerify() {
   }
   let ok = 0;
   let broken = 0;
+  const signing = require('./lib/signing');
+  const CERTS = path.join(ROOT, 'certs');
   for (const r of all) {
     const p = path.join(ROOT, r.path || '');
     const now = sha256(p);
     if (!now) {
       broken++;
       console.log('  ✗ нет файла: ' + r.file);
-    } else if (now !== r.hash) {
+      continue;
+    }
+    if (now !== r.hash) {
       broken++;
       console.log('  ✗ подменён: ' + r.file);
-    } else {
-      ok++;
+      continue;
     }
+    // сертификат, на который ссылается запись, должен быть подписан и совпадать по хешу
+    const certFile = path.join(CERTS, r.cert || '');
+    if (!r.cert || !fs.existsSync(certFile)) {
+      broken++;
+      console.log('  ✗ нет сертификата: ' + r.file);
+      continue;
+    }
+    let cert;
+    try {
+      cert = JSON.parse(fs.readFileSync(certFile, 'utf8'));
+    } catch (e) {
+      broken++;
+      console.log('  ✗ сертификат не читается: ' + r.file);
+      continue;
+    }
+    const sig = cert.signature;
+    const copy = { ...cert };
+    delete copy.signature;
+    if (!signing.verify(copy, sig)) {
+      broken++;
+      console.log('  ✗ подпись сертификата не сходится: ' + r.file);
+      continue;
+    }
+    if (cert.hash && cert.hash !== now) {
+      broken++;
+      console.log('  ✗ хеш сертификата не совпадает с файлом: ' + r.file);
+      continue;
+    }
+    ok++;
   }
   console.log('проверено: ' + all.length + ' · целых: ' + ok + ' · битых: ' + broken);
   return broken ? 5 : 0;
