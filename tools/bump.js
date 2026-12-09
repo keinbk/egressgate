@@ -81,15 +81,30 @@ function git(args, label) {
 
 const okAdd = git(['add', 'package.json', 'CHANGELOG.md'], 'файлы добавлены');
 const okCommit = okAdd && git(['commit', '-m', 'release: v' + next], 'коммит release: v' + next);
+let tagOk = false;
 if (okCommit) {
-  const okTag = git(['tag', '-a', 'v' + next, '-m', 'v' + next], 'тег v' + next);
-  if (!okTag) {
-    console.log('  тег не создался — попробую без аннотации');
-    git(['tag', 'v' + next], 'легковесный тег v' + next);
+  tagOk = git(['tag', '-a', 'v' + next, '-m', 'v' + next], 'тег v' + next);
+  if (!tagOk) {
+    console.log('  тег с аннотацией не создался — пробую лёгкий');
+    tagOk = git(['tag', 'v' + next], 'лёгкий тег v' + next);
+  }
+  // проверяем, что тег действительно есть: молчаливый провал обходится дорого —
+  // однажды релиз ушёл без тега и пришлось ставить вручную
+  let list = '';
+  try {
+    list = String(execFileSync('git', ['tag', '-l', 'v' + next], { cwd: ROOT }));
+  } catch (e) {
+    list = '';
+  }
+  if (!list.trim().includes('v' + next)) {
+    console.log('  ✗ тег v' + next + ' не появился — остановись и разберись, релиз не публиковать');
+    tagOk = false;
   }
 } else {
   console.log('  без коммита тег не ставлю');
 }
+
+if (!tagOk) process.exitCode = 1;
 
 console.log('\nдальше:');
 console.log('  git push origin main && git push origin v' + next);
