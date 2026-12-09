@@ -37,8 +37,9 @@ function line() {
 }
 
 function nodeVersionOk() {
+  // 18 — минимальная версия: раньше нет global fetch, на котором работает клиент сервиса
   const major = Number(process.versions.node.split('.')[0]);
-  return { ok: major >= 20, version: process.versions.node };
+  return { ok: major >= 18, version: process.versions.node };
 }
 
 function currentId() {
@@ -70,7 +71,7 @@ async function step1() {
   line();
 
   const nv = nodeVersionOk();
-  console.log('node: ' + nv.version + (nv.ok ? ' — подходит' : ' — нужен 20 или новее'));
+  console.log('node: ' + nv.version + (nv.ok ? ' — подходит' : ' — нужен 18 или новее'));
   if (!nv.ok) return 3;
 
   const id = currentId();
