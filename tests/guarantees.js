@@ -11,6 +11,9 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-guar-'));
+// ключи и сертификаты — во временном каталоге; in-process проверка подписи должна
+// смотреть туда же, иначе signing.js возьмёт ключи из рабочего data/
+process.env.EGRESSGATE_DATA = TMP;
 const results = [];
 
 function run(args) {

@@ -19,7 +19,9 @@ const signing = require('./lib/signing');
 const roles = require('./roles');
 
 const ROOT = path.join(__dirname, '..');
-const DIR = path.join(ROOT, 'data', 'identities');
+// каталог данных можно переопределить: примеры и тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
 const INDEX = path.join(DIR, 'index.jsonl');
 
 function ensureDir() {

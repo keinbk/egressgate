@@ -176,6 +176,18 @@ node tools/walkthrough.js
 The walkthrough runs the whole path on a real file: attachment → refusal without a pass →
 certificate → release → swapped file → sealed envelope. Every step prints its exit code.
 
+Your own documents, same walkthrough:
+
+```bash
+node tools/walkthrough.js --smeta "Estimate ....xlsx" --act "Defect act ....docx"
+```
+
+On a real estimate you see everything the gate exists for: nothing is released without a
+certificate (code 4), an estimate is not released without the estimator's signature (code 10),
+a file swapped after the check is caught (code 5), and the certificate carries the file name,
+not the path on our machine. Everything happens in a temp directory: documents are copied,
+nothing leaves the machine.
+
 ## Quick start
 
 ```bash

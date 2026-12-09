@@ -10,7 +10,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
-const SEEN = path.join(ROOT, 'data', 'prefilter_seen.json');
+// каталог данных можно переопределить: примеры и тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const SEEN = path.join(DATA, 'prefilter_seen.json');
 const ALLOWED = new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png', '.txt', '.csv']);
 const MAX_MB = 40;
 const SPAM = /(unsubscribe|рассылка|вебинар|продвижени|купить базу|seo|крипт|казино)/i;
