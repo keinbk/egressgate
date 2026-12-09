@@ -22,10 +22,12 @@ const router = require('./router');
 const policy = require('./policy');
 
 const ROOT = path.join(__dirname, '..');
-const STATE = path.join(ROOT, 'data', 'conntrack.json');
-const CERT_DIR = path.join(ROOT, 'certs');
-const LOG = path.join(ROOT, 'data', 'firewall_log.jsonl');
-const APPROVALS = path.join(ROOT, 'data', 'approvals.json');
+// каталоги можно переопределить: тесты работают во временном каталоге и не трогают настоящие
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const STATE = path.join(DATA, 'conntrack.json');
+const CERT_DIR = process.env.EGRESSGATE_CERTS ? String(process.env.EGRESSGATE_CERTS) : path.join(ROOT, 'certs');
+const LOG = path.join(DATA, 'firewall_log.jsonl');
+const APPROVALS = path.join(DATA, 'approvals.json');
 const APPROVAL_TTL_MIN = 15;
 const CERT_TTL_HOURS = 24;
 
@@ -55,8 +57,7 @@ function now() {
 // снимок не должен попасть в сертификат.
 function loadContext(ctxId) {
   // тот же каталог данных, что у context.js: data/context (или EGRESSGATE_DATA)
-  const dataDir = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
-  const dir = path.join(dataDir, 'context');
+  const dir = path.join(DATA, 'context');
   const name = ctxId ? path.basename(String(ctxId)).replace(/\.json$/, '') : 'latest';
   let snap;
   try {
@@ -277,7 +278,7 @@ if (cmd === 'dns') {
   const q = rest.join(' ').toLowerCase();
   let idx = {};
   try {
-    idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'addr_index.json'), 'utf8'));
+    idx = JSON.parse(fs.readFileSync(path.join(DATA, 'addr_index.json'), 'utf8'));
   } catch (e) {}
   const hits = Object.entries(idx).filter(([name]) => name.toLowerCase().includes(q));
   if (!hits.length) {
@@ -298,7 +299,7 @@ if (cmd === 'acl') {
   }
   const c = rest.join(' ');
   if (actor) {
-    const file = path.join(ROOT, 'data', 'identities', actor + '.json');
+    const file = path.join(DATA, 'identities', actor + '.json');
     let rec = null;
     try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
     if (!rec) {
@@ -527,7 +528,9 @@ if (cmd === 'send') {
     console.log('   подтвердить: firewall.js approve-flow ' + flow.id + ' --comment "почему можно"');
     process.exit(7);
   }
-  const cert = JSON.parse(fs.readFileSync(path.join(ROOT, flow.certificate), 'utf8'));
+  // путь к сертификату берём из CERT_DIR: каталог может быть временным (тесты)
+  const certPath = path.join(CERT_DIR, path.basename(flow.certificate || (flow.id + '.json')));
+  const cert = JSON.parse(fs.readFileSync(certPath, 'utf8'));
   if (cert.verdict !== 'пройдено') {
     logEvent('reject', flow, { reason: 'сертификат не пройден' });
     console.log('❌ ОТКАЗ: сертификат не пройден (' + cert.verdict + ')');

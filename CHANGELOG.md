@@ -7,6 +7,36 @@
 
 Ничего пока.
 
+## [0.33.0] — 2026-12-09
+
+### Добавлено
+
+- Внешняя точка доверия для журнала снимков. Цепочка ловит правку строки и удаление, но
+  не тотальный пересчёт: кто правит журнал, может пересчитать все хеши от начала, и
+  внутренне всё сойдётся. Теперь голова журнала публикуется:
+  `node tools/snapshot_log.js anchor` пишет строку «на записи N был такой hash» в
+  `ANCHORS.md` (append-only файл в репозитории), `anchors` сверяет журнал с опубликованным,
+  `head` показывает текущий отпечаток.
+- `snapshot_log.js verify` проверяет и якоря; `--no-anchors` — только цепочку. В чистом
+  клоне (журнала нет) якоря не проверяются и это сказано прямо.
+- `release_check.js`: сверка журнала с якорями перед выпуском, если журнал есть на машине.
+- Первый якорь опубликован в `ANCHORS.md`.
+
+### Тесты
+
+- `tests/journal.js`: 15 проверок вместо 8 — якорь записывается и не дублируется,
+  переписанная цепочка внутренне сходится, но якорь это ловит, журнал короче якоря виден.
+
+### Исправлено
+
+- Прогон тестов уничтожал настоящие данные на машине: `tests/smoke.js` в начале стирал
+  каталоги `data/` и `certs/` целиком (пропадал журнал снимков и выданные сертификаты),
+  а `tests/router.js` собирал снимок контекста в настоящий `data/context`. Теперь оба
+  работают во временном каталоге, а `EGRESSGATE_DATA` и `EGRESSGATE_CERTS` понимают
+  `firewall.js`, `exec.js`, `bus.js`, `rate.js` и `tools/lib/guard.js`.
+- `firewall.js` читал сертификат по пути от корня репозитория, игнорируя каталог
+  сертификатов: с временным каталогом `send` падал с «файла нет» вместо проверки хеша.
+
 ## [0.32.0] — 2026-12-09
 
 ### Изменено
@@ -785,7 +815,8 @@
 [0.30.0]: https://github.com/keinbk/egressgate/releases/tag/v0.30.0
 [0.31.0]: https://github.com/keinbk/egressgate/releases/tag/v0.31.0
 [0.32.0]: https://github.com/keinbk/egressgate/releases/tag/v0.32.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.32.0...HEAD
+[0.33.0]: https://github.com/keinbk/egressgate/releases/tag/v0.33.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.33.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0

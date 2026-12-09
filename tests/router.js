@@ -70,8 +70,11 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   try { rid = JSON.parse(viaRouter.out).id; } catch (e) {}
   check('route.js и router.js дают один маршрут', viaRoute.out.includes('smeta-po-aktu') && rid === 'estimate', rid);
 
-  const ctx = run([path.join('tools', 'context.js'), 'assemble', task]);
+  // сборка контекста — во временном каталоге: раньше тест писал снимок в настоящий data/context
+  const ctxTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-router-ctx-'));
+  const ctx = run([path.join('tools', 'context.js'), 'assemble', task], { EGRESSGATE_DATA: ctxTmp });
   check('context.js берёт тот же навык', ctx.out.includes('smeta-po-aktu'), 'совпало');
+  try { fs.rmSync(ctxTmp, { recursive: true, force: true }); } catch (e) {}
 
   const fw = run([path.join('tools', 'firewall.js'), 'route', task]);
   check('firewall.js берёт тот же маршрут', fw.out.includes('estimate') && fw.out.includes('smeta-po-aktu'), 'совпало');

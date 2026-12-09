@@ -348,6 +348,21 @@ snapshot deleted     entry exists, file does not
 journal edited       line hash does not match or prev breaks
 ```
 
+**What the chain cannot catch.** Whoever edits the journal can recompute every hash from the
+start — the chain stays perfectly consistent. So the head of the journal gets published:
+
+```bash
+node tools/snapshot_log.js anchor     # write the head fingerprint into ANCHORS.md
+node tools/snapshot_log.js anchors    # compare the journal with what was published
+→ anchors: 1
+→ journal matches the published anchors
+```
+
+`ANCHORS.md` is an append-only file in the repository: each row says "at entry N the head was
+this hash". Publication to git is the external point of trust: no extra server, and the date is
+witnessed by a repository we do not control. After that, recomputing the whole history is
+visible immediately — the anchor no longer matches.
+
 ## All tools
 
 | инструмент | что делает |

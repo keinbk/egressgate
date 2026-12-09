@@ -16,9 +16,11 @@ const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const BUS = path.join(ROOT, 'data', 'bus.jsonl');
-const SUBS = path.join(ROOT, 'data', 'bus_subs.json');
-const SENT = path.join(ROOT, 'data', 'bus_delivered.json');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const BUS = path.join(DATA, 'bus.jsonl');
+const SUBS = path.join(DATA, 'bus_subs.json');
+const SENT = path.join(DATA, 'bus_delivered.json');
 
 function readJsonl(file) {
   if (!fs.existsSync(file)) return [];
@@ -71,7 +73,7 @@ function deliverOne(ev, x) {
 
 function approved(action) {
   try {
-    const list = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'approvals.json'), 'utf8'));
+    const list = JSON.parse(fs.readFileSync(path.join(DATA, 'approvals.json'), 'utf8'));
     const now = Date.now();
     return list.find((a) => !a.used && now - (a.ts || 0) < 15 * 60000 &&
       (a.cmd === action || action.includes(a.cmd) || a.cmd.includes(action)));
@@ -82,7 +84,7 @@ function approved(action) {
 
 function consumeApproval(action) {
   try {
-    const file = path.join(ROOT, 'data', 'approvals.json');
+    const file = path.join(DATA, 'approvals.json');
     const list = JSON.parse(fs.readFileSync(file, 'utf8'));
     const i = list.findIndex((a) => a.cmd === action || action.includes(a.cmd) || a.cmd.includes(action));
     if (i >= 0) { list[i].used = true; fs.writeFileSync(file, JSON.stringify(list, null, 1), 'utf8'); }

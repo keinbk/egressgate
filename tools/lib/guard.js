@@ -10,8 +10,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
-const APPROVALS = path.join(ROOT, 'data', 'approvals.json');
-const LOG = path.join(ROOT, 'data', 'firewall_log.jsonl');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const APPROVALS = path.join(DATA, 'approvals.json');
+const LOG = path.join(DATA, 'firewall_log.jsonl');
 const TTL_MIN = 15;
 
 function log(kind, what, extra) {

@@ -5,26 +5,25 @@
 // Каждая проверка печатает ✓ или ✗. Код выхода 0 — всё прошло.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const results = [];
 
-// чистый старт: тесты не должны зависеть от прошлых прогонов
-for (const dir of ['data', 'certs']) {
-  const d = path.join(ROOT, dir);
-  if (!fs.existsSync(d)) continue;
-  for (const f of fs.readdirSync(d)) {
-    if (f === '.gitkeep') continue;
-    try { fs.rmSync(path.join(d, f), { recursive: true, force: true }); } catch (e) {}
-  }
-}
+// Чистый старт — во временном каталоге. Раньше smoke стирал настоящие data/ и certs/,
+// и прогон тестов уничтожал журнал снимков и выданные сертификаты на этой машине.
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-smoke-'));
+const CERTS = path.join(TMP, 'certs');
+process.env.EGRESSGATE_DATA = TMP;
+process.env.EGRESSGATE_CERTS = CERTS;
+fs.mkdirSync(CERTS, { recursive: true });
 
 
 function run(args, input) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, input });
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, input, env: process.env });
     return { code: 0, out };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: String(e.stdout || '') + String(e.stderr || '') };
@@ -64,7 +63,7 @@ if (fid) {
   check('certify blocked while question open', s2.code === 2, 'code ' + s2.code);
 
   run([path.join('tools', 'firewall.js'), 'answer', fid, 'client A']);
-  const target = path.join(ROOT, 'data', '_smoke_target.txt');
+  const target = path.join(TMP, '_smoke_target.txt');
   fs.writeFileSync(target, 'version 1', 'utf8');
   const s3 = run([path.join('tools', 'firewall.js'), 'certify', fid, target]);
   check('certificate issued', s3.code === 0 || /issued|certificate/.test(s3.out), 'code ' + s3.code);
@@ -76,7 +75,7 @@ if (fid) {
 }
 
 // 3. подтверждение владельца
-const danger = 'rm -rf ' + path.join(ROOT, 'data', '_smoke_dir');
+const danger = 'rm -rf ' + path.join(TMP, '_smoke_dir');
 const a1 = run([path.join('tools', 'firewall.js'), 'acl', danger]);
 check('dangerous action needs approval', a1.code === 7, 'code ' + a1.code);
 
@@ -90,15 +89,15 @@ check('tmp deletion is free', guard.canDeletePath(path.join(ROOT, 'data', '_tmp_
 check('data deletion is locked', guard.canDeletePath(path.join(ROOT, 'README.md')) === false, 'README');
 
 // 5. exec
-const e1 = run([path.join('tools', 'exec.js'), 'rm -rf ' + path.join(ROOT, 'data', '_smoke_exec')]);
+const e1 = run([path.join('tools', 'exec.js'), 'rm -rf ' + path.join(TMP, '_smoke_exec')]);
 check('exec refuses deletion without approval', e1.code === 7, 'code ' + e1.code);
 const e2 = run([path.join('tools', 'exec.js'), 'format d:']);
 check('exec hard deny list', e2.code === 8, 'code ' + e2.code);
 
 // 6. шина
-const subsFile = path.join(ROOT, 'data', '_smoke_subs.json');
+const subsFile = path.join(TMP, '_smoke_subs.json');
 run([path.join('tools', 'bus.js'), 'subscribe', 'smoke.topic', 'sink', 'node tools/bus_echo.js sink']);
-const payload = path.join(ROOT, 'data', '_smoke_payload.json');
+const payload = path.join(TMP, '_smoke_payload.json');
 fs.writeFileSync(payload, JSON.stringify({ n: 1 }), 'utf8');
 const b1 = run([path.join('tools', 'bus.js'), 'publish', 'smoke.topic', '--file', payload]);
 check('bus publish', /published|опубликовано/.test(b1.out), (b1.out.split('\n')[0] || '').slice(0, 40));
@@ -113,6 +112,7 @@ check('rate limit blocks third call', r3.code === 1, 'code ' + r3.code);
 
 clean(payload);
 clean(subsFile);
+try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
 
 const okAll = results.every(Boolean);
 console.log('\npassed: ' + results.filter(Boolean).length + ' / ' + results.length);
