@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.18.0] — 2026-12-09
+
+### Добавлено
+
+- `tests/fuzz.js` — 9 проверок на испорченный ввод: мусор вместо конверта (6 форм),
+  побайтовые мутации заголовка и шифротекста, испорченная подпись сметы (6 полей),
+  подделанная аренда (5 полей), битые записи реестра, удостоверение без подписи.
+  Правильное поведение — отказ с кодом, а не падение.
+
+### Исправлено
+
+- `identity.js show` падал на записи без `issued`/`expires` (TypeError). Теперь показывает
+  что есть и прямо говорит: «в записи нет сроков — удостоверение недействительно».
+- `verifyIdentity`: запись без срока считается недействительной, а не «действует».
+
+### Изменено
+
+- `npm test` прогоняет семнадцать наборов: 157 + 9 = 166 проверок.
+
 ## [0.17.0] — 2026-12-09
 
 ### Добавлено
@@ -348,7 +367,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/keinbk/egressgate/releases/tag/v0.18.0
 [0.17.0]: https://github.com/keinbk/egressgate/releases/tag/v0.17.0
 [0.16.1]: https://github.com/keinbk/egressgate/releases/tag/v0.16.1
 [0.16.0]: https://github.com/keinbk/egressgate/releases/tag/v0.16.0

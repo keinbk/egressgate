@@ -136,6 +136,7 @@ function verifyIdentity(rec) {
   delete copy.signature;
   if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
   if (rec.revoked) return { ok: false, why: 'отозвано' };
+  if (!rec.expires) return { ok: false, why: 'в записи нет срока' };
   if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
   return { ok: true, why: '' };
 }
@@ -154,9 +155,18 @@ function cmdShow() {
   console.log('роль:    ' + (rec.role || '—'));
   console.log('права:   ' + ((nowRights || []).join(', ') || '—') +
     (nowRights.join(',') !== (rec.rights || []).join(',') ? '  (из роли, изменились после выдачи)' : ''));
-  console.log('выдано:  ' + rec.issued.slice(0, 10) + ' · до ' + rec.expires.slice(0, 10));
-  const ageH = Math.round((Date.now() - new Date(rec.issued).getTime()) / 36e5);
-  console.log('аренда:  ' + ageH + ' ч из ' + Math.round((new Date(rec.expires) - new Date(rec.issued)) / 36e5) + ' ч');
+  // запись может быть испорчена: показываем что есть, но не падаем
+  const issued = rec.issued ? String(rec.issued).slice(0, 10) : '—';
+  const expires = rec.expires ? String(rec.expires).slice(0, 10) : '—';
+  console.log('выдано:  ' + issued + ' · до ' + expires);
+  const t0 = rec.issued ? new Date(rec.issued).getTime() : NaN;
+  const t1 = rec.expires ? new Date(rec.expires).getTime() : NaN;
+  if (Number.isFinite(t0) && Number.isFinite(t1)) {
+    const ageH = Math.round((Date.now() - t0) / 36e5);
+    console.log('аренда:  ' + ageH + ' ч из ' + Math.round((t1 - t0) / 36e5) + ' ч');
+  } else {
+    console.log('аренда:  в записи нет сроков — удостоверение недействительно');
+  }
   console.log('проверка: ' + (v.ok ? 'действует' : 'НЕ действует — ' + v.why));
   return v.ok ? 0 : 5;
 }
