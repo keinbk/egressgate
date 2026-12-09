@@ -39,5 +39,7 @@ jobs:
         run: node tests/approvals.js
       - name: roles
         run: node tests/roles.js
+      - name: control
+        run: node tests/control.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

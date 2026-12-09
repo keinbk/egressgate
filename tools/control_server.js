@@ -1,0 +1,183 @@
+// Сервис управления: выдача аренды, правила со сроком, приём сообщений.
+//
+//   node tools/control_server.js --port 8099
+//
+// Ручки:
+//   GET  /api/health              жив ли, какая версия, сколько участников
+//   POST /api/lease               {id, nonce, proof} → аренда: права из роли, срок 72 ч
+//   GET  /api/rules               подписанный набор правил со сроком
+//   POST /api/relay               {id, text} → сообщение владельцу
+//
+// Принцип: сотрудник присылает подпись своим ключом, сервер сверяет с публичным ключом
+// из удостоверения. Приватный ключ сотрудника никогда не покидает его машину.
+//
+// Если сервис недоступен, сотрудник переходит в локальный режим: работать со своими
+// файлами можно, выпускать что-то наружу — нельзя (код 9).
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const url = require('url');
+const signing = require('./lib/signing');
+const roles = require('./roles');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
+const RULES = path.join(DATA, 'rules.json');
+const RELAY = path.join(DATA, 'relay.jsonl');
+const LEASES = path.join(DATA, 'leases.jsonl');
+
+const LEASE_HOURS = 72;
+const RULES_TTL_HOURS = 72;
+const nonces = new Map();
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function loadIdentity(id) {
+  const p = path.join(DIR, id + '.json');
+  if (!fs.existsSync(p)) return null;
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+}
+
+function validIdentity(rec) {
+  if (!rec) return { ok: false, why: 'нет удостоверения' };
+  const copy = { ...rec };
+  const sig = copy.signature;
+  delete copy.signature;
+  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись не сходится' };
+  if (rec.revoked) return { ok: false, why: 'отозвано' };
+  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
+  return { ok: true, why: '' };
+}
+
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body);
+}
+
+function readBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('слишком большой запрос')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function append(file, rec) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(rec) + '\n', 'utf8');
+}
+
+function server() {
+  return http.createServer(async (req, res) => {
+    const parsed = url.parse(req.url, true);
+    const p = parsed.pathname;
+
+    if (p === '/api/health') {
+      const people = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).length : 0;
+      return json(res, 200, { ok: true, service: 'egressgate-control', version: '0.12.0', participants: people, lease_hours: LEASE_HOURS });
+    }
+
+    // выдача nonce: клиент подписывает его и просит аренду
+    if (p === '/api/nonce' && req.method === 'GET') {
+      const id = String(parsed.query.id || '');
+      const rec = loadIdentity(id);
+      if (!rec) return json(res, 404, { ok: false, error: 'нет удостоверения' });
+      const nonce = crypto.randomBytes(24).toString('hex');
+      nonces.set(id, { nonce, exp: Date.now() + 120000 });
+      return json(res, 200, { ok: true, nonce });
+    }
+
+    if (p === '/api/lease' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
+      const rec = loadIdentity(String(body.id || ''));
+      const v = validIdentity(rec);
+      if (!v.ok) return json(res, 403, { ok: false, error: v.why });
+
+      const ch = nonces.get(rec.id);
+      if (!ch || Date.now() > ch.exp) return json(res, 400, { ok: false, error: 'сначала nonce' });
+      let proofOk = false;
+      try {
+        const key = crypto.createPublicKey(rec.pubkey);
+        proofOk = crypto.verify(null, Buffer.from(ch.nonce, 'utf8'), key, Buffer.from(String(body.proof || ''), 'base64'));
+      } catch (e) { proofOk = false; }
+      if (!proofOk) return json(res, 403, { ok: false, error: 'подпись не сходится' });
+      nonces.delete(rec.id);
+
+      // права пересчитываются из роли: сменилась роль — сменились права
+      const roleRights = roles.rightsOf(rec.role);
+      if (rec.role && !roleRights && !(rec.rights || []).length) {
+        return json(res, 403, { ok: false, error: 'роль «' + rec.role + '» не существует' });
+      }
+      const rights = roleRights || rec.rights || [];
+      const lease = {
+        id: rec.id,
+        name: rec.name,
+        role: rec.role,
+        rights,
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + LEASE_HOURS * 3600000).toISOString(),
+        hours: LEASE_HOURS,
+      };
+      lease.signature = signing.sign(lease);
+      append(LEASES, { at: lease.issued, id: rec.id, role: rec.role, hours: LEASE_HOURS });
+      return json(res, 200, { ok: true, lease });
+    }
+
+    if (p === '/api/rules' && req.method === 'GET') {
+      let rules = [];
+      try { rules = JSON.parse(fs.readFileSync(RULES, 'utf8')); } catch (e) { rules = []; }
+      const bundle = {
+        version: 1,
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + RULES_TTL_HOURS * 3600000).toISOString(),
+        ttl_hours: RULES_TTL_HOURS,
+        rules,
+      };
+      bundle.signature = signing.sign(bundle);
+      return json(res, 200, { ok: true, bundle });
+    }
+
+    if (p === '/api/relay' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
+      const rec = loadIdentity(String(body.id || ''));
+      const v = validIdentity(rec);
+      if (!v.ok) return json(res, 403, { ok: false, error: v.why });
+      if (!(rec.rights || []).includes('message') && !(roles.rightsOf(rec.role) || []).includes('message')) {
+        return json(res, 403, { ok: false, error: 'нет права message' });
+      }
+      const text = String(body.text || '').slice(0, 2000).trim();
+      if (!text) return json(res, 400, { ok: false, error: 'пусто' });
+      append(RELAY, { at: new Date().toISOString(), id: rec.id, name: rec.name, text });
+      return json(res, 200, { ok: true });
+    }
+
+    return json(res, 404, { ok: false, error: 'нет такого адреса' });
+  });
+}
+
+if (require.main === module) {
+  const port = Number(arg('--port', process.env.CONTROL_PORT || 8099));
+  const host = arg('--host', '127.0.0.1');
+  server().listen(port, host, () => {
+    console.log('сервис управления: http://' + host + ':' + port);
+    console.log('аренда ' + LEASE_HOURS + ' ч · правила ' + RULES_TTL_HOURS + ' ч');
+    console.log('участников: ' + (fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).length : 0));
+  });
+}
+
+module.exports = { server };

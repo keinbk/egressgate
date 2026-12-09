@@ -438,6 +438,19 @@ if (cmd === 'certify') {
 }
 
 if (cmd === 'send') {
+  // Локальный режим: сервис управления настроен, но связи нет.
+  // Работать со своими файлами можно, выпускать наружу — нельзя.
+  {
+    const control = require('./control');
+    const m = control.modeSync(120000);
+    if (m.mode === 'local-only') {
+      logEvent('reject', { id: rest[0] }, { reason: 'локальный режим' });
+      console.log('❌ ОТКАЗ: локальный режим — связи с сервисом управления нет (' + (m.why || 'нет ответа') + ').');
+      console.log('   Работать со своими файлами можно. Выпуск наружу откроется, когда вернётся связь.');
+      process.exit(9);
+    }
+  }
+
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
   if (!flow.certificate) {

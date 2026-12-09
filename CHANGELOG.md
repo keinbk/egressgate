@@ -7,6 +7,26 @@
 
 Ничего пока.
 
+## [0.12.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/control_server.js` — сервис управления: `GET /api/health`, `GET /api/nonce`,
+  `POST /api/lease` (аренда по подписи на nonce, права из роли, 72 ч), `GET /api/rules`
+  (подписанный набор правил со сроком), `POST /api/relay` (сообщение владельцу).
+- `tools/control.js` — клиент: `status`, `mode`, `lease <id>`, `rules`. Проверяет подпись
+  аренды и набора правил своим ключом системы.
+- Локальный режим: если сервис настроен, но связи нет, `firewall send` отказывает с кодом 9
+  и объясняет причину. Работа со своими файлами при этом не ломается — это осознанный выбор
+  в пользу безопасности: не выпустить лучше, чем выпустить без проверки.
+- `tests/control.js` — 11 проверок: автономный режим, подъём сервиса, аренда по подписи,
+  чужая подпись, подпись аренды, правила, выпуск со связью, отказ без связи (код 9),
+  доступность файлов при обрыве.
+
+### Изменено
+
+- `npm test` прогоняет двенадцать наборов: 110 + 11 = 121 проверка.
+
 ## [0.11.0] — 2026-12-09
 
 ### Добавлено
@@ -206,7 +226,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/keinbk/egressgate/releases/tag/v0.12.0
 [0.11.0]: https://github.com/keinbk/egressgate/releases/tag/v0.11.0
 [0.10.0]: https://github.com/keinbk/egressgate/releases/tag/v0.10.0
 [0.8.0]: https://github.com/keinbk/egressgate/releases/tag/v0.8.0
