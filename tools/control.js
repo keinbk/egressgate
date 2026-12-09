@@ -1,0 +1,189 @@
+// Клиент сервиса управления: аренда, правила, режим работы.
+//
+//   node tools/control.js status        жив ли сервис, какой режим
+//   node tools/control.js lease <id>    получить аренду (нужен приватный ключ <id>.key)
+//   node tools/control.js rules         забрать подписанный набор правил
+//   node tools/control.js mode          online | local-only
+//
+// Адрес сервиса: data/control.json {"url": "http://..."} или переменная EGRESSGATE_CONTROL_URL.
+//
+// Режимы:
+//   online       сервис отвечает — аренда, правила и выпуск работают
+//   local-only   сервис недоступен — со своими файлами работать можно,
+//                наружу ничего не выпускаем (код 9 в firewall send)
+//
+// Это осознанный выбор: лучше ограничить выпуск, чем выпустить без проверки.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const signing = require('./lib/signing');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
+const CONFIG = path.join(DATA, 'control.json');
+const LEASE = path.join(DATA, 'lease.json');
+const RULES = path.join(DATA, 'rules.bundle.json');
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function baseUrl() {
+  if (process.env.EGRESSGATE_CONTROL_URL) return String(process.env.EGRESSGATE_CONTROL_URL).replace(/\/$/, '');
+  try {
+    const c = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+    if (c && c.url) return String(c.url).replace(/\/$/, '');
+  } catch (e) {}
+  return '';
+}
+
+async function health(timeoutMs) {
+  const base = baseUrl();
+  if (!base) return { ok: false, error: 'адрес сервиса не задан' };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs || 1500);
+    const r = await fetch(base + '/api/health', { signal: ctrl.signal });
+    clearTimeout(t);
+    const d = await r.json();
+    return { ok: Boolean(d && d.ok), data: d };
+  } catch (e) {
+    return { ok: false, error: String(e.message).slice(0, 80) };
+  }
+}
+
+function mode() {
+  if (!baseUrl()) return Promise.resolve('standalone');
+  return health(1500).then((h) => {
+    const m = h.ok ? 'online' : 'local-only';
+    try {
+      fs.mkdirSync(DATA, { recursive: true });
+      fs.writeFileSync(path.join(DATA, 'mode.json'), JSON.stringify({ mode: m, at: new Date().toISOString(), url: baseUrl() }, null, 1), 'utf8');
+    } catch (e) {}
+    return m;
+  });
+}
+
+// синхронная проверка режима — для шлюза, который вызывается как CLI
+function modeSync(maxAgeMs) {
+  const base = baseUrl();
+  if (!base) return { mode: 'standalone', why: 'адрес сервиса не задан' };
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(DATA, 'mode.json'), 'utf8'));
+    const age = Date.now() - new Date(m.at).getTime();
+    if (age <= (maxAgeMs || 120000)) return { mode: m.mode, age };
+    return { mode: 'local-only', why: 'нет свежей проверки связu (' + Math.round(age / 1000) + ' с)' };
+  } catch (e) {
+    return { mode: 'local-only', why: 'нет отметки о связи с сервисом' };
+  }
+}
+
+async function lease(id) {
+  const base = baseUrl();
+  if (!base) return { ok: false, error: 'адрес сервиса не задан — локальный режим' };
+  const keyFile = path.join(DIR, id + '.key');
+  if (!fs.existsSync(keyFile)) return { ok: false, error: 'нет приватного ключа ' + id };
+  if (!(await health(1500)).ok) return { ok: false, error: 'сервис недоступен — локальный режим' };
+
+  const chResp = await fetch(base + '/api/nonce?id=' + encodeURIComponent(id));
+  const ch = await chResp.json();
+  if (!ch.ok) return { ok: false, error: ch.error || 'не удалось получить nonce' };
+
+  const priv = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
+  const proof = crypto.sign(null, Buffer.from(ch.nonce, 'utf8'), priv).toString('base64');
+
+  const resp = await fetch(base + '/api/lease', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, proof }),
+  });
+  const d = await resp.json();
+  if (!d.ok) return { ok: false, error: d.error || 'аренда не выдана' };
+
+  // проверяем подпись аренды: её подписал сервис, а не кто попало
+  const leaseRec = { ...d.lease };
+  const sig = leaseRec.signature;
+  delete leaseRec.signature;
+  if (!signing.verify(leaseRec, sig)) return { ok: false, error: 'подпись аренды не сходится' };
+
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(LEASE, JSON.stringify(d.lease, null, 1), 'utf8');
+  return { ok: true, lease: d.lease };
+}
+
+async function rules() {
+  const base = baseUrl();
+  if (!base) return { ok: false, error: 'адрес сервиса не задан' };
+  if (!(await health(1500)).ok) return { ok: false, error: 'сервис недоступен' };
+  const r = await fetch(base + '/api/rules');
+  const d = await r.json();
+  if (!d.ok) return { ok: false, error: d.error || 'правил нет' };
+  const b = { ...d.bundle };
+  const sig = b.signature;
+  delete b.signature;
+  if (!signing.verify(b, sig)) return { ok: false, error: 'подпись набора правил не сходится' };
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(RULES, JSON.stringify(d.bundle, null, 1), 'utf8');
+  return { ok: true, bundle: d.bundle };
+}
+
+function cachedLease() {
+  try { return JSON.parse(fs.readFileSync(LEASE, 'utf8')); } catch (e) { return null; }
+}
+
+async function main() {
+  const cmd = (process.argv[2] || 'status').toLowerCase();
+
+  if (cmd === 'status') {
+    const base = baseUrl();
+    if (!base) {
+      console.log('адрес сервиса не задан: data/control.json или EGRESSGATE_CONTROL_URL');
+      console.log('режим: автономный (одна машина) — шлюз работает как раньше');
+      return 0;
+    }
+    const m = await mode();
+    const h = await health(1500);
+    console.log('сервис: ' + base);
+    console.log('режим:  ' + m);
+    if (h.ok) console.log('данные: ' + JSON.stringify(h.data));
+    else console.log('ошибка: ' + (h.error || 'нет ответа'));
+    const l = cachedLease();
+    if (l) console.log('аренда: ' + String(l.expires).slice(0, 16).replace('T', ' ') + ' · роль ' + l.role + ' · права ' + (l.rights || []).join(','));
+    return m === 'online' ? 0 : 3;
+  }
+
+  if (cmd === 'mode') {
+    console.log(await mode());
+    return 0;
+  }
+
+  if (cmd === 'lease') {
+    const id = process.argv[3];
+    if (!id) { console.log('нужно: control.js lease <id>'); return 2; }
+    const r = await lease(id);
+    if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
+    console.log('аренда выдана: ' + r.lease.name + ' · роль ' + r.lease.role + ' · права ' + (r.lease.rights || []).join(','));
+    console.log('  до: ' + String(r.lease.expires).slice(0, 16).replace('T', ' ') + ' (' + r.lease.hours + ' ч)');
+    return 0;
+  }
+
+  if (cmd === 'rules') {
+    const r = await rules();
+    if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
+    console.log('правил в наборе: ' + (r.bundle.rules || []).length + ' · до ' + String(r.bundle.expires).slice(0, 10));
+    console.log('подпись проверена, сохранил в data/rules.bundle.json');
+    return 0;
+  }
+
+  console.log('команды: status | mode | lease <id> | rules');
+  return 2;
+}
+
+if (require.main === module) {
+  main().then((c) => process.exit(c));
+}
+
+module.exports = { health, mode, modeSync, lease, rules, cachedLease, baseUrl };

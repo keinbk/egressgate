@@ -285,6 +285,42 @@ ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
 A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
 Details: [integrations/README.md](integrations/README.md).
 
+## Control plane: leases over the network
+
+On one machine leases are files. For a team they come from a small service — one process,
+four endpoints, no dependencies:
+
+```bash
+node tools/control_server.js --port 8099     # on the owner's machine
+echo '{"url":"http://owner-host:8099"}' > data/control.json
+node tools/control.js status                 # online | local-only | standalone
+node tools/control.js lease <id>             # signed lease, rights from the role
+node tools/control.js rules                  # signed rule bundle with TTL
+```
+
+```
+GET  /api/health   liveness and counts
+POST /api/lease    {id, proof over nonce} → signed lease, 72 h, rights from the role
+GET  /api/rules    signed rule bundle, 72 h TTL
+POST /api/relay    {id, text} → message to the owner
+```
+
+The worker's private key never leaves its machine: it signs a nonce, the service verifies
+against the public key from the identity.
+
+### Local-only mode (deliberate default)
+
+If the service is configured but unreachable, the worker keeps working **on its own files**
+but cannot release anything outward: `send` refuses with code 9 and says why.
+
+```
+online        lease, rules and release all work
+local-only    work locally, nothing leaves — fail closed for egress, fail open for work
+standalone    no service configured: single-machine mode, nothing changes
+```
+
+That trade-off is intentional: refusing to release is cheaper than releasing unchecked.
+
 ## Roles and leases: rights live in the role, not in the person
 
 A participant gets a **role**; the role holds the rights. Change the role once and every
