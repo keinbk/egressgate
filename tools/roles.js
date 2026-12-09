@@ -21,6 +21,7 @@ const FILE = path.join(ROOT, 'data', 'roles.json');
 const KNOWN = new Set([
   'sandbox', 'message', 'files',
   'acts:read', 'acts:parse', 'estimates:read', 'estimates:write',
+  'mail:own', 'suppliers:read', 'sign:estimates', 'track:time',
   'danger:approve', 'admin',
 ]);
 

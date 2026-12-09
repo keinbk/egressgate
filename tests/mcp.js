@@ -85,11 +85,19 @@ function callTool(name, args) {
     const doc = path.join(DATA, 'mcp_doc.txt');
     fs.writeFileSync(doc, 'Смета для клиента, итого 25 309,20', 'utf8');
 
-    const cert = await callTool('certify', { file: doc, task: 'смета для клиента' });
+    const cert = await callTool('certify', { file: doc, task: 'документ для проверки' });
     check('certify выдаёт сертификат', cert.ok && cert.signed && cert.hash, 'id ' + cert.id + ', подпись ' + (cert.signed ? 'есть' : 'нет'));
 
     const gateOk = await callTool('gate', { id: cert.id });
     check('gate выпускает с сертификатом', gateOk.ok && gateOk.allowed, gateOk.reason);
+
+    // смета без подписи сметчика не выпускается и через MCP
+    const estDoc = path.join(DATA, 'mcp_estimate.xlsx');
+    fs.writeFileSync(estDoc, 'смета, итого 25 309,20', 'utf8');
+    const estCert = await callTool('certify', { file: estDoc, task: 'смета для клиента' });
+    const estGate = await callTool('gate', { id: estCert.id });
+    check('gate не выпускает смету без подписи (код 10)', estGate.ok === false && estGate.code === 10, 'код ' + estGate.code);
+    try { fs.unlinkSync(estDoc); } catch (e) {}
 
     const gateBad = await callTool('gate', { id: 'f999' });
     check('gate отказывает без сертификата', gateBad.ok === false && gateBad.code === 4, 'код ' + gateBad.code + ' · ' + gateBad.reason);

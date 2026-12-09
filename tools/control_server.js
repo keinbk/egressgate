@@ -28,6 +28,7 @@ const DIR = path.join(DATA, 'identities');
 const RULES = path.join(DATA, 'rules.json');
 const RELAY = path.join(DATA, 'relay.jsonl');
 const LEASES = path.join(DATA, 'leases.jsonl');
+const PRESENCE = path.join(DATA, 'presence.jsonl');
 
 const LEASE_HOURS = 72;
 const RULES_TTL_HOURS = 72;
@@ -161,6 +162,20 @@ function server() {
       };
       bundle.signature = signing.sign(bundle);
       return json(res, 200, { ok: true, bundle });
+    }
+
+    if (p === '/api/presence' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
+      const rec = loadIdentity(String(body.id || ''));
+      const v = validIdentity(rec);
+      if (!v.ok) return json(res, 403, { ok: false, error: v.why });
+      const event = String(body.event || '').toLowerCase();
+      if (event !== 'start' && event !== 'stop') return json(res, 400, { ok: false, error: 'event: start или stop' });
+      const rights = roles.rightsOf(rec.role) || rec.rights || [];
+      if (!rights.includes('track:time')) return json(res, 403, { ok: false, error: 'нет права track:time' });
+      append(PRESENCE, { at: new Date().toISOString(), id: rec.id, name: rec.name, event });
+      return json(res, 200, { ok: true, event });
     }
 
     if (p === '/api/relay' && req.method === 'POST') {

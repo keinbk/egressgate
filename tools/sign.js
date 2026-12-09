@@ -1,0 +1,160 @@
+// Подпись артефакта участником: кто именно проверил и подписал.
+//
+//   node tools/sign.js sign <файл> --as <id>        подписать своей ключом
+//   node tools/sign.js verify <файл>                проверить подпись
+//   node tools/sign.js list                         что подписано
+//
+// Смысл: сертификат говорит «файл проверен», но не говорит «кем». Для смет важно,
+// чтобы подписал именно сметчик с правом sign:estimates, а не кто угодно.
+//
+// Подпись кладётся в data/signatures/<sha256>.json и покрывает хеш файла, автора и время.
+// Шлюз при выпуске сметы проверяет: есть подпись, она валидна, у подписавшего есть право.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const signing = require('./lib/signing');
+const roles = require('./roles');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
+const SIGS = path.join(DATA, 'signatures');
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+
+function sha256(file) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch (e) {
+    return '';
+  }
+}
+
+function loadIdentity(id) {
+  const p = path.join(DIR, id + '.json');
+  if (!fs.existsSync(p)) return null;
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+}
+
+function rightsOf(rec) {
+  return roles.rightsOf(rec.role) || rec.rights || [];
+}
+
+function sigFile(hash) {
+  return path.join(SIGS, hash + '.json');
+}
+
+function cmdSign() {
+  const file = process.argv[3];
+  const id = arg('--as', '');
+  if (!file || !id) {
+    console.log('нужно: sign.js sign <файл> --as <id>');
+    return 2;
+  }
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  if (!fs.existsSync(abs)) {
+    console.log('файла нет: ' + file);
+    return 2;
+  }
+  const rec = loadIdentity(id);
+  if (!rec) {
+    console.log('нет удостоверения: ' + id);
+    return 4;
+  }
+  const copy = { ...rec };
+  const s = copy.signature;
+  delete copy.signature;
+  if (!signing.verify(copy, s)) { console.log('ОТКАЗ: подпись удостоверения не сходится'); return 5; }
+  if (rec.revoked) { console.log('ОТКАЗ: удостоверение отозвано'); return 5; }
+  if (new Date(rec.expires) < new Date()) { console.log('ОТКАЗ: срок удостоверения истёк'); return 5; }
+
+  const keyFile = path.join(DIR, id + '.key');
+  if (!fs.existsSync(keyFile)) {
+    console.log('ОТКАЗ: нет приватного ключа ' + id + ' на этой машине');
+    return 5;
+  }
+  const rights = rightsOf(rec);
+  if (!rights.includes('sign:estimates')) {
+    console.log('ОТКАЗ: у ' + rec.name + ' нет права sign:estimates (права: ' + (rights.join(', ') || '—') + ')');
+    return 6;
+  }
+
+  const hash = sha256(abs);
+  const at = new Date().toISOString();
+  const payload = { hash, file: path.basename(abs), by: id, name: rec.name, role: rec.role, at, purpose: 'estimates' };
+  const priv = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
+  const sig = crypto.sign(null, Buffer.from(JSON.stringify(payload), 'utf8'), priv).toString('base64');
+
+  fs.mkdirSync(SIGS, { recursive: true });
+  fs.writeFileSync(sigFile(hash), JSON.stringify({ ...payload, signature: sig }, null, 1), 'utf8');
+  console.log('подписано: ' + path.basename(abs));
+  console.log('  кем:    ' + rec.name + ' (' + rec.role + ')');
+  console.log('  хеш:    ' + hash.slice(0, 16) + '…');
+  console.log('  когда:  ' + at.slice(0, 16).replace('T', ' '));
+  return 0;
+}
+
+function checkSignature(hash) {
+  const f = sigFile(hash);
+  if (!fs.existsSync(f)) return { ok: false, why: 'нет подписи' };
+  let rec;
+  try { rec = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return { ok: false, why: 'подпись не читается' }; }
+  const identity = loadIdentity(rec.by);
+  if (!identity) return { ok: false, why: 'подписавший неизвестен' };
+  const payload = { hash: rec.hash, file: rec.file, by: rec.by, name: rec.name, role: rec.role, at: rec.at, purpose: rec.purpose };
+  let ok = false;
+  try {
+    ok = crypto.verify(null, Buffer.from(JSON.stringify(payload), 'utf8'), crypto.createPublicKey(identity.pubkey), Buffer.from(rec.signature || '', 'base64'));
+  } catch (e) {
+    ok = false;
+  }
+  if (!ok) return { ok: false, why: 'подпись не сходится' };
+  const rights = rightsOf(identity);
+  if (!rights.includes('sign:estimates')) return { ok: false, why: 'у подписавшего нет права sign:estimates' };
+  return { ok: true, by: rec.name, role: rec.role, at: rec.at };
+}
+
+function cmdVerify() {
+  const file = process.argv[3];
+  if (!file) { console.log('нужно: sign.js verify <файл>'); return 2; }
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  const hash = sha256(abs);
+  if (!hash) { console.log('файла нет: ' + file); return 2; }
+  const r = checkSignature(hash);
+  if (!r.ok) {
+    console.log('ОТКАЗ: ' + r.why);
+    return 5;
+  }
+  console.log('подпись действительна: ' + r.by + ' (' + r.role + '), ' + String(r.at).slice(0, 16).replace('T', ' '));
+  return 0;
+}
+
+function cmdList() {
+  if (!fs.existsSync(SIGS)) { console.log('подписей нет'); return 0; }
+  const files = fs.readdirSync(SIGS).filter((f) => f.endsWith('.json'));
+  if (!files.length) { console.log('подписей нет'); return 0; }
+  console.log('подписей: ' + files.length);
+  for (const f of files.slice(-20)) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(SIGS, f), 'utf8'));
+      console.log('  ' + String(r.at).slice(0, 16).replace('T', ' ') + '  ' + String(r.file).slice(0, 30).padEnd(30) + r.name);
+    } catch (e) {}
+  }
+  return 0;
+}
+
+module.exports = { checkSignature, sha256 };
+
+if (require.main === module) {
+  const cmd = (process.argv[2] || '').toLowerCase();
+  let code = 2;
+  if (cmd === 'sign') code = cmdSign();
+  else if (cmd === 'verify') code = cmdVerify();
+  else if (cmd === 'list') code = cmdList();
+  else console.log('команды: sign <файл> --as <id> | verify <файл> | list');
+  process.exit(code);
+}

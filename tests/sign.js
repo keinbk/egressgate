@@ -1,0 +1,145 @@
+// Проверка подписи смет и учёта рабочего времени.
+//
+//   node tests/sign.js
+//
+// Подпись сметы: подписать может только тот, у кого право sign:estimates;
+// после подмены файла подпись перестаёт действовать; шлюз не выпускает смету без подписи.
+// Учёт времени: отметки start/stop принимаются только с правом track:time.
+
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
+const CERTS = path.join(ROOT, 'certs');
+const ROLES = path.join(DATA, 'roles.json');
+const SIGS = path.join(DATA, 'signatures');
+const PRESENCE = path.join(DATA, 'presence.jsonl');
+const CONFIG = path.join(DATA, 'control.json');
+const results = [];
+
+function run(args) {
+  try {
+    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+
+function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+async function waitHealth(url) {
+  for (let i = 0; i < 40; i++) {
+    try { if ((await fetch(url + '/api/health')).ok) return true; } catch (e) {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
+}
+
+(async () => {
+  // чистое состояние
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.mkdirSync(DIR, { recursive: true });
+  for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
+  for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
+  for (const f of ['roles.json', 'presence.jsonl', 'control.json', 'mode.json', 'lease.json', 'conntrack.json', 'firewall_log.jsonl']) {
+    try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
+  }
+  try { fs.rmSync(SIGS, { recursive: true, force: true }); } catch (e) {}
+
+  run([path.join('tools', 'keys.js'), 'init']);
+  run([path.join('tools', 'roles.js'), 'add', 'smetchik', '--rights', 'estimates:write,sign:estimates,files,track:time']);
+  run([path.join('tools', 'roles.js'), 'add', 'inzhener', '--rights', 'acts:read,files']);
+
+  const a = run([path.join('tools', 'identity.js'), 'issue', 'Иванов', '--role', 'smetchik', '--days', '30']);
+  const idSigner = (a.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const b = run([path.join('tools', 'identity.js'), 'issue', 'Петров', '--role', 'inzhener', '--days', '30']);
+  const idOther = (b.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+
+  const file = path.join(DATA, 'sign_estimate.xlsx');
+  fs.writeFileSync(file, 'смета, итого 25 309,20', 'utf8');
+
+  // 1. подпись без права
+  const deny = run([path.join('tools', 'sign.js'), 'sign', file, '--as', idOther]);
+  check('без права sign:estimates подписать нельзя', deny.code === 6, 'код ' + deny.code);
+
+  // 2. подпись с правом
+  const sign = run([path.join('tools', 'sign.js'), 'sign', file, '--as', idSigner]);
+  check('сметчик подписывает', sign.code === 0 && /подписано/.test(sign.out), (sign.out.split('\n')[2] || '').trim().slice(0, 40));
+
+  const verify = run([path.join('tools', 'sign.js'), 'verify', file]);
+  check('подпись проверяется', verify.code === 0 && /действительна/.test(verify.out), (verify.out.split('\n')[0] || '').slice(0, 50));
+
+  // 3. подмена файла ломает подпись
+  fs.writeFileSync(file, 'смета, итого 99 999,99', 'utf8');
+  const verifyBad = run([path.join('tools', 'sign.js'), 'verify', file]);
+  check('после подмены подпись не действует', verifyBad.code === 5, 'код ' + verifyBad.code);
+
+  // 4. шлюз не выпускает смету без подписи
+  fs.writeFileSync(file, 'смета, итого 25 309,20', 'utf8');
+  const noSign = path.join(DATA, 'sign_estimate_unsigned.xlsx');
+  fs.writeFileSync(noSign, 'смета без подписи', 'utf8');
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента']);
+  const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1];
+  run([path.join('tools', 'firewall.js'), 'certify', flow, noSign]);
+  const sendNoSign = run([path.join('tools', 'firewall.js'), 'send', flow]);
+  check('смета без подписи не выпускается (код 10)', sendNoSign.code === 10, 'код ' + sendNoSign.code);
+
+  // 5. с подписью — выпускается
+  run([path.join('tools', 'sign.js'), 'sign', noSign, '--as', idSigner]);
+  const open2 = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента с подписью']);
+  const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1];
+  run([path.join('tools', 'firewall.js'), 'certify', flow2, noSign]);
+  const sendSigned = run([path.join('tools', 'firewall.js'), 'send', flow2]);
+  check('подписанная смета выпускается', sendSigned.code === 0, 'код ' + sendSigned.code);
+  check('в выводе видно, кто подписал', /подпись сметчика: Иванов/.test(sendSigned.out), 'Иванов');
+
+  // 6. учёт времени: без права — отказ
+  const port = 19000 + (process.pid % 500);
+  const url = 'http://127.0.0.1:' + port;
+  const srv = spawn(process.execPath, [path.join(ROOT, 'tools', 'control_server.js'), '--port', String(port)], { cwd: ROOT, stdio: 'ignore', windowsHide: true });
+  const alive = await waitHealth(url);
+  try {
+    check('сервис для учёта времени поднялся', alive, url);
+    if (alive) {
+      fs.writeFileSync(CONFIG, JSON.stringify({ url }, null, 1), 'utf8');
+      const noRight = await (await fetch(url + '/api/presence', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: idOther, event: 'start' }),
+      })).json();
+      check('без track:time отметка не ставится', noRight.ok === false, noRight.error);
+
+      const withRight = await (await fetch(url + '/api/presence', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: idSigner, event: 'start' }),
+      })).json();
+      check('с track:time отметка ставится', withRight.ok === true, withRight.event);
+      await (await fetch(url + '/api/presence', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: idSigner, event: 'stop' }),
+      })).json();
+      const rows = fs.existsSync(PRESENCE) ? fs.readFileSync(PRESENCE, 'utf8').split('\n').filter(Boolean) : [];
+      check('события пишутся в журнал', rows.length >= 2, rows.length + ' записей');
+    }
+  } finally {
+    try { srv.kill(); } catch (e) {}
+  }
+
+  // уборка
+  for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
+  try { fs.rmSync(SIGS, { recursive: true, force: true }); } catch (e) {}
+  for (const f of ['roles.json', 'presence.jsonl', 'control.json', 'mode.json', 'lease.json', 'sign_estimate.xlsx', 'sign_estimate_unsigned.xlsx']) {
+    try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
+  }
+
+  const okAll = results.every(Boolean);
+  console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+  if (!okAll) process.exit(1);
+  console.log('подпись смет и учёт времени работают');
+})();
