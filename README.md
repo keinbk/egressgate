@@ -51,6 +51,7 @@ code 6   the signature does not match — the pass is forged
 code 7   the owner's approval is required
 code 9   the control service is unreachable — work locally, release nothing
 code 10  an estimate without the estimator's signature
+code 11  the port and the route disagree — the wrong message in the wrong folder
 ```
 
 ## Principles
