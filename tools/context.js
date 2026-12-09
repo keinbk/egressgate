@@ -146,7 +146,8 @@ function collectKnowledge(route) {
     if (k.trust && String(k.trust) !== 'verified') { dropped.push({ id: k.id, why: 'не проверено' }); continue; }
     if (k.valid_until && String(k.valid_until) < today()) { dropped.push({ id: k.id, why: 'срок истёк ' + k.valid_until }); continue; }
     // актуальность содержимого: хеш файла-источника должен совпасть с записанным
-    if (k.source) {
+    // generated: документ собирает инструмент (например, карта структуры) — хеш сверять нечего
+    if (k.source && !k.generated) {
       const actual = fileSha(k.source);
       if (actual === null) { dropped.push({ id: k.id, why: 'источник не найден: ' + k.source }); continue; }
       if (k.sha256 && actual !== k.sha256) { dropped.push({ id: k.id, why: 'файл изменился с проверки — нужна перепроверка' }); continue; }
