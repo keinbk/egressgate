@@ -17,8 +17,10 @@ const path = require('path');
 const { execSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const LOG = path.join(ROOT, 'data', 'firewall_log.jsonl');
-const APPROVALS = path.join(ROOT, 'data', 'approvals.json');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const LOG = path.join(DATA, 'firewall_log.jsonl');
+const APPROVALS = path.join(DATA, 'approvals.json');
 const TTL_MIN = 15;
 
 const NEVER = [

@@ -107,6 +107,25 @@ for (const readme of ['README.md', 'README.ru.md']) {
 const dirty = git(['status', '--porcelain']);
 check('рабочее дерево без несохранённых изменений', dirty === '', dirty ? dirty.split('\n').slice(0, 3).join('; ') : 'чисто');
 
+// 7. якоря журнала: если журнал есть на этой машине, он должен сходиться с опубликованным
+{
+  const journal = path.join(ROOT, 'data', 'context', 'journal.jsonl');
+  if (!fs.existsSync(journal)) {
+    notes.push('· журнала снимков нет — якоря не проверялись (это нормально в чистом клоне)');
+  } else {
+    const out = (() => {
+      try {
+        return String(execFileSync(process.execPath, [path.join(__dirname, 'snapshot_log.js'), 'anchors'], { cwd: ROOT, encoding: 'utf8' }));
+      } catch (e) {
+        return String((e.stdout || '') + (e.stderr || ''));
+      }
+    })();
+    const okAnchors = /сходится с опубликованными якорями|якорей нет/.test(out);
+    const count = (out.match(/якорей: (\d+)/) || [])[1] || '0';
+    check('журнал снимков сходится с якорями', okAnchors, okAnchors ? 'якорей ' + count : out.split('\n').slice(0, 3).join(' '));
+  }
+}
+
 console.log(notes.join('\n'));
 console.log('');
 if (problems.length) {
