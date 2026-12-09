@@ -153,7 +153,9 @@ function main() {
         console.log('обработчик: ' + port.run + '  (--dry, не запускаю)');
       } else {
         try {
-          const out = execFileSync('cmd.exe', ['/c', port.run], {
+          // cmd.exe есть только в Windows; на других платформах — обычный shell
+          const shell = process.platform === 'win32' ? ['cmd.exe', ['/c', port.run]] : ['/bin/sh', ['-c', port.run]];
+          const out = execFileSync(shell[0], shell[1], {
             cwd: ROOT, encoding: 'utf8', timeout: 300000,
             env: { ...process.env, PORT_NAME: name, PORT_TEXT: text, PORT_FILE: file || '' },
           });
