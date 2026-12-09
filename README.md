@@ -353,7 +353,7 @@ journal edited       line hash does not match or prev breaks
 | инструмент | что делает |
 |---|---|
 | `tools/addresses.js` | addresses for rules, skills and documents (10.1/10.2/10.3) |
-| `tools/anycast.js` | pick a model by device state: hot — wait, warm — smaller |
+| `tools/anycast.js` | pick a model by device state: hot — wait, warm — smaller; ssh by known key only, `trust` to pin it |
 | `tools/audit_danger.js` | static audit: where code deletes or runs without a guard |
 | `tools/bump.js` | version, CHANGELOG, commit and tag in one step |
 | `tools/bus.js` | event bus: unicast, multicast, broadcast, dedup |
