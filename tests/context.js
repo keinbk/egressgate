@@ -50,7 +50,8 @@ write('rule_leases.json', {
   'R-004': { mask: 8, tag: 'estimates', issued: now, last_used: now, expires: '2020-01-01T00:00:00Z' },
 });
 write('knowledge.json', [
-  { id: 'K-001', title: 'Прайс поставщика', version: '3', source: 'supplier.example', owner: 'снабжение', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'aaa' },
+  // источник пустой: файла нет, проверять хеш нечего (внешний прайс)
+  { id: 'K-001', title: 'Прайс поставщика', version: '3', source: '', owner: 'снабжение', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'aaa' },
   { id: 'K-002', title: 'Старый прайс 2024', version: '1', source: 'supplier.example', owner: 'снабжение', trust: 'verified', valid_until: '2025-01-01', tags: ['estimates'], sha256: 'bbb' },
   { id: 'K-003', title: 'Черновик норм расхода', version: '0', source: 'внутренний', owner: '—', trust: 'unverified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'ccc' },
 ]);
@@ -107,6 +108,31 @@ if (smetaSnap) {
   check('show показывает последний снимок', show.code === 0 && /маршрут:/.test(show.out), 'latest');
   const list = run([path.join('tools', 'context.js'), 'list']);
   check('list перечисляет снимки', list.code === 0 && /снимков: [1-9]/.test(list.out), (list.out.split('\n')[0] || ''));
+}
+
+
+// 8. хеш файла-источника знания
+{
+  const crypto = require('crypto');
+  const src = path.join(ROOT, 'docs', '_knowledge_probe.md');
+  fs.writeFileSync(src, '# пробный документ\n\nставка кабеля 80\n', 'utf8');
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(src)).digest('hex');
+
+  write('knowledge.json', [
+    { id: 'K-100', title: 'Пробный документ', version: '1', source: 'docs/_knowledge_probe.md', owner: 'проверка', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: sha },
+  ]);
+
+  const okRun = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('знание с совпадающим хешем попадает', /Пробный документ/.test(okRun.out), 'K-100');
+
+  fs.appendFileSync(src, '\nправка после проверки\n', 'utf8');
+  const badRun = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('изменённый файл выкидывает знание', !/Пробный документ/.test(badRun.out), 'K-100 выпало');
+  check('причина указана', /файл изменился с проверки/.test(badRun.out), 'в «Не включено»');
+
+  fs.unlinkSync(src);
+  const goneRun = run([path.join('tools', 'context.js'), 'assemble', 'сделай смету по акту']);
+  check('пропавший источник выкидывает знание', /источник не найден/.test(goneRun.out), 'K-100');
 }
 
 // уборка

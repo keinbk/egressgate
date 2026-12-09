@@ -57,6 +57,17 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+// sha256 файла-источника знания; нет файла — null
+function fileSha(rel) {
+  if (!rel) return null;
+  const p = path.isAbsolute(rel) ? rel : path.join(ROOT, rel);
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  } catch (e) {
+    return null;
+  }
+}
+
 function cancelled(rule) {
   const t = String(rule.text || '').replace(/^\*+/, '').trim().toUpperCase();
   return t.startsWith('ОТМЕНЕНО') || t.startsWith('CANCELLED');
@@ -134,6 +145,12 @@ function collectKnowledge(route) {
     if (!matches) continue;
     if (k.trust && String(k.trust) !== 'verified') { dropped.push({ id: k.id, why: 'не проверено' }); continue; }
     if (k.valid_until && String(k.valid_until) < today()) { dropped.push({ id: k.id, why: 'срок истёк ' + k.valid_until }); continue; }
+    // актуальность содержимого: хеш файла-источника должен совпасть с записанным
+    if (k.source) {
+      const actual = fileSha(k.source);
+      if (actual === null) { dropped.push({ id: k.id, why: 'источник не найден: ' + k.source }); continue; }
+      if (k.sha256 && actual !== k.sha256) { dropped.push({ id: k.id, why: 'файл изменился с проверки — нужна перепроверка' }); continue; }
+    }
     out.push({ id: k.id, title: k.title, version: k.version || '1', source: k.source || '', owner: k.owner || '', valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')) });
   }
   return { knowledge: out, dropped };

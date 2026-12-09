@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.23.0] — 2026-12-09
+
+### Добавлено
+
+- Проверка знаний по хешу файла-источника при сборке контекста. Срок у знания есть, но
+  документ могут переписать, оставив прежнюю дату проверки. Теперь `context.js` пересчитывает
+  sha256 файла: не совпал — знание в контекст не идёт («файл изменился с проверки»),
+  файла нет — «источник не найден». Источник пустой — внешний документ, проверяется
+  только сроком и версией.
+- `tests/context.js`: три проверки на изменение и пропажу источника (22 проверки в наборе).
+- `examples/knowledge.example.json`: два вида знаний — внешний прайс без файла и документ
+  репозитория с хешем.
+- `docs/ROUTING.md`: раздел «Актуальность знаний: хеш файла».
+
+### Изменено
+
+- `npm test` прогоняет двадцать два набора: 235 + 4 = 239 проверок.
+
 ## [0.22.0] — 2026-12-09
 
 ### Добавлено
@@ -492,7 +510,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/keinbk/egressgate/releases/tag/v0.23.0
 [0.22.0]: https://github.com/keinbk/egressgate/releases/tag/v0.22.0
 [0.21.1]: https://github.com/keinbk/egressgate/releases/tag/v0.21.1
 [0.21.0]: https://github.com/keinbk/egressgate/releases/tag/v0.21.0
