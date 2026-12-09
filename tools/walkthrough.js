@@ -1,31 +1,48 @@
-// Сквозной пример из жизни: смета уходит клиенту.
+// Сквозной пример из жизни: смета проходит через шлюз и уходит клиенту.
 //
-//   node tools/walkthrough.js
+//   node tools/walkthrough.js                                  на заглушке (проверка механизма)
+//   node tools/walkthrough.js --smeta "Смета ....xlsx" [--act "Акт ....docx"]
+//                                                              на настоящих документах
 //
-// Что происходит по шагам — ровно как в жизни, только файл создаётся на месте:
-//   1. вложение приходит «снаружи»      → ports.js (канал mail:сметы)
-//   2. проверка сырья                   → prefilter.js (размер, тип, дубль)
-//   3. работа: файл появился            → сертификация firewall.js certify
-//   4. попытка отправить без проверки   → отказ (код 4), это и есть защита
-//   5. проверка и сертификат            → подпись, хеш, срок
-//   6. отправка                         → send, код 0
-//   7. подмена файла после проверки     → снова отказ (код 5)
-//   8. отправка клиенту напрямую        → seal под его удостоверение
+// Что показывает:
+//   1. канал: письмо пришло в порт mail:сметы, маршрут взят у router.js
+//   2. сырьё: prefilter отсеивает мусор до работы
+//   3. без сертификата не выпускается             (код 4)
+//   4. сертификат: проверки, хеш, срок, подпись
+//   5. смета без подписи сметчика не выпускается  (код 10), потом подпись и выпуск
+//   6. подмена файла после проверки               (код 5)
+//   7. пломба: конверт открывает только получатель
+//   8. письмо клиенту: тот же путь, рассылка через шину (без внешней почты)
 //
-// Ничего не удаляется и не отправляется по-настоящему: только локальные шаги.
+// Всё происходит во временном каталоге: настоящие документы копируются и не меняются,
+// наружу ничего не уходит — «отправка» здесь это проверка и запись в журнал.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
-const OUT = path.join(DATA, 'walkthrough');
-const CERTS = path.join(ROOT, 'certs');
 
-function run(args) {
+// временный каталог примеров: рабочие data/ и certs/ не трогаем
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-walk-'));
+const DATA = path.join(TMP, 'data');
+const CERTS = path.join(TMP, 'certs');
+const OUT = path.join(TMP, 'work');
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
+
+const args = process.argv.slice(2);
+function arg(name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : '';
+}
+const REAL_SMETA = arg('--smeta');
+const REAL_ACT = arg('--act');
+
+function run(argv) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execFileSync(process.execPath, argv, { cwd: ROOT, encoding: 'utf8', timeout: 120000, env: process.env });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -40,75 +57,137 @@ function say(text) {
   console.log('   ' + text);
 }
 
-fs.mkdirSync(OUT, { recursive: true });
+function firstLine(out) {
+  return (String(out).split('\n')[0] || '').trim();
+}
+
+let failures = 0;
+function expect(name, ok, detail) {
+  if (!ok) failures += 1;
+  console.log('   ' + (ok ? '✓' : '✗') + ' ' + name + (detail ? ' — ' + detail : ''));
+}
+
+fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(CERTS, { recursive: true });
+fs.mkdirSync(OUT, { recursive: true });
 
-console.log('Сквозной пример: смета уходит клиенту');
+console.log('Сквозной пример: смета проходит через шлюз');
+console.log('рабочий каталог примера: ' + TMP);
 
-// 0. чистое состояние для примера
-for (const f of ['conntrack.json', 'firewall_log.jsonl']) {
-  try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
-}
-for (const f of fs.readdirSync(CERTS)) {
-  if (f.endsWith('.json')) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-}
 run([path.join('tools', 'keys.js'), 'init']);
 
-// 1. как будто письмо с вложением пришло в канал
-step(1, 'вложение приходит снаружи — канал mail:сметы');
-const received = path.join(OUT, 'Смета 269Ч вентилятор.xlsx');
-fs.writeFileSync(received, 'xlsx-заглушка: смета на 25 309,20', 'utf8');
-say('файл: ' + path.basename(received) + ' (' + fs.statSync(received).size + ' Б)');
-say('канал: mail:сметы (порт 1)');
+// 0. документ: настоящий (копия) или заглушка
+const smetaPath = path.join(OUT, REAL_SMETA ? path.basename(REAL_SMETA) : 'Смета 269Ч вентилятор.xlsx');
+if (REAL_SMETA) {
+  fs.copyFileSync(REAL_SMETA, smetaPath);
+  console.log('\nдокумент: настоящая смета (копия) — ' + path.basename(REAL_SMETA) + ' · ' + fs.statSync(smetaPath).size + ' Б');
+} else {
+  fs.writeFileSync(smetaPath, 'xlsx-заглушка: смета на 25 309,20', 'utf8');
+  console.log('\nдокумент: заглушка — ' + path.basename(smetaPath));
+}
+if (REAL_ACT) {
+  const actCopy = path.join(OUT, path.basename(REAL_ACT));
+  fs.copyFileSync(REAL_ACT, actCopy);
+  console.log('акт (копия): ' + path.basename(REAL_ACT) + ' · ' + fs.statSync(actCopy).size + ' Б');
+}
+
+// 1. канал: письмо с вложением пришло в порт и получило маршрут
+step(1, 'письмо пришло в канал mail:сметы');
+const channel = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:estimates', '--text', 'нужна смета по акту 213-Н', '--file', smetaPath]);
+say(firstLine(channel.out));
+const routeLine = (channel.out.split('\n').find((l) => l.startsWith('маршрут:')) || '').trim();
+if (routeLine) say(routeLine);
+expect('порт принял письмо и знает маршрут', channel.code === 0 && /estimate/.test(channel.out), 'код ' + channel.code);
 
 // 2. сырьё проверяется до работы
 step(2, 'проверка сырья — prefilter');
-const pre = run([path.join('tools', 'prefilter.js'), received]);
-say('код ' + pre.code + ': ' + (pre.out.split('\n')[0] || ''));
+const pre = run([path.join('tools', 'prefilter.js'), REAL_ACT || smetaPath]);
+say('код ' + pre.code + ': ' + firstLine(pre.out));
+expect('сырьё проходит фильтр', pre.code === 0, 'код ' + pre.code);
 
-// 3. результат работы готов, но наружу ещё нельзя
-step(3, 'результат готов, но наружу нельзя');
-const open = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента']);
+// 3. работа сделана, но наружу нельзя
+step(3, 'результат готов, но без сертификата наружу нельзя');
+const open = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента по акту 213-Н']);
 const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1];
-say(open.out);
+say(firstLine(open.out));
 const early = run([path.join('tools', 'firewall.js'), 'send', flow]);
-say('попытка отправить сразу: код ' + early.code + ' — ' + (early.out.split('\n')[0] || ''));
+say('попытка отправить сразу: код ' + early.code + ' — ' + firstLine(early.out));
+expect('без сертификата не выпущено', early.code === 4, 'код ' + early.code);
 
 // 4. проверка и сертификат
 step(4, 'проверка и сертификат');
-const cert = run([path.join('tools', 'firewall.js'), 'certify', flow, received]);
-say(cert.out.split('\n')[0]);
+const cert = run([path.join('tools', 'firewall.js'), 'certify', flow, smetaPath]);
+say(firstLine(cert.out));
 const certFile = path.join(CERTS, flow + '.json');
-const certData = JSON.parse(fs.readFileSync(certFile, 'utf8'));
+let certData = {};
+try { certData = JSON.parse(fs.readFileSync(certFile, 'utf8')); } catch (e) {}
 say('хеш ' + String(certData.hash).slice(0, 16) + '… · срок ' + certData.ttl_hours + ' ч · подпись ' + (certData.signature ? 'есть' : 'НЕТ'));
+expect('сертификат выдан и подписан', cert.code === 0 && Boolean(certData.signature), 'код ' + cert.code);
 
-// 5. отправка
-step(5, 'отправка клиенту');
+// приватность: наружу уходит имя файла, а не путь по нашей машине
+const certText = JSON.stringify(certData);
+const privateRoots = [TMP, REAL_SMETA ? path.dirname(REAL_SMETA) : '', REAL_ACT ? path.dirname(REAL_ACT) : ''].filter(Boolean);
+const leaks = privateRoots.some((p) => certText.includes(p));
+expect('в сертификате нет локальных путей', !leaks, leaks ? 'путь попал' : 'только имя файла');
+
+// 5. смету без подписи сметчика не выпускаем
+step(5, 'смета без подписи сметчика не выпускается, потом подпись и выпуск');
+const noSign = run([path.join('tools', 'firewall.js'), 'send', flow]);
+say('до подписи: код ' + noSign.code + ' — ' + firstLine(noSign.out));
+expect('смета без подписи не выпущена', noSign.code === 10, 'код ' + noSign.code);
+
+const issue = run([path.join('tools', 'identity.js'), 'issue', 'Сметчик', '--role', 'estimator', '--rights', 'sign:estimates,files', '--days', '7']);
+const signer = (issue.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+say('удостоверение сметчика: ' + (signer || '—'));
+const signed = run([path.join('tools', 'sign.js'), 'sign', smetaPath, '--as', signer]);
+say(firstLine(signed.out));
+expect('файл подписан сметчиком', signed.code === 0, 'код ' + signed.code);
+
 const sent = run([path.join('tools', 'firewall.js'), 'send', flow]);
-say('код ' + sent.code + ' — ' + (sent.out.split('\n')[0] || ''));
+say('после подписи: код ' + sent.code + ' — ' + firstLine(sent.out));
+expect('подписанная смета выпущена', sent.code === 0, 'код ' + sent.code);
 
-// 6. а если файл подменили после проверки?
+// 6. подмена после проверки
 step(6, 'а если файл подменили после проверки');
-const again = run([path.join('tools', 'firewall.js'), 'open', 'повторная отправка']);
+const again = run([path.join('tools', 'firewall.js'), 'open', 'повторная отправка сметы']);
 const flow2 = (again.out.match(/соединение (\w+) открыто/) || [])[1];
-run([path.join('tools', 'firewall.js'), 'certify', flow2, received]);
-say('сертификат на исходный файл выдан');
-fs.writeFileSync(received, 'xlsx-заглушка: смета на 99 999,99', 'utf8');
-const sent2 = run([path.join('tools', 'firewall.js'), 'send', flow2]);
-say('после подмены: код ' + sent2.code + ' — ' + (sent2.out.split('\n')[0] || ''));
-fs.writeFileSync(received, 'xlsx-заглушка: смета на 25 309,20', 'utf8');
-say('файл вернули, но сертификат уже недействителен: код ' + sent2.code);
+run([path.join('tools', 'firewall.js'), 'certify', flow2, smetaPath]);
+fs.appendFileSync(smetaPath, 'подмена после проверки', 'utf8');
+const tampered = run([path.join('tools', 'firewall.js'), 'send', flow2]);
+say('после подмены: код ' + tampered.code + ' — ' + firstLine(tampered.out));
+expect('подмена поймана', tampered.code === 5, 'код ' + tampered.code);
+if (REAL_SMETA) fs.copyFileSync(REAL_SMETA, smetaPath); else fs.writeFileSync(smetaPath, 'xlsx-заглушка: смета на 25 309,20', 'utf8');
 
-// 7. передача конкретному человеку — пломба
+// 7. пломба: конверт открывает только получатель
 step(7, 'передача клиенту напрямую — пломба');
-const issue = run([path.join('tools', 'identity.js'), 'issue', 'Клиент', '--rights', 'files', '--days', '7']);
-const clientId = (issue.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
-say('удостоверение клиента: ' + clientId);
-const sealed = run([path.join('tools', 'seal.js'), 'seal', received, '--to', clientId]);
-say(sealed.out.split('\n')[0]);
-say('конверт: ' + path.basename(received) + '.sealed (' + fs.statSync(received + '.sealed').size + ' Б)');
-const opened = run([path.join('tools', 'seal.js'), 'open', received + '.sealed', '--as', clientId, '--out', path.join(OUT, 'открыто.xlsx')]);
-say(opened.out.split('\n')[0]);
+const client = run([path.join('tools', 'identity.js'), 'issue', 'Клиент', '--rights', 'files', '--days', '7']);
+const clientId = (client.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+say('удостоверение клиента: ' + (clientId || '—'));
+const sealed = run([path.join('tools', 'seal.js'), 'seal', smetaPath, '--to', clientId]);
+say(firstLine(sealed.out));
+const opened = run([path.join('tools', 'seal.js'), 'open', smetaPath + '.sealed', '--as', clientId, '--out', path.join(OUT, 'открыто.xlsx')]);
+say(firstLine(opened.out));
+expect('конверт открылся клиентским ключом', opened.code === 0, 'код ' + opened.code);
 
-console.log('\nИтог: без сертификата не ушло, подмена поймана, конверт открывает только получатель.');
-console.log('Файлы примера: ' + path.relative(ROOT, OUT));
+// 8. письмо клиенту: тот же путь, но без сметных требований; рассылка через шину
+step(8, 'письмо клиенту: сертификат, выпуск и рассылка по подписке');
+const letter = path.join(OUT, 'Письмо клиенту.txt');
+fs.writeFileSync(letter, 'Добрый день. Направляем документы по объекту. С уважением, инженер.', 'utf8');
+const openLetter = run([path.join('tools', 'firewall.js'), 'open', 'письмо клиенту с документами']);
+const flowLetter = (openLetter.out.match(/соединение (\w+) открыто/) || [])[1];
+run([path.join('tools', 'firewall.js'), 'certify', flowLetter, letter]);
+const sentLetter = run([path.join('tools', 'firewall.js'), 'send', flowLetter]);
+say('письмо: код ' + sentLetter.code + ' — ' + firstLine(sentLetter.out));
+expect('письмо выпущено', sentLetter.code === 0, 'код ' + sentLetter.code);
+
+run([path.join('tools', 'bus.js'), 'subscribe', 'mail.отправлено', 'реестр', 'node tools/bus_echo.js реестр']);
+const payload = path.join(OUT, 'событие.json');
+fs.writeFileSync(payload, JSON.stringify({ letter: path.basename(letter), flow: flowLetter }), 'utf8');
+const published = run([path.join('tools', 'bus.js'), 'publish', 'mail.отправлено', '--file', payload]);
+say(firstLine(published.out));
+expect('событие ушло подписчикам по подписке', published.code === 0, 'код ' + published.code);
+
+console.log('\nИтог: ' + (failures ? failures + ' шагов не прошли' : 'все шаги прошли') + '.');
+console.log('Ничего не отправлено наружу: проверка, подпись и журнал — локальные.');
+console.log('Файлы примера: ' + OUT);
+process.exit(failures ? 1 : 0);

@@ -16,7 +16,9 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const FILE = path.join(ROOT, 'data', 'roles.json');
+// каталог данных можно переопределить: примеры и тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const FILE = path.join(DATA, 'roles.json');
 
 const KNOWN = new Set([
   'sandbox', 'message', 'files',

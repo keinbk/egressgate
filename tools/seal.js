@@ -17,7 +17,9 @@ const zlib = require('zlib');
 const signing = require('./lib/signing');
 
 const ROOT = path.join(__dirname, '..');
-const DIR = path.join(ROOT, 'data', 'identities');
+// каталог данных можно переопределить: примеры и тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'identities');
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);

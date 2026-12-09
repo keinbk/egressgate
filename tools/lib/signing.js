@@ -11,7 +11,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..', '..');
-const DIR = path.join(ROOT, 'data', 'keys');
+// каталог данных можно переопределить: примеры и тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const DIR = path.join(DATA, 'keys');
 const PRIV = path.join(DIR, 'private.pem');
 const PUB = path.join(DIR, 'public.pem');
 

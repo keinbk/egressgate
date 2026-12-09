@@ -572,11 +572,9 @@ if (cmd === 'send') {
       process.exit(5);
     }
   }
-  flow.state = 'sent';
-  saveState(st);
-  logEvent('send', flow, { file: cert.file });
   // Смету выпускает только подписанная: кто-то с правом sign:estimates
-  // должен подписать именно этот файл (по хешу).
+  // должен подписать именно этот файл (по хешу). Проверка — ДО отметки «отправлено»:
+  // иначе поток считался выпущенным, а результат оставался на месте.
   {
     const isEstimate = /смет/i.test(flow.task || '') || (flow.required || []).some((r) => /smeta|смет/i.test(String(r)));
     if (isEstimate) {
@@ -591,6 +589,9 @@ if (cmd === 'send') {
       console.log('   подпись сметчика: ' + check.by + ' (' + check.role + ')');
     }
   }
+  flow.state = 'sent';
+  saveState(st);
+  logEvent('send', flow, { file: cert.file });
 
   console.log('✅ отправлено: ' + flow.task + ' · сертификат ' + cert.date);
   process.exit(0);
