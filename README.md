@@ -423,6 +423,19 @@ revocation           beats rotation: a revoked lease cannot be rotated
 Why a role and not per-person rights: at five people, rights live in one place. A person
 leaves — the role stays.
 
+## Automatic work time
+
+Work time should not depend on remembering a command. Start the agent through the launcher:
+
+```bash
+node tools/start_agent.js -- dsh
+node tools/start_agent.js -- node my-agent.js
+```
+
+It marks `start`, runs the command, marks `stop` on exit (also on Ctrl+C), and passes the
+command's exit code through. In standalone mode or when the service is down it simply runs
+the agent — tracking never blocks work.
+
 ## Estimate signatures and work time
 
 A certificate says the file was checked; a signature says **who** checked it, and only a

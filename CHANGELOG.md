@@ -7,6 +7,20 @@
 
 Ничего пока.
 
+## [0.16.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/start_agent.js` — запуск агента с автоматической отметкой рабочего времени:
+  `start` перед запуском, `stop` по завершении (включая Ctrl+C), код завершения дочерней
+  команды пробрасывается. Если сервис недоступен — просто запускает агента.
+- `tests/launch.js` — 7 проверок: работа без сервиса, отметки start/stop, длительность
+  сессии близка к реальной, проброс кода завершения.
+
+### Изменено
+
+- `npm test` прогоняет пятнадцать наборов: 144 + 7 = 151 проверка.
+
 ## [0.15.0] — 2026-12-09
 
 ### Добавлено
@@ -287,7 +301,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/keinbk/egressgate/releases/tag/v0.16.0
 [0.15.0]: https://github.com/keinbk/egressgate/releases/tag/v0.15.0
 [0.14.1]: https://github.com/keinbk/egressgate/releases/tag/v0.14.1
 [0.14.0]: https://github.com/keinbk/egressgate/releases/tag/v0.14.0
