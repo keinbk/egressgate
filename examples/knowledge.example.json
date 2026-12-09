@@ -3,7 +3,7 @@
   "id": "K-001",
   "title": "Прайс поставщика",
   "version": "3",
-  "source": "supplier.example",
+  "source": "",
   "received": "2026-12-01",
   "checked": "2026-12-08",
   "owner": "снабжение",
@@ -12,6 +12,21 @@
   "tags": [
    "estimates"
   ],
-  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  "sha256": ""
+ },
+ {
+  "id": "K-002",
+  "title": "Правила расчёта (docs/FORMATS.md)",
+  "version": "1",
+  "source": "docs/FORMATS.md",
+  "received": "2026-12-01",
+  "checked": "2026-12-09",
+  "owner": "владелец",
+  "trust": "verified",
+  "valid_until": "2027-06-01",
+  "tags": [
+   "estimates"
+  ],
+  "sha256": "<sha256 файла>"
  }
 ]
