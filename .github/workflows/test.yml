@@ -35,5 +35,7 @@ jobs:
         run: node tests/security.js
       - name: integrations
         run: node tests/integrations.js
+      - name: approvals
+        run: node tests/approvals.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
