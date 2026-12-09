@@ -51,7 +51,7 @@ function readEnvelope(file) {
     // возможно, старый формат: пробуем разобрать файл целиком как JSON
     try {
       const env = JSON.parse(raw.toString('utf8'));
-      if (env && env.ct) return { env, body: Buffer.from(env.ct, 'base64'), legacy: true };
+      if (env && (env.ct !== undefined)) return { env, body: Buffer.from(env.ct || '', 'base64'), legacy: true };
     } catch (e) {
       // значит это новый формат: заголовок + двоичное тело
     }
