@@ -285,6 +285,30 @@ ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
 A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
 Details: [integrations/README.md](integrations/README.md).
 
+### Onboarding without sending a private key
+
+The private key should never travel. Three commands, two machines:
+
+```bash
+# on the worker's machine — creates keys locally, prints one code
+node tools/identity.js keygen
+
+# on the owner's machine — registers the code, prints an id
+node tools/identity.js register "<code>" --name "Анна" --role engineer --days 3
+
+# back on the worker's machine — bind the local keys to that id
+node tools/identity.js adopt <id>
+node tools/control.js url http://192.168.77.10:8099
+node tools/control.js lease <id>
+```
+
+```
+keygen    private keys stay on the worker's machine, only public keys leave
+register  the owner never sees a private key; the id is public
+adopt     binds the local pending keys to the issued id
+lease     the worker signs a nonce and receives a signed lease
+```
+
 ## Control plane: leases over the network
 
 On one machine leases are files. For a team they come from a small service — one process,

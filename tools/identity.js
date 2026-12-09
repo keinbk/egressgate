@@ -294,10 +294,104 @@ function cmdRotate() {
   return 0;
 }
 
+
+// --- подключение нового сотрудника без передачи приватного ключа ---------
+// Сотрудник делает ключи у себя и присылает только публичные (код).
+// Владелец регистрирует код и выдаёт id. Приватный ключ не покидает машину сотрудника.
+
+function cmdKeygen() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const enc = crypto.generateKeyPairSync('x25519');
+  const req = {
+    v: 1,
+    pubkey: String(publicKey.export({ type: 'spki', format: 'pem' })),
+    enckey: String(enc.publicKey.export({ type: 'spki', format: 'pem' })),
+    at: new Date().toISOString(),
+  };
+  const code = Buffer.from(JSON.stringify(req), 'utf8').toString('base64');
+  ensureDir();
+  fs.writeFileSync(path.join(DIR, 'pending.key'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  fs.writeFileSync(path.join(DIR, 'pending.enc.key'), enc.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  console.log('ключи созданы у вас, приватные никуда не уходят');
+  console.log('передайте владельцу этот код одним сообщением:');
+  console.log('');
+  console.log(code);
+  console.log('');
+  console.log('после того как владелец выдаст id: node tools/identity.js adopt <id>');
+  return 0;
+}
+
+function cmdRegister() {
+  const code = process.argv[3] || '';
+  const name = arg('--name', '');
+  const role = arg('--role', 'staff');
+  const days = Number(arg('--days', 3));
+  if (!code || !name) {
+    console.log('нужно: identity.js register <код> --name "Анна" --role engineer --days 3');
+    return 2;
+  }
+  let req;
+  try {
+    req = JSON.parse(Buffer.from(code, 'base64').toString('utf8'));
+  } catch (e) {
+    console.log('код не читается: ' + String(e.message).slice(0, 60));
+    return 2;
+  }
+  if (!req.pubkey || !req.enckey) {
+    console.log('в коде нет публичных ключей');
+    return 2;
+  }
+  const roleRights = roles.rightsOf(role);
+  if (role && !roleRights) {
+    console.log('роли «' + role + '» нет — сначала создай её: node tools/roles.js add ' + role + ' --rights "..."');
+    return 2;
+  }
+  const id = 'p' + crypto.randomBytes(3).toString('hex');
+  const rec = {
+    id, name, role,
+    rights: roleRights || [],
+    issued: new Date().toISOString(),
+    expires: daysFromNow(days),
+    pubkey: req.pubkey,
+    enckey: req.enckey,
+    via: 'code',
+    revoked: false,
+  };
+  rec.signature = signing.sign(rec);
+  saveIdentity(rec);
+  appendIndex({ id, name, role, rights: rec.rights, issued: rec.issued, expires: rec.expires, revoked: false });
+  console.log('участник зарегистрирован из кода: ' + name);
+  console.log('  id:    ' + id);
+  console.log('  роль:  ' + role + ' · права: ' + (rec.rights.join(', ') || '—'));
+  console.log('  до:    ' + rec.expires.slice(0, 10));
+  console.log('  ключей на этой машине нет — приватный остался у сотрудника');
+  console.log('  передайте сотруднику только id: ' + id);
+  return 0;
+}
+
+function cmdAdopt() {
+  const id = process.argv[3];
+  if (!id) {
+    console.log('нужно: identity.js adopt <id>');
+    return 2;
+  }
+  const pk = path.join(DIR, 'pending.key');
+  const ek = path.join(DIR, 'pending.enc.key');
+  if (!fs.existsSync(pk)) {
+    console.log('нет созданных ключей — сначала node tools/identity.js keygen');
+    return 2;
+  }
+  fs.renameSync(pk, path.join(DIR, id + '.key'));
+  if (fs.existsSync(ek)) fs.renameSync(ek, path.join(DIR, id + '.enc.key'));
+  console.log('ключи привязаны к id ' + id);
+  console.log('дальше: node tools/control.js url <адрес сервиса> && node tools/control.js lease ' + id);
+  return 0;
+}
+
 const cmd = (process.argv[2] || 'list').toLowerCase();
-const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate };
+const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt };
 if (!map[cmd]) {
-  console.log('команды: issue | list | show | challenge | check | renew | rotate | revoke');
+  console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke');
   process.exit(2);
 }
 process.exit(map[cmd]());
