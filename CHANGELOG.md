@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.11.0] — 2026-12-09
+
+### Добавлено
+
+- `tools/roles.js` — роли: `list`, `add`, `set`, `show`, `remove`. Права живут в роли,
+  участник берёт их оттуда; сменил роль — сменились у всех.
+- `identity.js renew` пересчитывает права из роли и отказывает, если роли больше нет
+  (код 5). Так аренда не может жить дольше своей роли.
+- `identity.js rotate <id>` — замена пары ключей (ed25519 и x25519): старый приватный ключ
+  перестаёт подписывать. Отозванному удостоверению ротация недоступна.
+- `identity.js show` теперь показывает роль, действующие права и возраст аренды
+  («N ч из M ч»).
+- `tests/roles.js` — 11 проверок: права из роли, смена прав роли, продление с переносом
+  прав, отказ без роли, ротация, отказ в ротации после отзыва.
+
+### Изменено
+
+- `npm test` прогоняет одиннадцать наборов: 17 + 12 + 7 + 8 + 11 + 8 + 10 + 9 + 10 + 7 + 11 = 110 проверок.
+
 ## [0.10.0] — 2026-12-09
 
 ### Безопасность
@@ -187,7 +206,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/keinbk/egressgate/releases/tag/v0.11.0
 [0.10.0]: https://github.com/keinbk/egressgate/releases/tag/v0.10.0
 [0.8.0]: https://github.com/keinbk/egressgate/releases/tag/v0.8.0
 [0.7.0]: https://github.com/keinbk/egressgate/releases/tag/v0.7.0

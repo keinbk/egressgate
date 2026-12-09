@@ -285,6 +285,31 @@ ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
 A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
 Details: [integrations/README.md](integrations/README.md).
 
+## Roles and leases: rights live in the role, not in the person
+
+A participant gets a **role**; the role holds the rights. Change the role once and every
+member sees it. A participant is a **lease**: it expires and must be renewed — and renewal
+re-reads the role.
+
+```bash
+node tools/roles.js add engineer --rights "acts:read,files,sandbox" --note "reads acts, sends files"
+node tools/identity.js issue "Анна" --role engineer --days 3
+node tools/identity.js show <id>          # role, effective rights, lease age
+node tools/identity.js renew <id> --days 3
+node tools/identity.js rotate <id>        # new key pair, old one stops working
+node tools/roles.js set engineer --rights "acts:read,files,sandbox,acts:parse"
+```
+
+```
+rights from role     changed role → new rights at the next renewal, visible immediately in show
+renewal checks       role must still exist and carry rights, otherwise renewal is refused
+key rotation         new ed25519 + x25519 pair; the old private key stops signing
+revocation           beats rotation: a revoked lease cannot be rotated
+```
+
+Why a role and not per-person rights: at five people, rights live in one place. A person
+leaves — the role stays.
+
 ## Approvals: exact, single-use, time-boxed
 
 A dangerous action needs the owner's answer:
