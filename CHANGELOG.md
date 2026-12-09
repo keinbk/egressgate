@@ -784,7 +784,8 @@
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
 [0.30.0]: https://github.com/keinbk/egressgate/releases/tag/v0.30.0
 [0.31.0]: https://github.com/keinbk/egressgate/releases/tag/v0.31.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.31.0...HEAD
+[0.32.0]: https://github.com/keinbk/egressgate/releases/tag/v0.32.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.32.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
