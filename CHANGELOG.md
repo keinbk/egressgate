@@ -7,6 +7,14 @@
 
 Ничего пока.
 
+## [0.26.1] — 2026-12-09
+
+### Исправлено
+
+- `ports.js dispatch` запускал обработчик через `cmd.exe` — на Linux и macOS такого файла
+  нет, CI падал на этом шаге. Теперь shell выбирается по платформе: `cmd.exe /c` в Windows,
+  `/bin/sh -c` в остальных случаях.
+
 ## [0.26.0] — 2026-12-09
 
 ### Исправлено
@@ -634,7 +642,8 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.26.1...HEAD
+[0.26.1]: https://github.com/keinbk/egressgate/releases/tag/v0.26.1
 [0.26.0]: https://github.com/keinbk/egressgate/releases/tag/v0.26.0
 [0.25.1]: https://github.com/keinbk/egressgate/releases/tag/v0.25.1
 [0.25.0]: https://github.com/keinbk/egressgate/releases/tag/v0.25.0
