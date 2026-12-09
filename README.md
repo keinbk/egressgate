@@ -263,6 +263,28 @@ A real path, not a synthetic demo: attachment arrives → raw check → work →
 without a certificate (refused) → certify → send → file swapped afterwards (refused) →
 sealed envelope to the client. Every step prints its exit code.
 
+## Framework adapters
+
+No framework required, but if the agent already runs on one, there are thin adapters
+(dependency-free, they call the CLI):
+
+```js
+// LangChain / LangGraph
+const eg = require('./integrations/langchain/egressgate');
+const tools = eg.asTools().map((spec) => new Tool(spec));
+const handler = new eg.Callback({ task: 'client estimate' });
+```
+
+```python
+# LlamaIndex
+from integrations.llamaindex.egressgate import as_llamaindex_tools, certify_file_and_gate
+tools = [FunctionTool.from_defaults(**spec) for spec in as_llamaindex_tools()]
+ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
+```
+
+A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
+Details: [integrations/README.md](integrations/README.md).
+
 ## Operations
 
 Keys, backups, rotation, hiring and firing a participant, incident response:
