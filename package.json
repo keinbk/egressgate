@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node tests/smoke.js && node tests/ports.js && node tests/registry.js && node tests/signing.js && node tests/identity.js && node tests/seal.js && node tests/mcp.js && node tests/security.js && node tests/integrations.js && node tests/approvals.js && node tests/roles.js && node tests/control.js && node tests/setup.js && node tests/sign.js && node tests/launch.js && node tests/tls.js",
+    "test": "node tests/smoke.js && node tests/ports.js && node tests/registry.js && node tests/signing.js && node tests/identity.js && node tests/seal.js && node tests/mcp.js && node tests/security.js && node tests/integrations.js && node tests/approvals.js && node tests/roles.js && node tests/control.js && node tests/setup.js && node tests/sign.js && node tests/launch.js && node tests/tls.js && node tests/fuzz.js",
     "audit": "node tools/audit_danger.js",
     "bump": "node tools/bump.js",
     "demo": "node tools/demo.js"
