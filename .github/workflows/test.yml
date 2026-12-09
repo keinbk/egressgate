@@ -61,5 +61,7 @@ jobs:
         run: node tests/memory.js
       - name: context
         run: node tests/context.js
+      - name: labels
+        run: node tests/labels.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true

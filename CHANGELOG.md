@@ -7,6 +7,42 @@
 
 Ничего пока.
 
+## [0.25.0] — 2026-12-09
+
+### Исправлено
+
+- `labels.js` не извлекал название объекта: в шаблоне стоял `\w`, а он в JS только ASCII,
+  поэтому «ЖК Северный» не находился — первая буква проходила, остальное нет. Теперь класс
+  букв включает кириллицу, и объект обрезается на предлоге: из «смета для ЖК Северный по акту
+  213-Н» получается «Северный», а не весь хвост фразы.
+
+### Добавлено
+
+- `tests/labels.js` — 8 проверок: метки по смыслу, приоритет, объект из пяти форм адреса
+  (ЖК, кавычки, улица, проспект), пустой случай. Раньше метки вообще не были покрыты тестами.
+- `docs/CHANNELS.md`: настоящие имена портов проекта (mail:acts, mail:estimates,
+  telegram:voice, file:drop, webhook:alarm) вместо выдуманных примеров.
+
+### Изменено
+
+- `npm test` прогоняет двадцать три набора: 241 + 8 = 249 проверок.
+
+## [0.24.1] — 2026-12-09
+
+### Добавлено
+
+- `docs/CHANNELS.md` — справочник, которого не хватало:
+  • таблица всех десяти меток: когда ставится и зачем, плюс извлечение объекта;
+  • порты (каналы): формат `data/ports.json`, единый порядок обработки, журнал;
+  • лимиты: ведро, окно, коды 0/1/2, «лимит — это позже, а не запрещено»;
+  • anycast: пороги 85/75 °C, пауза 120 с, fast/deep, порядок принятия решения.
+- Различие трёх вопросов: anycast — кто делает, route — как, шлюз — можно ли выпускать.
+- `docs/ROUTING.md` и оба README ссылаются на справочник.
+
+### Изменено
+
+- Только документация: `npm test` — 241 проверка, как было.
+
 ## [0.24.0] — 2026-12-09
 
 ### Добавлено
@@ -540,7 +576,9 @@
 [0.2.1]: https://github.com/keinbk/egressgate/releases/tag/v0.2.1
 [0.3.0]: https://github.com/keinbk/egressgate/releases/tag/v0.3.0
 [0.9.0]: https://github.com/keinbk/egressgate/releases/tag/v0.9.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/keinbk/egressgate/releases/tag/v0.25.0
+[0.24.1]: https://github.com/keinbk/egressgate/releases/tag/v0.24.1
 [0.24.0]: https://github.com/keinbk/egressgate/releases/tag/v0.24.0
 [0.23.1]: https://github.com/keinbk/egressgate/releases/tag/v0.23.1
 [0.23.0]: https://github.com/keinbk/egressgate/releases/tag/v0.23.0
