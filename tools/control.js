@@ -3,7 +3,8 @@
 //   node tools/control.js status        жив ли сервис, какой режим
 //   node tools/control.js lease <id>    получить аренду (нужен приватный ключ <id>.key)
 //   node tools/control.js rules         забрать подписанный набор правил
-//   node tools/control.js mode          online | local-only
+//   node tools/control.js mode          online | local-only | standalone
+//   node tools/control.js url http://192.168.77.10:8099   записать адрес сервиса
 //
 // Адрес сервиса: data/control.json {"url": "http://..."} или переменная EGRESSGATE_CONTROL_URL.
 //
@@ -170,6 +171,20 @@ async function main() {
     return 0;
   }
 
+  if (cmd === 'url') {
+    const value = process.argv[3] || '';
+    if (!value) {
+      console.log(baseUrl() || 'адрес не задан');
+      return baseUrl() ? 0 : 3;
+    }
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.writeFileSync(CONFIG, JSON.stringify({ url: value.replace(/\/$/, '') }, null, 1), 'utf8');
+    console.log('адрес сервиса записан: ' + value);
+    const m = await mode();
+    console.log('режим сейчас: ' + m);
+    return m === 'online' ? 0 : 3;
+  }
+
   if (cmd === 'rules') {
     const r = await rules();
     if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
@@ -178,7 +193,7 @@ async function main() {
     return 0;
   }
 
-  console.log('команды: status | mode | lease <id> | rules');
+  console.log('команды: status | mode | url <адрес> | lease <id> | rules');
   return 2;
 }
 

@@ -55,6 +55,18 @@ function validIdentity(rec) {
   return { ok: true, why: '' };
 }
 
+
+function lanUrls(port) {
+  const os = require('os');
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const ni of list || []) {
+      if (ni.family === 'IPv4' && !ni.internal) out.push('http://' + ni.address + ':' + port);
+    }
+  }
+  return out;
+}
+
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -175,6 +187,9 @@ if (require.main === module) {
   const host = arg('--host', '127.0.0.1');
   server().listen(port, host, () => {
     console.log('сервис управления: http://' + host + ':' + port);
+    if (host === '0.0.0.0' || host === '::') {
+      for (const u of lanUrls(port)) console.log('  в локальной сети: ' + u);
+    }
     console.log('аренда ' + LEASE_HOURS + ' ч · правила ' + RULES_TTL_HOURS + ' ч');
     console.log('участников: ' + (fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).length : 0));
   });

@@ -308,6 +308,42 @@ POST /api/relay    {id, text} → message to the owner
 The worker's private key never leaves its machine: it signs a nonce, the service verifies
 against the public key from the identity.
 
+### Same network (LAN)
+
+No tunnel needed: the service listens on the LAN interface and the worker points at it.
+
+```bash
+# on the owner's machine
+node tools/control_server.js --host 0.0.0.0 --port 8099
+# prints: в локальной сети: http://192.168.77.10:8099
+
+# on the worker's machine
+node tools/control.js url http://192.168.77.10:8099
+node tools/control.js lease <id>
+```
+
+Checklist for a LAN setup:
+
+```
+1. fixed address      reserve the owner's IP in the router; a moving address breaks the client
+2. inbound rule       Windows Firewall must allow TCP 8099 on the private network
+3. service at boot    scheduled task, not a manual console
+4. client config      data/control.json with the URL (control.js url writes it)
+5. health cadence     run control.js mode every couple of minutes; stale check = local-only
+```
+
+What the channel protects and what it does not:
+
+```
+signed        lease and rule bundle carry a system signature — a forged one is refused
+proof         the worker signs a nonce; no password travels
+not encrypted plain HTTP: content is visible on the LAN, integrity is not
+```
+
+For plain HTTP on a home LAN that is acceptable; for a shared office network put HTTPS in
+front (self-signed certificate is enough for integrity of the transport) or restrict the
+port by source address.
+
 ### Local-only mode (deliberate default)
 
 If the service is configured but unreachable, the worker keeps working **on its own files**
