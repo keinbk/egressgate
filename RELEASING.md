@@ -73,6 +73,15 @@ node tools/release_check.js     версия, журнал, тег, README, чи
 2. node tools/bump.js patch       версия, CHANGELOG, коммит, тег + release_check
 3. git push origin main
 4. git push origin vX.Y.Z
-5. GitHub Release с описанием из CHANGELOG
+5. node tools/gh_release.js vX.Y.Z "имя релиза" "описание из CHANGELOG"
 6. node tools/release_check.js --tag vX.Y.Z   ещё раз, уже по тегу
 ```
+
+## Почему для релиза отдельный инструмент
+
+`gh_release.js` отправляет тело запроса байтами UTF-8 и после публикации проверяет,
+что русский текст цел. Через PowerShell 5.1 с `Invoke-RestMethod` строку отправлять
+нельзя: она уходит в ANSI-кодировке, и кириллица превращается в `????????` прямо
+в интерфейсе GitHub. Так испортились v0.39.0–v0.41.0; тексты переписаны, а
+`node tools/gh_release.js --check` теперь ищет такие релизы по всем 42 версиям.
+
