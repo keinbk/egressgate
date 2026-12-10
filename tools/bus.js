@@ -127,6 +127,29 @@ function main() {
     return 0;
   }
 
+  if (cmd === 'unsubscribe') {
+    const [topic, consumer] = rest;
+    if (!topic || !consumer) {
+      console.log('нужно: unsubscribe <тема> <получатель>');
+      return 2;
+    }
+    const s = subs();
+    if (!s[topic] || !s[topic].length) {
+      console.log('на ' + topic + ' никто не подписан');
+      return 2;
+    }
+    const before = s[topic].length;
+    s[topic] = s[topic].filter((x) => x.consumer !== consumer);
+    if (s[topic].length === before) {
+      console.log('нет подписчика ' + consumer + ' на ' + topic);
+      return 2;
+    }
+    if (!s[topic].length) delete s[topic];
+    saveSubs(s);
+    console.log('отписан: ' + consumer + ' от ' + topic);
+    return 0;
+  }
+
   if (cmd === 'publish') {
     const topic = rest[0];
     if (!topic) {
