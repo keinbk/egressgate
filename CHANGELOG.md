@@ -7,6 +7,15 @@
 
 Ничего пока.
 
+## [0.36.0] — 2026-12-10
+
+### Добавлено
+
+- us.js unsubscribe <тема> <получатель> — снять подписку без правки файла подписок.
+  Раньше подписку можно было только добавить: демонстрационные получатели (bus_echo)
+  висели в таблице и мешали подключить настоящих обработчиков. Проверено в рабочей
+  системе: подписка снята и поставлена заново.
+
 ## [0.35.0] — 2026-12-10
 
 ### Добавлено
@@ -870,7 +879,8 @@
 [0.34.0]: https://github.com/keinbk/egressgate/releases/tag/v0.34.0
 [0.34.1]: https://github.com/keinbk/egressgate/releases/tag/v0.34.1
 [0.35.0]: https://github.com/keinbk/egressgate/releases/tag/v0.35.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.35.0...HEAD
+[0.36.0]: https://github.com/keinbk/egressgate/releases/tag/v0.36.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.36.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
