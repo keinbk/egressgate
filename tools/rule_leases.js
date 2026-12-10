@@ -19,15 +19,27 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных переопределяется EGRESSGATE_DATA: тесты не трогают рабочий data/
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const RULES = path.join(DATA, 'rules.json');
 const LEASES = path.join(DATA, 'rule_leases.json');
-const REPORT = path.join(ROOT, 'RULES_TTL.md');
+// отчёт тоже уходит в каталог данных при переопределении: тесты не пачкают корень
+const REPORT = process.env.EGRESSGATE_DATA ? path.join(String(process.env.EGRESSGATE_DATA), 'RULES_TTL.md') : path.join(ROOT, 'RULES_TTL.md');
 
 const LEASE_MIN_H = 72;
 const LEASE_STEP_H = 24;
 const LEASE_MAX_H = 720;
 const IDLE_REVIEW_H = 1000;
+
+// Приоритет по меткам (labels.js): 1 — срочно, 2 — деньги/гарантия, 3 — обычное.
+// Чем важнее правило, тем длиннее аренда: важное не должно просить продления
+// каждые три дня. Простой 1000+ часов по-прежнему отправляет в разбор.
+const TTL_BY_PRIORITY = { 1: 720, 2: 336, 3: 168 };
+const labelsLib = require('./labels');
+
+function priorityOf(rule) {
+  try { return labelsLib.priority(labelsLib.extract(String(rule.text || '')).labels); } catch (e) { return 3; }
+}
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -76,11 +88,11 @@ function idleHours(lease) {
   return Math.max(0, (Date.now() - last) / 3600000);
 }
 
-function leaseHours(lease) {
+function leaseHours(lease, rule) {
   if (lease.permanent) return 0;
-  const idle = idleHours(lease);
-  if (idle <= 24 * 7) return LEASE_MIN_H;
-  return Math.min(LEASE_MAX_H, LEASE_MIN_H + Math.floor(idle / (24 * 7)) * LEASE_STEP_H);
+  const prio = rule ? priorityOf(rule) : (lease.priority || 3);
+  if (idleHours(lease) >= IDLE_REVIEW_H) return LEASE_MIN_H;
+  return TTL_BY_PRIORITY[prio] || TTL_BY_PRIORITY[3];
 }
 
 function health(rule) {
@@ -135,11 +147,15 @@ function cmdInit() {
   for (const r of rules) {
     if (leases[r.id]) continue;
     const permanent = Number(r.mask) === 32;
+    const prio = priorityOf(r);
+    const hours0 = TTL_BY_PRIORITY[prio] || TTL_BY_PRIORITY[3];
     leases[r.id] = {
       mask: r.mask, tag: r.tag || '', permanent,
+      priority: prio,
       issued: new Date(now).toISOString(),
       last_used: new Date(now).toISOString(),
-      expires: permanent ? null : new Date(now + hours(LEASE_MIN_H, 'h')).toISOString(),
+      lease_hours: permanent ? 0 : hours0,
+      expires: permanent ? null : new Date(now + hours(hours0, 'h')).toISOString(),
     };
     added++;
   }
@@ -208,7 +224,8 @@ function cmdAuto() {
     if (isCancelled(rule)) { lease.cancelled = true; continue; }
     const pr = health(rule);
     if (pr.length) { problems.push(id + ': ' + pr.join('; ')); continue; }
-    const h = leaseHours(lease);
+    const h = leaseHours(lease, rule);
+    lease.priority = priorityOf(rule);
     lease.expires = new Date(Date.now() + hours(h, 'h')).toISOString();
     lease.lease_hours = h;
     renewed++;
@@ -258,7 +275,8 @@ function cmdRenew() {
     for (const p of pr) console.log('   · ' + p);
     return 5;
   }
-  const h = leaseHours(lease);
+  const h = leaseHours(lease, rule);
+  lease.priority = priorityOf(rule);
   lease.expires = new Date(Date.now() + hours(h, 'h')).toISOString();
   lease.lease_hours = h;
   saveLeases(leases);

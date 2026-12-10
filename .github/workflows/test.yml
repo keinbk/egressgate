@@ -74,6 +74,8 @@ jobs:
         run: node tests/journal.js
       - name: guarantees
         run: node tests/guarantees.js
+      - name: rule leases
+        run: node tests/rule_leases.js
       - name: dangerous places audit
         run: node tools/audit_danger.js || true
 
