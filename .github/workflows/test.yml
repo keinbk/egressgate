@@ -10,8 +10,11 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     strategy:
+      # одна упавшая версия не должна отменять остальные: иначе «Cancelled»
+      # выглядит как отдельная авария и прячет настоящую причину
+      fail-fast: false
       matrix:
-        node: [18, 20, 22]
+        node: [18, 20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
