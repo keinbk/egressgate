@@ -1,0 +1,24 @@
+# Documentation — where to start
+
+Six documents, each answers one question. Read in this order if you are new;
+jump straight to the one you need if you are not.
+
+| Document | Question it answers | Read time |
+|---|---|---|
+| [architecture.md](architecture.md) | What are the parts, and why is the gate built this way? | ~10 min |
+| [CHANNELS.md](CHANNELS.md) | What leaves the machine, through which channel, with what proof? | ~15 min |
+| [ROUTING.md](ROUTING.md) | Which destination wins: task classes, routing table, collisions | ~30 min |
+| [FORMATS.md](FORMATS.md) | What exactly is written into journals and certificates (v1, frozen) | ~15 min |
+| [OPERATIONS.md](OPERATIONS.md) | Day-to-day: start the service, rotate keys, read the logs | ~10 min |
+| [DEMO.md](DEMO.md) | Fastest way to see the gate refuse and allow something | ~5 min |
+
+Two entry points outside this folder:
+
+- [README.md](../README.md) — the project in one page (English).
+- [README.ru.md](../README.ru.md) — то же по-русски, для тех, кому так быстрее.
+- [RELEASING.md](../RELEASING.md) — how a release is cut: version, changelog, tag, CI.
+- [SECURITY.md](../SECURITY.md) — how to report a problem and what is in scope.
+
+If a document contradicts the code, the code wins: open an issue and we will fix
+the document. If a document contradicts another document, that is a bug in the
+documentation — same rule.

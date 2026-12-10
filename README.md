@@ -726,6 +726,24 @@ added; removing a field or changing its type and meaning is breaking and require
 
 Before 1.0 the command-line interface may still change.
 
+## Documentation
+
+Start at [docs/README.md](docs/README.md): a one-table index with "which question does
+this document answer". The short version:
+
+```
+docs/architecture.md   what the parts are and why the gate looks like this
+docs/CHANNELS.md       what leaves the machine, through which channel, with what proof
+docs/ROUTING.md        which destination wins; task classes, routing, collisions
+docs/FORMATS.md        what is written into journals and certificates (v1, frozen)
+docs/OPERATIONS.md     run it day to day: service, keys, rotation, logs
+docs/DEMO.md           five-minute demo: watch the gate refuse, then allow
+```
+
+Also in the repository root: [README.ru.md](README.ru.md) (по-русски),
+[RELEASING.md](RELEASING.md) (how a release is cut) and [SECURITY.md](SECURITY.md)
+(what to do about a vulnerability).
+
 ## Operations
 
 Keys, backups, rotation, hiring and firing a participant, incident response:
