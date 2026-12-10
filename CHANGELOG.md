@@ -7,6 +7,18 @@
 
 Ничего пока.
 
+## [0.37.0] — 2026-12-10
+
+### Добавлено
+
+- Новое правило сразу получает приоритет и аренду, а не ждёт init (схема А+Б из рабочей
+  системы): «от владельца», «срочно/деньги/безопасность» или маска 32 → P2 (14 дней),
+  всё остальное → P3 (7 дней), /32 — бессрочное. Флаг --source owner|auto отличает
+  правило, продиктованное человеком, от автоматического. В выводе dd теперь видно
+  приоритет и срок.
+- 	ests/rule_leases.js вырос с 10 до 14 проверок: владелец → P2/336 ч, авто → P3/168 ч,
+  /32 → бессрочное без срока, в шапке add виден приоритет.
+
 ## [0.36.0] — 2026-12-10
 
 ### Добавлено
@@ -880,7 +892,8 @@
 [0.34.1]: https://github.com/keinbk/egressgate/releases/tag/v0.34.1
 [0.35.0]: https://github.com/keinbk/egressgate/releases/tag/v0.35.0
 [0.36.0]: https://github.com/keinbk/egressgate/releases/tag/v0.36.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.36.0...HEAD
+[0.37.0]: https://github.com/keinbk/egressgate/releases/tag/v0.37.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.37.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
