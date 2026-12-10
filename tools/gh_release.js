@@ -30,7 +30,9 @@ function token() {
 async function api(url, opts) {
   const t = token();
   if (!t) throw new Error('нет GITHUB_TOKEN и vault недоступен');
+  // таймаут обязателен: без него запрос может висеть бесконечно (так и было 10.12)
   const r = await fetch('https://api.github.com' + url, {
+    signal: AbortSignal.timeout(20000),
     ...opts,
     headers: {
       Authorization: 'token ' + t,
