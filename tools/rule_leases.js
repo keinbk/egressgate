@@ -119,19 +119,50 @@ function fmtDate(ms) {
   return d.toISOString().slice(0, 16).replace('T', ' ');
 }
 
+// Приоритет нового правила (Р-207 в рабочей системе, схема А+Б):
+//   владелец, «срочно/деньги/безопасность», маска 32 → P2; всё остальное → P3.
+// Без этого новое правило жило бы с одинаковым сроком, а важное так и оставалось
+// на коротком поводке до первого разбора.
+function claimPriority(text, mask, source) {
+  const t = String(text || '').toLowerCase();
+  const owner = String(source || '').toLowerCase() === 'owner';
+  const hard = /срочно|деньги|безопасн|нельзя|запрещ|никогда|не удаля/.test(t);
+  if (owner || hard || Number(mask) === 32) return 2;
+  return 3;
+}
+
 function cmdAdd() {
   const text = process.argv[3];
   const mask = Number(arg('--mask', 16));
   const tag = arg('--tag', '');
+  const source = arg('--source', 'owner');
   if (!text) {
-    console.log('нужно: rule_leases.js add "<текст>" --mask 32|24|16|8 [--tag тема]');
+    console.log('нужно: rule_leases.js add "<текст>" --mask 32|24|16|8 [--tag тема] [--source owner|auto]');
     return 2;
   }
   const rules = loadRules();
   const id = 'R-' + String(rules.length + 1).padStart(3, '0');
   rules.push({ id, text, mask, tag, at: new Date().toISOString() });
   saveRules(rules);
-  console.log('правило добавлено: ' + id + (mask === 32 ? ' — бессрочное' : ' — важно /' + mask));
+
+  // сразу выдаём аренду: адрес уже есть в реестре правил, а срок зависит от приоритета
+  const leases = loadLeases();
+  const permanent = Number(mask) === 32;
+  if (!permanent) {
+    const prio = claimPriority(text, mask, source);
+    leases[id] = {
+      mask, tag, permanent: false, priority: prio, assigned_by: 'auto',
+      issued: new Date().toISOString(), last_used: new Date().toISOString(),
+      lease_hours: TTL_BY_PRIORITY[prio],
+      expires: new Date(Date.now() + TTL_BY_PRIORITY[prio] * 3600000).toISOString(),
+    };
+    saveLeases(leases);
+    console.log('правило добавлено: ' + id + ' — приоритет P' + prio + ', аренда ' + (TTL_BY_PRIORITY[prio] / 24) + ' дней');
+  } else {
+    leases[id] = { mask, tag, permanent: true, priority: claimPriority(text, mask, source), issued: new Date().toISOString(), expires: null };
+    saveLeases(leases);
+    console.log('правило добавлено: ' + id + ' — бессрочное (/32)');
+  }
   return 0;
 }
 

@@ -79,7 +79,14 @@ for (const f of [INDEX, RULES, LEASES]) { try { fs.unlinkSync(f); } catch (e) {}
   check('аудит считает правила и темы', /правил: 3 · действующих: 3/.test(a.out), (a.out.split('\n')[0] || '').slice(0, 50));
   check('аудит видит слишком короткое правило', /слишком короткие/.test(a.out), 'короткое');
   check('аудит видит дубликат', /дубликаты по тексту/.test(a.out), 'дубликат');
-  check('аудит видит правила без аренды', /без аренды/.test(a.out), 'нет аренды');
+  // аренда теперь выдаётся сразу при add, поэтому «правило без аренды» создаём явно:
+  // стираем аренды и проверяем, что аудит это видит
+  run([path.join('tools', 'rule_leases.js'), 'init']);
+  const leasesNow = JSON.parse(fs.readFileSync(LEASES, 'utf8'));
+  delete leasesNow['R-001'];
+  fs.writeFileSync(LEASES, JSON.stringify(leasesNow, null, 1), 'utf8');
+  const aNoLease = run([path.join('tools', 'rules_audit.js')]);
+  check('аудит видит правила без аренды', /без аренды/.test(aNoLease.out), 'нет аренды');
 
   // после init замечание про аренду уходит
   run([path.join('tools', 'rule_leases.js'), 'init']);

@@ -85,6 +85,22 @@ const rep = run(['report']);
 check('отчёт пишется', rep.code === 0 && /RULES_TTL/.test(rep.out), (rep.out.split('\n').pop() || '').slice(0, 60));
 check('реестр правил не тронут', JSON.parse(fs.readFileSync(path.join(TMP, 'rules.json'), 'utf8')).length === 4, 'правил 4');
 
+// новое правило получает приоритет и аренду сразу при добавлении (схема А+Б)
+const addOwner = run(['add', 'Срочно: при выпуске денег без подписи не отправлять', '--mask', '16', '--tag', 'выпуск', '--source', 'owner']);
+const addAuto = run(['add', 'Обычная заметка про порядок обхода', '--mask', '16', '--tag', 'общее', '--source', 'auto']);
+const addPerm = run(['add', 'Никогда не удалять корень диска', '--mask', '32', '--tag', 'безопасность']);
+const afterAdd = leases();
+check('новое правило от владельца → P2 и 14 дней',
+  addOwner.code === 0 && afterAdd['R-005'] && afterAdd['R-005'].priority === 2 && afterAdd['R-005'].lease_hours === 336,
+  afterAdd['R-005'] ? 'P' + afterAdd['R-005'].priority + ', ' + afterAdd['R-005'].lease_hours + ' ч' : 'нет аренды');
+check('новое правило от авто → P3 и 7 дней',
+  addAuto.code === 0 && afterAdd['R-006'] && afterAdd['R-006'].priority === 3 && afterAdd['R-006'].lease_hours === 168,
+  afterAdd['R-006'] ? 'P' + afterAdd['R-006'].priority + ', ' + afterAdd['R-006'].lease_hours + ' ч' : 'нет аренды');
+check('новое /32 → бессрочное, без срока',
+  addPerm.code === 0 && afterAdd['R-007'] && afterAdd['R-007'].permanent === true && afterAdd['R-007'].expires === null,
+  afterAdd['R-007'] ? 'permanent ' + afterAdd['R-007'].permanent : 'нет аренды');
+check('шапка add объясняет приоритет', /приоритет P/i.test(addOwner.out) || /бессрочное/i.test(addPerm.out), (addOwner.out.split('\\n').pop() || '').slice(0, 60));
+
 fs.rmSync(TMP, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
