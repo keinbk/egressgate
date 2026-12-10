@@ -82,6 +82,18 @@ const policy = require(path.join(ROOT, 'tools', 'policy.js'));
 
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
 
+// повреждённый файл политики — ошибка запуска, а не тихий переход на встроенные правила
+{
+  fs.mkdirSync(TMP, { recursive: true });
+  const policyFile = path.join(TMP, 'policy.json');
+  const had = fs.existsSync(policyFile);
+  const before = had ? fs.readFileSync(policyFile, 'utf8') : '';
+  fs.writeFileSync(policyFile, '{ это не json', 'utf8');
+  const r = run([path.join('tools', 'policy.js'), '--json', 'удали бэкапы']);
+  if (had) fs.writeFileSync(policyFile, before, 'utf8'); else fs.unlinkSync(policyFile);
+  check('повреждённый policy.json — отказ с кодом 2', r.code === 2 && /повреждён/.test(r.out), 'код ' + r.code);
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
