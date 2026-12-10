@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -25,9 +26,47 @@ function run(args) {
   }
 }
 
+// владелец с правом danger:approve: подтверждение подписывается его ключом
+function makeOwner() {
+  run([path.join('tools', 'keys.js'), 'init']);
+  run([path.join('tools', 'roles.js'), 'add', 'owner', '--rights', 'danger:approve,files']);
+  const out = run([path.join('tools', 'identity.js'), 'issue', 'Владелец', '--role', 'owner', '--days', '30']);
+  const id = (out.out.match(/id:\s*(\w+)/) || [])[1];
+  if (!id) throw new Error('не выдано удостоверение: ' + out.out.slice(0, 120));
+  const keyFile = path.join(TMP, 'identities', id + '.key');
+  const key = fs.readFileSync(keyFile, 'utf8');
+  return {
+    id,
+    keyFile,
+    sign(message) {
+      return crypto.sign(null, Buffer.from(message, 'utf8'), crypto.createPrivateKey(key)).toString('base64');
+    },
+  };
+}
+
 function check(name, ok, detail) {
   results.push(Boolean(ok));
   console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+}
+
+// ручные проверки без скрипта теперь pending: снимаем их подписанным waive,
+// иначе сертификат честно не выдаётся
+function pendingOf(out) {
+  return [...String(out).matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
+}
+
+function certifyWithWaivers(owner, id, rel, extra) {
+  let last = run([path.join('tools', 'firewall.js'), 'certify', id, rel].concat(extra || []));
+  for (let i = 0; i < 5 && last.code !== 0; i += 1) {
+    const pending = pendingOf(last.out);
+    if (!pending.length) break;
+    for (const c of pending) {
+      const msg = 'waive:' + id + ':' + c;
+      run([path.join('tools', 'firewall.js'), 'waive', id, c, '--as', owner.id, '--proof', owner.sign(msg)]);
+    }
+    last = run([path.join('tools', 'firewall.js'), 'certify', id, rel].concat(extra || []));
+  }
+  return last;
 }
 
 // --- P0-1: свои правила дополняют встроенные, а не заменяют ---
@@ -59,23 +98,46 @@ function check(name, ok, detail) {
   const cert1 = run([path.join('tools', 'firewall.js'), 'certify', id, rel]);
   check('certify без подтверждения запрещён', cert1.code === 7 && /подтверждение/.test(cert1.out), 'код ' + cert1.code);
 
-  const appr = run([path.join('tools', 'firewall.js'), 'approve-flow', id, '--comment', 'бэкапы старые']);
-  check('подтверждение принимается с причиной', appr.code === 0 && /подтверждено/.test(appr.out), 'ок');
+  const owner = makeOwner();
 
-  const cert2 = run([path.join('tools', 'firewall.js'), 'certify', id, rel]);
-  check('после подтверждения сертификат выдаётся', cert2.code === 0 && /пройдено/.test(cert2.out), 'код ' + cert2.code);
+  // без подписи подтверждение не принимается
+  const unsigned = run([path.join('tools', 'firewall.js'), 'approve-flow', id, '--comment', 'бэкапы старые']);
+  check('подтверждение без подписи отклонено', unsigned.code === 6 && /подписано/.test(unsigned.out), 'код ' + unsigned.code);
+
+  // подпись на другую операцию не подходит
+  const wrong = run([path.join('tools', 'firewall.js'), 'approve-flow', id, '--as', owner.id,
+    '--proof', owner.sign('approve-flow:f999'), '--comment', 'бэкапы старые']);
+  check('подпись на другую операцию не подходит', wrong.code === 6, 'код ' + wrong.code);
+
+  const appr = run([path.join('tools', 'firewall.js'), 'approve-flow', id, '--as', owner.id,
+    '--proof', owner.sign('approve-flow:' + id), '--comment', 'бэкапы старые']);
+  check('подписанное подтверждение принимается', appr.code === 0 && /подтверждено/.test(appr.out), 'код ' + appr.code);
+
+  const cert2 = certifyWithWaivers(owner, id, rel);
+  check('после подписанного подтверждения сертификат выдаётся', cert2.code === 0 && /пройдено/.test(cert2.out), 'код ' + cert2.code);
+
+  // подменённая подпись в состоянии — отказ
+  const stateFile = path.join(TMP, 'conntrack.json');
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  const target = state.flows.find((f) => f.id === id);
+  target.approval.proof = Buffer.from('подделка').toString('base64');
+  fs.writeFileSync(stateFile, JSON.stringify(state, null, 1), 'utf8');
+  const certTampered = run([path.join('tools', 'firewall.js'), 'certify', id, rel]);
+  check('подменённое подтверждение не проходит', certTampered.code !== 0 && /подтверждение|подпись/i.test(certTampered.out), 'код ' + certTampered.code);
 
   const noComment = run([path.join('tools', 'firewall.js'), 'open', 'удали старые бэкапы']);
   const id2 = (noComment.out.match(/соединение (f\d+)/) || [])[1];
-  const bad = run([path.join('tools', 'firewall.js'), 'approve-flow', id2]);
+  const bad = run([path.join('tools', 'firewall.js'), 'approve-flow', id2, '--as', owner.id,
+    '--proof', owner.sign('approve-flow:' + id2)]);
   check('подтверждение без причины не принимается', bad.code === 2, 'код ' + bad.code);
 }
 
 // --- P0-3: сертификат без подписи не создаётся и не проходит ---
 {
+  const owner = makeOwner();
   const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
   const id = (open.out.match(/соединение (f\d+)/) || [])[1];
-  const cert = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt']);
+  const cert = certifyWithWaivers(owner, id, 'tmp/guarantee_target.txt');
   check('нормальный сертификат подписан', cert.code === 0 && /контекст|сертификат/.test(cert.out), 'код ' + cert.code);
 
   const file = path.join(TMP, 'certs', id + '.json');
@@ -95,7 +157,7 @@ function check(name, ok, detail) {
     delete broken.signature;
     fs.writeFileSync(certPath, JSON.stringify(broken, null, 1), 'utf8');
     const send = run([path.join('tools', 'firewall.js'), 'send', id]);
-    check('send не пропускает сертификат без подписи', send.code === 6, 'код ' + send.code);
+    check('send не пропускает сертификат без подписи', send.code === 6, 'код ' + send.code + ': ' + send.out.split('\\n')[0]);
     fs.writeFileSync(certPath, JSON.stringify(c, null, 1), 'utf8');
   } else {
     check('файл сертификата найден', false, certPath);
@@ -108,8 +170,9 @@ function check(name, ok, detail) {
   const snapId = (asm.out.match(/ctx-[\w-]+/) || [])[0];
   const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
   const id = (open.out.match(/соединение (f\d+)/) || [])[1];
-  const cert = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt', '--context', snapId]);
-  check('certify принимает явный снимок', cert.code === 0 && /выбран явно/.test(cert.out), 'ок');
+  const owner2 = makeOwner();
+  const cert = certifyWithWaivers(owner2, id, 'tmp/guarantee_target.txt', ['--context', snapId]);
+  check('certify принимает явный снимок', cert.code === 0 && /выбран явно/.test(cert.out), 'код ' + cert.code + ': ' + cert.out.split('\\n')[0]);
   const certPath = [path.join(TMP, 'certs', id + '.json'), path.join(ROOT, 'certs', id + '.json')].find((p) => fs.existsSync(p));
   const c = certPath ? JSON.parse(fs.readFileSync(certPath, 'utf8')) : {};
   check('снимок зафиксирован в сертификате', Boolean(c.context && c.context.id === snapId), c.context ? c.context.id : 'нет');

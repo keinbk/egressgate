@@ -114,9 +114,37 @@ const early = run([path.join('tools', 'firewall.js'), 'send', flow]);
 say('попытка отправить сразу: код ' + early.code + ' — ' + firstLine(early.out));
 expect('без сертификата не выпущено', early.code === 4, 'код ' + early.code);
 
+// владелец: ручные проверки (smeta_check и подобные) снимаются подписанным waive,
+// иначе сертификат честно остаётся «не пройдено»
+function ownerForDemo() {
+  run([path.join('tools', 'roles.js'), 'add', 'owner', '--rights', 'danger:approve,files']);
+  const o = run([path.join('tools', 'identity.js'), 'issue', 'Владелец демо', '--role', 'owner', '--days', '1']);
+  const id = (o.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const crypto = require('crypto');
+  const key = fs.readFileSync(path.join(DATA, 'identities', id + '.key'), 'utf8');
+  return {
+    id,
+    sign: (m) => crypto.sign(null, Buffer.from(m, 'utf8'), crypto.createPrivateKey(key)).toString('base64'),
+  };
+}
+
+function certifyWaived(flowId, target, owner) {
+  let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+  for (let i = 0; i < 5 && c.code !== 0; i += 1) {
+    const pend = [...c.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
+    if (!pend.length) break;
+    for (const ch of pend) {
+      run([path.join('tools', 'firewall.js'), 'waive', flowId, ch, '--as', owner.id, '--proof', owner.sign('waive:' + flowId + ':' + ch)]);
+    }
+    c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+  }
+  return c;
+}
+
 // 4. проверка и сертификат
 step(4, 'проверка и сертификат');
-const cert = run([path.join('tools', 'firewall.js'), 'certify', flow, smetaPath]);
+const demoOwner = ownerForDemo();
+const cert = certifyWaived(flow, smetaPath, demoOwner);
 say(firstLine(cert.out));
 const certFile = path.join(CERTS, flow + '.json');
 let certData = {};
@@ -151,7 +179,7 @@ expect('подписанная смета выпущена', sent.code === 0, '�
 step(6, 'а если файл подменили после проверки');
 const again = run([path.join('tools', 'firewall.js'), 'open', 'повторная отправка сметы']);
 const flow2 = (again.out.match(/соединение (\w+) открыто/) || [])[1];
-run([path.join('tools', 'firewall.js'), 'certify', flow2, smetaPath]);
+certifyWaived(flow2, smetaPath, demoOwner);
 fs.appendFileSync(smetaPath, 'подмена после проверки', 'utf8');
 const tampered = run([path.join('tools', 'firewall.js'), 'send', flow2]);
 say('после подмены: код ' + tampered.code + ' — ' + firstLine(tampered.out));
@@ -175,7 +203,7 @@ const letter = path.join(OUT, 'Письмо клиенту.txt');
 fs.writeFileSync(letter, 'Добрый день. Направляем документы по объекту. С уважением, инженер.', 'utf8');
 const openLetter = run([path.join('tools', 'firewall.js'), 'open', 'письмо клиенту с документами']);
 const flowLetter = (openLetter.out.match(/соединение (\w+) открыто/) || [])[1];
-run([path.join('tools', 'firewall.js'), 'certify', flowLetter, letter]);
+certifyWaived(flowLetter, letter, demoOwner);
 const sentLetter = run([path.join('tools', 'firewall.js'), 'send', flowLetter]);
 say('письмо: код ' + sentLetter.code + ' — ' + firstLine(sentLetter.out));
 expect('письмо выпущено', sentLetter.code === 0, 'код ' + sentLetter.code);

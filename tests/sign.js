@@ -62,6 +62,27 @@ async function waitHealth(url) {
   const b = run([path.join('tools', 'identity.js'), 'issue', 'Петров', '--role', 'inzhener', '--days', '30']);
   const idOther = (b.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
 
+  // владелец: ручные проверки снимаются подписью, иначе сертификат не «пройдено»
+  run([path.join('tools', 'roles.js'), 'add', 'owner', '--rights', 'danger:approve,files']);
+  const o = run([path.join('tools', 'identity.js'), 'issue', 'Владелец', '--role', 'owner', '--days', '30']);
+  const ownerId = (o.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const crypto = require('crypto');
+  const ownerKey = fs.readFileSync(path.join(DIR, ownerId + '.key'), 'utf8');
+  const signProof = (m) => crypto.sign(null, Buffer.from(m, 'utf8'), crypto.createPrivateKey(ownerKey)).toString('base64');
+
+  function certifyWaived(flowId, target) {
+    let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+    for (let i = 0; i < 5 && c.code !== 0; i += 1) {
+      const pend = [...c.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
+      if (!pend.length) break;
+      for (const ch of pend) {
+        run([path.join('tools', 'firewall.js'), 'waive', flowId, ch, '--as', ownerId, '--proof', signProof('waive:' + flowId + ':' + ch)]);
+      }
+      c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+    }
+    return c;
+  }
+
   const file = path.join(DATA, 'sign_estimate.xlsx');
   fs.writeFileSync(file, 'смета, итого 25 309,20', 'utf8');
 
@@ -95,7 +116,7 @@ async function waitHealth(url) {
   run([path.join('tools', 'sign.js'), 'sign', noSign, '--as', idSigner]);
   const open2 = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента с подписью']);
   const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1];
-  run([path.join('tools', 'firewall.js'), 'certify', flow2, noSign]);
+  certifyWaived(flow2, noSign);
   const sendSigned = run([path.join('tools', 'firewall.js'), 'send', flow2]);
   check('подписанная смета выпускается', sendSigned.code === 0, 'код ' + sendSigned.code);
   check('в выводе видно, кто подписал', /подпись сметчика: Иванов/.test(sendSigned.out), 'Иванов');
