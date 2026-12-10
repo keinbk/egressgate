@@ -91,14 +91,23 @@ function sha256(file) {
 }
 
 function logEvent(kind, flow, extra) {
+  const rec = JSON.stringify({
+    at: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    kind, id: flow ? flow.id : '', task: flow ? String(flow.task).slice(0, 80) : '',
+    cls: flow ? flow.cls : '', ...(extra || {}),
+  }) + '\n';
   try {
     fs.mkdirSync(path.dirname(LOG), { recursive: true });
-    fs.appendFileSync(LOG, JSON.stringify({
-      at: new Date().toISOString().replace('T', ' ').slice(0, 19),
-      kind, id: flow ? flow.id : '', task: flow ? String(flow.task).slice(0, 80) : '',
-      cls: flow ? flow.cls : '', ...(extra || {}),
-    }) + '\n', 'utf8');
-  } catch (e) {}
+    fs.appendFileSync(LOG, rec, 'utf8');
+  } catch (e) {
+    // молчать нельзя: сначала пробуем запасной файл рядом, потом говорим вслух
+    try {
+      const alt = LOG + '.failed';
+      fs.appendFileSync(alt, rec, 'utf8');
+    } catch (e2) {
+      try { process.stderr.write('аудит не записан: ' + String(e.message).slice(0, 120) + '\n'); } catch (e3) {}
+    }
+  }
 }
 
 // Опасные действия: без явного подтверждения владельца не выполняются
@@ -423,6 +432,7 @@ if (cmd === 'open') {
     const flow = st.flows.find((f) => f.id === id);
     flow.state = 'rejected';
     saveState(st);
+    logEvent('reject', flow, { reason: 'политика запрещает', code: 8 });
     console.log('❌ ОТКАЗ: политика запрещает операцию — код 8');
     process.exit(8);
   }
@@ -518,6 +528,7 @@ if (cmd === 'send') {
   if (!flow.certificate) {
     flow.state = 'rejected';
     saveState(st);
+    logEvent('reject', flow, { reason: 'нет сертификата', code: 4 });
     console.log('❌ ОТКАЗ: у соединения нет сертификата. Результат возвращён в работу.');
     console.log('   причина: документ не проходил проверок — сначала certify');
     process.exit(4);
@@ -603,6 +614,7 @@ if (cmd === 'reject') {
   flow.state = 'rejected';
   flow.reason = rest.slice(1).join(' ');
   saveState(st);
+  logEvent('reject', flow, { reason: flow.reason || 'без причины', by: 'команда' });
   console.log('возвращено в работу: ' + (flow.reason || 'без причины'));
   process.exit(0);
 }

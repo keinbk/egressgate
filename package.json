@@ -1,6 +1,6 @@
 {
   "name": "egressgate",
-  "version": "0.34.0",
+  "version": "0.34.1",
   "description": "Control what an AI agent is allowed to release: certificates, quarantine, approvals, audit log",
   "license": "MIT",
   "private": false,

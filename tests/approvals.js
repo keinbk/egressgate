@@ -102,6 +102,37 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
   check('просроченное подтверждение не принимается', r.code === 7, 'код ' + r.code);
 }
 
+// 8. через exec.js подтверждение реально гасится и помечается на диске
+{
+  try { fs.unlinkSync(APPROVALS); } catch (e) {}
+  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_exec_once');
+  approve(cmd, 'разрешаю один раз');
+  const before = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
+  const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
+  const after = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
+  const usedMarked = after.some((a) => a.used === true);
+  check('exec.js выполняет подтверждённое и помечает used', first.code === 0 && usedMarked,
+    'код ' + first.code + ', used на диске: ' + usedMarked + ', было записей ' + before.length);
+}
+
+// 9. второе выполнение той же команды через exec.js — снова код 7
+{
+  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_exec_twice');
+  approve(cmd);
+  const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
+  const second = run([path.join('tools', 'exec.js'), cmd, '--dry']);
+  check('exec.js не переиспользует подтверждение', first.code === 0 && second.code === 7,
+    'первый ' + first.code + ', второй ' + second.code);
+}
+
+// 10. exec.js: подтверждение по вхождению не срабатывает
+{
+  const approved = 'rm -rf ' + path.join(ROOT, 'data', '_exec_substring');
+  approve(approved);
+  const wider = run([path.join('tools', 'exec.js'), approved + ' ' + path.join(ROOT, 'data', 'важное'), '--dry']);
+  check('exec.js не принимает подстроку вместо команды', wider.code === 7, 'код ' + wider.code);
+}
+
 // уборка
 try { fs.unlinkSync(APPROVALS); } catch (e) {}
 for (const f of fs.readdirSync(DATA)) {

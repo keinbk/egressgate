@@ -7,6 +7,23 @@
 
 Ничего пока.
 
+## [0.34.1] — 2026-12-10
+
+### Исправлено
+
+- `tools/exec.js`: подтверждение владельца сопоставлялось по вхождению строки и не помечалось
+  использованным — одно и то же согласие можно было применять повторно. Теперь совпадение
+  точное (маска — только звёздочкой в конце, осознанно), а `used` пишется в тот же массив,
+  который сохраняется на диск. Если запись не удалась, команда не выполняется: без отметки
+  согласие не считается израсходованным.
+- `tools/firewall.js`: отказы «нет сертификата» (код 4), запрет политики (код 8) и команда
+  `reject` не попадали в журнал аудита. Теперь пишутся, как и остальные отказы.
+- `tools/firewall.js`: сбой записи аудита молча игнорировался. Теперь сначала пробуем
+  запасной файл `журнал.jsonl.failed`, затем пишем в stderr — сбой видно.
+- Тесты подтверждений (`tests/approvals.js`): 10 проверок вместо 7 — через `exec.js`, а не
+  только через `acl`: подтверждение гасится и помечается на диске, повторная команда снова
+  требует согласия, подстрока вместо команды не проходит.
+
 ## [0.34.0] — 2026-12-09
 
 ### Добавлено
@@ -839,7 +856,8 @@
 [0.32.0]: https://github.com/keinbk/egressgate/releases/tag/v0.32.0
 [0.33.0]: https://github.com/keinbk/egressgate/releases/tag/v0.33.0
 [0.34.0]: https://github.com/keinbk/egressgate/releases/tag/v0.34.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.34.0...HEAD
+[0.34.1]: https://github.com/keinbk/egressgate/releases/tag/v0.34.1
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.34.1...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
