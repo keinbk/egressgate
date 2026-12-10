@@ -45,7 +45,7 @@ function saveState(s) {
 function routeFor(text) {
   // один источник маршрутов: tools/router.js (данные — data/routes.json)
   const d = router.decide(text);
-  return { id: d.id, skill: d.skill, checks: d.checks, address: d.address, stream: d.stream, matched: d.matched };
+  return { id: d.id, skill: d.skill, checks: d.checks, address: d.address, stream: d.stream, matched: d.matched, snapshot: Boolean(d.snapshot) };
 }
 function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 16);
@@ -225,6 +225,12 @@ function certify(st, flow, target, ctxId) {
   let snap = loadContext(ctxId);
   if (ctxId && snap && snap.error) return { refused: snap.error };
   if (ctxId && snap && snap.signed === false) return { refused: 'подпись снимка контекста не сходится — снимок правили' };
+  // критичный маршрут без подписанного снимка не сертифицируем: нечем доказать, на чём решили
+  if (flow.snapshot_required) {
+    if (!snap || snap.error || snap.signed !== true) {
+      return { refused: 'маршрут требует подписанный снимок контекста: context.js assemble "<задача>" и certify --context <id>' };
+    }
+  }
   // автоматический снимок с плохой подписью не подставляем: лучше без ссылки, чем с фальшивой
   if (!ctxId && snap && snap.signed === false) snap = null;
   const id = flow.id;
@@ -278,7 +284,7 @@ function certify(st, flow, target, ctxId) {
     checks,
     verdict: ok ? 'пройдено' : 'не пройдено',
     // снимок контекста входит в подпись: доказательство связано с сертификатом
-    context: loadContext(ctxId),
+    context: snap || null,
   };
   if (cert.context && cert.context.error) return { refused: cert.context.error };
   // подпись обязательна: сертификата без действительной подписи не существует
@@ -517,6 +523,8 @@ if (cmd === 'open') {
   st.flows.push({
     id, task, cls, state: 'new', opened: now(),
     skill: dst && dst.matched ? dst.skill : '', required: dst && dst.matched ? dst.checks : [], questions: [],
+    // критичные маршруты (сметы, акты, счётчики) требуют подписанный снимок контекста
+    snapshot_required: Boolean(dst && dst.matched && dst.snapshot),
     policy: { verdict: pol.verdict, matched: pol.matched.map((m) => m.id) },
   });
   saveState(st);

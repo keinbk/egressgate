@@ -415,3 +415,19 @@ RULES_TTL.md            отчёт по срокам
 ```
 
 Ложный маршрут — дефект, его исправляют, а не обходят.
+
+## Critical routes require a context snapshot
+
+Routes `estimate`, `acts` and `meters` carry `snapshot: true`. For them `certify` refuses
+without a signed context snapshot:
+
+```
+node tools/context.js assemble "сделай смету по акту 213-Н"   # → ctx-…
+node tools/firewall.js certify f12 "Смета.xlsx" --context ctx-…
+```
+
+Why: for money and acts it matters not only *that* the file was checked, but *on which
+rules and knowledge versions* the decision was made. A snapshot that has been edited
+after signing is detected and refused. `send` re-checks the certificate, so replacing
+the snapshot reference afterwards does not help.
+
