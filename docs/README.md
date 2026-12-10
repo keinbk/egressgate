@@ -22,3 +22,10 @@ Two entry points outside this folder:
 If a document contradicts the code, the code wins: open an issue and we will fix
 the document. If a document contradicts another document, that is a bug in the
 documentation — same rule.
+
+## Keeping this index honest
+
+
+ode tools/docs_check.js проверяет: каждый документ из docs/ упомянут здесь,
+ссылки живые, у инструментов есть шапка. Это же прогоняется в CI (	ests/docs_check.js),
+поэтому «документ забыли в индексе» не пройдёт незамеченным.
