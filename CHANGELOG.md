@@ -7,6 +7,18 @@
 
 Ничего пока.
 
+## [0.35.0] — 2026-12-10
+
+### Добавлено
+
+- Аренда правил по приоритету: срок больше не одинаковые 72 часа. Приоритет берётся
+  из меток (	ools/labels.js): 1 (срочно) — 720 ч, 2 (деньги, гарантия) — 336 ч,
+  3 (обычное) — 168 ч. Простой 1000+ часов по-прежнему возвращает 72 часа и ставит
+  правило в раздел «на разбор»: истечение ничего не удаляет, решает человек.
+  Бессрочными остаются только /32 — жёсткие запреты.
+- 	ests/rule_leases.js (10 проверок): приоритеты 1/2/3 дают 720/336/168 ч, /32 без срока,
+  срочное живёт дольше обычного, простой отправляет в разбор, отчёт пишется и реестр
+  правил не меняется. Работает во временном каталоге через EGRESSGATE_DATA.
 ## [0.34.1] — 2026-12-10
 
 ### Исправлено
@@ -857,7 +869,8 @@
 [0.33.0]: https://github.com/keinbk/egressgate/releases/tag/v0.33.0
 [0.34.0]: https://github.com/keinbk/egressgate/releases/tag/v0.34.0
 [0.34.1]: https://github.com/keinbk/egressgate/releases/tag/v0.34.1
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.34.1...HEAD
+[0.35.0]: https://github.com/keinbk/egressgate/releases/tag/v0.35.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.35.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
