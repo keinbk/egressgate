@@ -7,6 +7,24 @@
 
 Ничего пока.
 
+## [0.41.0] — 2026-12-10
+
+### Закрыты P1 из внешнего разбора
+
+- **Снимок контекста обязателен для критичных маршрутов.** Маршруты estimate, cts
+  и meters помечены snapshot: true; certify без подписанного снимка отказывает
+  с объяснением, что собрать (context.js assemble) и передать (--context). Заодно
+  убрана повторная загрузка снимка: в сертификат попадает та же проверенная запись.
+  MCP-инструмент certify собирает снимок сам, чтобы агент не мог обойти требование.
+- **Anycast стал очередью, а не советчиком.** nycast.js dispatch доставляет работу:
+  устройство → локальная модель → очередь с событием nycast.задача в шине (другой
+  агент может подхватить). drain повторяет доставку (три попытки, потом «на разбор»),
+  status показывает ожидающие и разобранные. decide() по-прежнему выбирает модель,
+  но busy/температура теперь влияют на доставку, а не только на совет.
+- 	ests/anycast_queue.js — 7 проверок: задача не теряется, событие публикуется,
+  попытки растут, status честно считает. Добавлен в 
+pm test (33 набора) и в CI.
+
 ## [0.40.0] — 2026-12-10
 
 ### Исправлено по внешнему разбору
@@ -939,7 +957,8 @@ pm test
 [0.38.0]: https://github.com/keinbk/egressgate/releases/tag/v0.38.0
 [0.39.0]: https://github.com/keinbk/egressgate/releases/tag/v0.39.0
 [0.40.0]: https://github.com/keinbk/egressgate/releases/tag/v0.40.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.40.0...HEAD
+[0.41.0]: https://github.com/keinbk/egressgate/releases/tag/v0.41.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.41.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
