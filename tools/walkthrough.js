@@ -128,15 +128,15 @@ function ownerForDemo() {
   };
 }
 
-function certifyWaived(flowId, target, owner) {
-  let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+function certifyWaived(flowId, target, owner, extra) {
+  let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target].concat(extra || []));
   for (let i = 0; i < 5 && c.code !== 0; i += 1) {
     const pend = [...c.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
     if (!pend.length) break;
     for (const ch of pend) {
       run([path.join('tools', 'firewall.js'), 'waive', flowId, ch, '--as', owner.id, '--proof', owner.sign('waive:' + flowId + ':' + ch)]);
     }
-    c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+    c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target].concat(extra || []));
   }
   return c;
 }
@@ -144,7 +144,9 @@ function certifyWaived(flowId, target, owner) {
 // 4. проверка и сертификат
 step(4, 'проверка и сертификат');
 const demoOwner = ownerForDemo();
-const cert = certifyWaived(flow, smetaPath, demoOwner);
+const asmCtx = run([path.join('tools', 'context.js'), 'assemble', 'смета для клиента по акту 213-Н']);
+const ctxSnap = (asmCtx.out.match(/ctx-[\w-]+/) || [])[0];
+const cert = certifyWaived(flow, smetaPath, demoOwner, ctxSnap ? ['--context', ctxSnap] : []);
 say(firstLine(cert.out));
 const certFile = path.join(CERTS, flow + '.json');
 let certData = {};

@@ -726,6 +726,21 @@ added; removing a field or changing its type and meaning is breaking and require
 
 Before 1.0 the command-line interface may still change.
 
+## Anycast: choosing the executor and delivering the work
+
+Anycast is not only "which model"; it delivers the task or queues it honestly.
+
+```
+node tools/anycast.js "разбери акт 216-Н"        which model and why (dry choice)
+node tools/anycast.js dispatch "разбери акт"      deliver: remote device → local model → queue
+node tools/anycast.js drain                       retry queued jobs (three attempts, then review)
+node tools/anycast.js status                      what is waiting, delivered, failed
+```
+
+When every executor is busy or hot, the job goes to `data/anycast_queue.jsonl` and an
+`anycast.задача` event is published on the bus, so another agent can pick it up. Queued
+work is never silently dropped: after three failed attempts it is marked for review.
+
 ## Documentation
 
 Start at [docs/README.md](docs/README.md): a one-table index with "which question does

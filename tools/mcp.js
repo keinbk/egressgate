@@ -43,7 +43,16 @@ function toolCertify(args) {
   const flowId = (open.out.match(/соединение (\w+) открыто/) || [])[1];
   if (!flowId) return { ok: false, error: 'не удалось открыть соединение: ' + open.out.slice(0, 100) };
 
-  const cert = run([path.join('tools', 'firewall.js'), 'certify', flowId, abs]);
+  // критичные маршруты требуют снимок контекста: собираем его здесь же, без ручного шага
+  let ctxArgs = [];
+  if (String(args.context || '')) {
+    ctxArgs = ['--context', String(args.context)];
+  } else {
+    const asm = run([path.join('tools', 'context.js'), 'assemble', task]);
+    const snapId = (asm.out.match(/ctx-[\w-]+/) || [])[0];
+    if (snapId) ctxArgs = ['--context', snapId];
+  }
+  const cert = run([path.join('tools', 'firewall.js'), 'certify', flowId, abs].concat(ctxArgs));
   let data = null;
   const certFile = path.join(CERTS, flowId + '.json');
   if (fs.existsSync(certFile)) {

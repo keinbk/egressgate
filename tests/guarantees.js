@@ -55,6 +55,12 @@ function pendingOf(out) {
   return [...String(out).matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
 }
 
+// снимок контекста для критичных маршрутов: без него сертификат не выдаётся
+function assemble(task) {
+  const r = run([path.join('tools', 'context.js'), 'assemble', task || 'сделай смету по акту']);
+  return (r.out.match(/ctx-[\w-]+/) || [])[0] || '';
+}
+
 function certifyWithWaivers(owner, id, rel, extra) {
   let last = run([path.join('tools', 'firewall.js'), 'certify', id, rel].concat(extra || []));
   for (let i = 0; i < 5 && last.code !== 0; i += 1) {
@@ -113,7 +119,7 @@ function certifyWithWaivers(owner, id, rel, extra) {
     '--proof', owner.sign('approve-flow:' + id), '--comment', 'бэкапы старые']);
   check('подписанное подтверждение принимается', appr.code === 0 && /подтверждено/.test(appr.out), 'код ' + appr.code);
 
-  const cert2 = certifyWithWaivers(owner, id, rel);
+  const cert2 = certifyWithWaivers(owner, id, rel, ['--context', assemble()]);
   check('после подписанного подтверждения сертификат выдаётся', cert2.code === 0 && /пройдено/.test(cert2.out), 'код ' + cert2.code);
 
   // подменённая подпись в состоянии — отказ
@@ -137,7 +143,7 @@ function certifyWithWaivers(owner, id, rel, extra) {
   const owner = makeOwner();
   const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
   const id = (open.out.match(/соединение (f\d+)/) || [])[1];
-  const cert = certifyWithWaivers(owner, id, 'tmp/guarantee_target.txt');
+  const cert = certifyWithWaivers(owner, id, 'tmp/guarantee_target.txt', ['--context', assemble()]);
   check('нормальный сертификат подписан', cert.code === 0 && /контекст|сертификат/.test(cert.out), 'код ' + cert.code);
 
   const file = path.join(TMP, 'certs', id + '.json');

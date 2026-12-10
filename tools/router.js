@@ -28,11 +28,11 @@ const VERSION = 1;
 
 // Значения по умолчанию: тот же набор, что раньше лежал в firewall.js.
 const BUILTIN = [
-  { id: 'estimate', pattern: 'смета|смету|кп|коммерческое', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'] },
-  { id: 'acts', pattern: 'акт|дефектац|замер', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'] },
+  { id: 'estimate', pattern: 'смета|смету|кп|коммерческое', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
+  { id: 'acts', pattern: 'акт|дефектац|замер', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'], snapshot: true },
   { id: 'tasks', pattern: 'задач|срок|напомн', stream: 'tcp', skill: 'zhurnal-zadach', tag: 'tasks', checks: ['tasks_digest'] },
   { id: 'mail', pattern: 'почт|письм|папк', stream: 'tcp', skill: 'proverka-pochty', tag: 'mail', checks: ['mail_digest'] },
-  { id: 'meters', pattern: 'счётчик|пульсар|eui|lorawan', stream: 'tcp', skill: 'zamena-schetchika', tag: 'meters', checks: ['сверка номеров владельцем'] },
+  { id: 'meters', pattern: 'счётчик|пульсар|eui|lorawan', stream: 'tcp', skill: 'zamena-schetchika', tag: 'meters', checks: ['сверка номеров владельцем'], snapshot: true },
   { id: 'network', pattern: 'сеть|роутер|микротик|vpn|туннел', stream: 'tcp', skill: 'set-i-routery', tag: 'network', checks: ['obhod_check'] },
   { id: 'print', pattern: 'печат|3d|stl|слайсер|напечатай', stream: 'tcp', skill: 'pechat-3d', tag: 'print', checks: ['check_stl'] },
   { id: 'prices', pattern: 'цена|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['ссылка и дата у каждой цены'] },
@@ -145,6 +145,7 @@ function build(t, cls, best, hasOwnFile) {
     address: best ? best.address : '',
     tag: best ? (best.tag || '') : '',
     checks: best ? best.checks : [],
+    snapshot: Boolean(best && best.snapshot), // критичный маршрут: нужен подписанный снимок
     matched: Boolean(best),
     source: hasOwnFile ? 'data/routes.json' : 'builtin',
   };

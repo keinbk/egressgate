@@ -71,14 +71,16 @@ async function waitHealth(url) {
   const signProof = (m) => crypto.sign(null, Buffer.from(m, 'utf8'), crypto.createPrivateKey(ownerKey)).toString('base64');
 
   function certifyWaived(flowId, target) {
-    let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+    const asm = run([path.join('tools', 'context.js'), 'assemble', 'смета для клиента']);
+    const snapId = (asm.out.match(/ctx-[\w-]+/) || [])[0];
+    let c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target].concat(snapId ? ['--context', snapId] : []));
     for (let i = 0; i < 5 && c.code !== 0; i += 1) {
       const pend = [...c.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
       if (!pend.length) break;
       for (const ch of pend) {
         run([path.join('tools', 'firewall.js'), 'waive', flowId, ch, '--as', ownerId, '--proof', signProof('waive:' + flowId + ':' + ch)]);
       }
-      c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target]);
+      c = run([path.join('tools', 'firewall.js'), 'certify', flowId, target].concat(snapId ? ['--context', snapId] : []));
     }
     return c;
   }

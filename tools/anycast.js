@@ -24,6 +24,10 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
+// каталог данных можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const QUEUE = path.join(DATA, 'anycast_queue.jsonl');
+
 const CFG = (() => {
   try {
     return JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -93,6 +97,119 @@ function decide(task, st) {
   if (st.temp != null && st.temp >= th.warm) return { model: models.fast, wait: 0, reason: 'device ' + st.temp + 'C — small model only' };
   if (complex) return { model: models.deep, wait: 0, reason: 'complex task, ' + (st.temp != null ? st.temp + 'C' : 'no probe') + ' — deep model' };
   return { model: models.fast, wait: 0, reason: 'simple task — fast model' };
+}
+
+// --- очередь и доставка работы -------------------------------------------------
+// Anycast не только выбирает исполнителя, но и доводит задачу: отдаёт модели на
+// устройстве, локальной модели или, если все заняты, кладёт в очередь и публикует
+// событие в шину — работу подхватит другой агент.
+
+function queueAdd(job) {
+  fs.mkdirSync(DATA, { recursive: true });
+  const row = { id: 'q' + Date.now().toString(36), at: new Date().toISOString(), attempts: 0, ...job };
+  fs.appendFileSync(QUEUE, JSON.stringify(row) + '\n', 'utf8');
+  return row;
+}
+
+function queueRows() {
+  try {
+    return fs.readFileSync(QUEUE, 'utf8').split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+function queueReplace(rows) {
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(QUEUE, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'utf8');
+}
+
+function ollamaUrl(where) {
+  // адреса можно переопределить переменными — это нужно тестам и переносу на другой стенд
+  if (where === 'remote' && probe.host) {
+    return process.env.ANYCAST_REMOTE_URL || String((CFG.ollama && CFG.ollama.remote) || ('http://' + probe.host + ':11434'));
+  }
+  return process.env.ANYCAST_LOCAL_URL || String((CFG.ollama && CFG.ollama.local) || 'http://127.0.0.1:11434');
+}
+
+function askModel(url, model, prompt, timeoutMs) {
+  const payload = JSON.stringify({ model, prompt, stream: false, options: { num_predict: 900 } });
+  const req = new (require('http').ClientRequest)(new URL('/api/generate', url), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }, timeout: timeoutMs || 180000,
+  });
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('response', (res) => { res.setEncoding('utf8'); res.on('data', (c) => { body += c; }); res.on('end', () => {
+      try { resolve({ ok: true, text: String(JSON.parse(body).response || '') }); } catch (e) { resolve({ ok: false, why: 'ответ не JSON' }); }
+    }); });
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, why: 'таймаут' }); });
+    req.on('error', (e) => resolve({ ok: false, why: String(e.message || e).slice(0, 100) }));
+    req.write(payload);
+    req.end();
+  });
+}
+
+function busPublish(topic, payload) {
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, 'bus.js'), 'publish', topic, '--json', JSON.stringify(payload)],
+      { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Доставить задачу: устройство → локальная модель → очередь и шина.
+async function dispatch(task, opts) {
+  const o = opts || {};
+  const st = o.state || state();
+  const d = decide(task, st);
+  const localModel = (CFG.models && CFG.models.local) || 'qwen2.5:3b';
+
+  // 1. устройство свободно и не перегрето — отдаём ему
+  if (probe.host && d.model && !d.wait) {
+    const r = await askModel(ollamaUrl('remote'), d.model, o.prompt || task, o.timeoutMs);
+    if (r.ok) return { delivered: 'remote', model: d.model, text: r.text, reason: d.reason };
+  }
+
+  // 2. своя машина: маленькая модель, если она вообще есть
+  if (o.allowLocal !== false) {
+    const r = await askModel(ollamaUrl('local'), localModel, o.prompt || task, o.timeoutMs || 60000);
+    if (r.ok) return { delivered: 'local', model: localModel, text: r.text, reason: 'remote busy or unavailable' };
+  }
+
+  // 3. все заняты — в очередь и событие в шину, чтобы подхватил другой агент
+  const job = queueAdd({ task, prompt: o.prompt || '', model: d.model || localModel, reason: d.reason, temp: st.temp, busy: st.busy, wanted: 'any' });
+  const pub = busPublish('anycast.задача', { id: job.id, task, model: job.model });
+  return { delivered: 'queued', queued: job, published: pub, reason: d.reason, busy: st.busy };
+}
+
+// Проход по очереди: пробуем доставить снова, после трёх попыток — в «на разбор».
+async function drain(opts) {
+  const rows = queueRows();
+  const pending = rows.filter((r) => !r.done && (r.attempts || 0) < 3);
+  const rest = rows.filter((r) => !pending.includes(r));
+  const results = [];
+  for (const job of pending) {
+    job.attempts = (job.attempts || 0) + 1;
+    const st = state();
+    const d = decide(job.task, st);
+    let delivered = false;
+    if (probe.host && d.model && !d.wait) {
+      const r = await askModel(ollamaUrl('remote'), d.model, job.prompt || job.task, opts && opts.timeoutMs);
+      if (r.ok) { job.done = true; job.delivered = 'remote'; job.answer = r.text; delivered = true; }
+    }
+    if (!delivered && job.allowLocal !== false) {
+      const localModel = (CFG.models && CFG.models.local) || 'qwen2.5:3b';
+      const r = await askModel(ollamaUrl('local'), localModel, job.prompt || job.task, (opts && opts.timeoutMs) || 60000);
+      if (r.ok) { job.done = true; job.delivered = 'local'; job.answer = r.text; delivered = true; }
+    }
+    if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; }
+    results.push({ id: job.id, delivered: job.delivered || 'no', attempts: job.attempts, failed: Boolean(job.failed) });
+  }
+  queueReplace(rest.concat(pending));
+  return results;
 }
 
 // Ключ устройства принимается руками: сначала отпечатки, потом --accept.
@@ -168,6 +285,51 @@ function main() {
   return d.model ? 0 : 3;
 }
 
-module.exports = { decide, classify, state, knownHosts };
+// Подкоманды: доставить работу, разобрать очередь, посмотреть состояние.
+async function runSub(sub, rest) {
+  const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : ''; };
+  if (sub === 'status') {
+    const rows = queueRows();
+    const waiting = rows.filter((r) => !r.done && !r.failed).length;
+    const done = rows.filter((r) => r.done).length;
+    const failed = rows.filter((r) => r.failed).length;
+    console.log('очередь anycast: ждут ' + waiting + ' · доставлено ' + done + ' · на разборе ' + failed);
+    for (const r of rows.filter((x) => !x.done && !x.failed).slice(-5)) {
+      console.log('  ' + r.id + ' · попыток ' + (r.attempts || 0) + ' · ' + String(r.task).slice(0, 60));
+    }
+    return 0;
+  }
+  if (sub === 'dispatch') {
+    const task = rest.filter((a) => !a.startsWith('--') && a !== flag('--prompt')).join(' ').trim();
+    if (!task) { console.log('нужно: anycast.js dispatch "задача" [--prompt "текст для модели"]'); return 2; }
+    const r = await dispatch(task, { prompt: flag('--prompt'), allowLocal: !rest.includes('--no-local') });
+    if (r.delivered === 'queued') {
+      console.log('задача в очереди: ' + r.queued.id + ' · причина: ' + r.reason + (r.published ? ' · событие в шине' : ''));
+      return 3;
+    }
+    console.log('исполнитель: ' + r.delivered + ' · модель ' + r.model + ' · ' + r.reason);
+    if (r.text) console.log(r.text.slice(0, 4000));
+    return 0;
+  }
+  if (sub === 'drain') {
+    const res = await drain({ timeoutMs: Number(flag('--timeout') || 0) || undefined });
+    if (!res.length) { console.log('очередь пуста'); return 0; }
+    for (const r of res) console.log('  ' + r.id + ' · ' + r.delivered + ' · попыток ' + r.attempts + (r.failed ? ' · на разбор' : ''));
+    console.log('разобрано: ' + res.filter((r) => r.delivered !== 'no').length + ' из ' + res.length);
+    return 0;
+  }
+  console.log('неизвестная команда: ' + sub);
+  return 2;
+}
 
-if (require.main === module) process.exit(main());
+module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows };
+
+if (require.main === module) {
+  const rest = process.argv.slice(2);
+  const sub = (rest[0] || '').toLowerCase();
+  if (sub === 'dispatch' || sub === 'drain' || sub === 'status') {
+    runSub(sub, rest.slice(1)).then((c) => process.exit(c)).catch((e) => { console.log('ошибка: ' + e.message); process.exit(1); });
+  } else {
+    process.exit(main());
+  }
+}
