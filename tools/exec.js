@@ -57,10 +57,23 @@ function approvals() {
   }
 }
 
-function approved(cmd) {
+// Согласие владельца — точное совпадение команды; маска допустима только
+// звёздочкой в конце и осознанно. Подстроки нельзя: «rm -rf данные» не должно
+// разрешать «rm».
+function matches(approvedCmd, cmd) {
+  const a = String(approvedCmd || '').trim();
+  if (!a) return false;
+  if (a.endsWith('*')) return cmd.startsWith(a.slice(0, -1));
+  return a === cmd;
+}
+
+function approvedIn(list, cmd) {
   const now = Date.now();
-  return approvals().find((a) => !a.used && now - (a.ts || 0) < TTL_MIN * 60000 &&
-    (a.cmd === cmd || cmd.includes(a.cmd) || a.cmd.includes(cmd)));
+  return list.find((a) => !a.used && now - (a.ts || 0) < TTL_MIN * 60000 && matches(a.cmd, cmd));
+}
+
+function approved(cmd) {
+  return approvedIn(approvals(), cmd);
 }
 
 function main() {
@@ -82,7 +95,8 @@ function main() {
 
   const danger = DANGEROUS.find((d) => d.re.test(cmd));
   if (danger) {
-    const ap = approved(cmd);
+    const list = approvals();
+    const ap = approvedIn(list, cmd);
     if (!ap) {
       log('need-approval', cmd, { reason: danger.what });
       console.log('✋ НУЖНО ПОДТВЕРЖДЕНИЕ: ' + danger.what);
@@ -90,10 +104,17 @@ function main() {
       return 7;
     }
     console.log('разрешено владельцем в ' + (ap.at_local || '') + ': «' + (ap.comment || '') + '»');
+    // согласие одноразовое: помечаем в том же массиве, который пишем на диск,
+    // и без записи команду не выполняем — иначе согласие можно переиспользовать
     ap.used = true;
+    ap.used_at = new Date().toISOString();
     try {
-      fs.writeFileSync(APPROVALS, JSON.stringify(approvals(), null, 1), 'utf8');
-    } catch (e) {}
+      fs.writeFileSync(APPROVALS, JSON.stringify(list, null, 1), 'utf8');
+    } catch (e) {
+      log('approval-unused', cmd, { error: String(e.message).slice(0, 120) });
+      console.log('⛔ согласие не удалось погасить (' + String(e.message).slice(0, 80) + ') — команду не выполняю');
+      return 7;
+    }
   }
 
   if (dry) {
