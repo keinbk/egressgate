@@ -420,7 +420,7 @@ The promises in this file are covered by tests, not by care.
 policy       custom rules extend the built-in ones: adding your own rule cannot
              drop the built-in secret-export ban
 approval     approval is a stop: open exits 7, the flow waits, certify and send
-             refuse until approve-flow --comment has been given
+             refuse until approve-flow --as <id> --proof <base64> --comment … is given (signed by the owner key)
 certificate no certificate exists without a valid signature; a failed signing
              means no certificate, an empty signature fails send (code 6)
 snapshot     the context snapshot is part of the signed certificate and its own

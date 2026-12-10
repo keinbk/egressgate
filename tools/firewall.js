@@ -174,10 +174,52 @@ function find(st, id) {
   return (st.flows || []).find((f) => String(f.id) === String(id));
 }
 
+// Действующее удостоверение: подпись системы, не отозвано, не истекло.
+function loadActor(actor) {
+  const file = path.join(DATA, 'identities', actor + '.json');
+  let rec = null;
+  try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+  if (!rec) return { ok: false, why: 'нет удостоверения ' + actor };
+  const copy = { ...rec };
+  const sig = copy.signature;
+  delete copy.signature;
+  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
+  if (rec.revoked) return { ok: false, why: 'удостоверение отозвано' };
+  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
+  return { ok: true, rec };
+}
+
+// Право danger:approve обязательно: подтверждать опасное может только владелец роли.
+function loadApprover(actor) {
+  const a = loadActor(actor);
+  if (!a.ok) return a;
+  if (!(a.rec.rights || []).includes('danger:approve')) {
+    return { ok: false, why: 'у ' + a.rec.name + ' нет права danger:approve' };
+  }
+  return a;
+}
+
+// Подтверждение — подписанная запись на конкретную операцию, а не флаг в файле.
+function verifyProof(rec, message, proof) {
+  try {
+    const key = crypto.createPublicKey(rec.pubkey);
+    return crypto.verify(null, Buffer.from(message, 'utf8'), key, Buffer.from(String(proof || ''), 'base64'));
+  } catch (e) {
+    return false;
+  }
+}
+
 function certify(st, flow, target, ctxId) {
-  // одобрение обязательно, если политика его требует
-  if (flow.policy && flow.policy.verdict === 'approval' && !flow.approved) {
-    return { refused: 'нужно подтверждение владельца: approve-flow ' + flow.id };
+  // одобрение обязательно и должно быть подписанным: флага approved недостаточно
+  if (flow.policy && flow.policy.verdict === 'approval') {
+    const ap = flow.approval || null;
+    if (!ap) return { refused: 'нужно подтверждение владельца: approve-flow ' + flow.id + ' --as <id> --proof <base64>' };
+    const a = loadApprover(ap.actor);
+    if (!a.ok) return { refused: 'подтверждение недействительно: ' + a.why };
+    const msg = 'approve-flow:' + flow.id;
+    if (ap.message !== msg || !verifyProof(a.rec, msg, ap.proof)) {
+      return { refused: 'подпись подтверждения не сходится — операцию подтвердили не тем ключом' };
+    }
   }
   // привязка к снимку: плохой или неподписанный снимок — не сертифицируем
   let snap = loadContext(ctxId);
@@ -201,7 +243,18 @@ function certify(st, flow, target, ctxId) {
         cmd = 'node ' + path.join(__dirname, 'checks', check + '.js') + ' ' + JSON.stringify(target);
       }
       if (!cmd) {
-        checks.push({ check, pass: null, note: 'manual check' });
+        // ручная проверка без подписанного waive — незавершённая, сертификат не выдаём
+        const w = (flow.waivers || {})[check];
+        if (w) {
+          const a = loadApprover(w.actor);
+          const msg = 'waive:' + flow.id + ':' + check;
+          if (a.ok && w.message === msg && verifyProof(a.rec, msg, w.proof)) {
+            checks.push({ check, pass: 'waived', note: 'waived: ' + a.rec.name });
+            continue;
+          }
+        }
+        checks.push({ check, pass: 'pending', note: 'ручная проверка не выполнена: нужен waive с подписью' });
+        ok = false;
         continue;
       }
       const out = execFileSync(cmd, { encoding: 'utf8', timeout: 120000, shell: true });
@@ -351,18 +404,60 @@ if (cmd === 'approve-flow') {
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
   const comment = (() => { const i = rest.indexOf('--comment'); return i >= 0 ? rest[i + 1] : ''; })();
+  const asIdx = rest.indexOf('--as');
+  const actor = asIdx >= 0 ? rest[asIdx + 1] : '';
+  const prIdx = rest.indexOf('--proof');
+  const proof = prIdx >= 0 ? rest[prIdx + 1] : '';
+  // причина обязательна: «подтверждаю» без объяснения — это не решение владельца
   if (flow.policy && flow.policy.verdict === 'approval' && !comment) {
     console.log('❌ подтверждение без причины не принимаю: добавь --comment "почему можно"');
     process.exit(2);
   }
+  if (!actor || !proof) {
+    console.log('❌ подтверждение должно быть подписано владельцем:');
+    console.log('   node tools/firewall.js approve-flow ' + flow.id + ' --as <id> --proof <base64> --comment "почему можно"');
+    console.log('   доказательство: identity.js challenge <id> → подпишите строку своим ключом');
+    process.exit(6);
+  }
+  const a = loadApprover(actor);
+  if (!a.ok) { console.log('ОТКАЗ: ' + a.why); process.exit(9); }
+  const msg = 'approve-flow:' + flow.id;
+  if (!verifyProof(a.rec, msg, proof)) {
+    console.log('ОТКАЗ: подпись не сходится — это не подтверждение владельца');
+    process.exit(6);
+  }
   flow.approved = true;
   flow.approved_at = now();
   flow.approved_comment = String(comment || '').slice(0, 200);
+  flow.approval = { actor, at: now(), comment: flow.approved_comment, proof, message: msg };
   flow.state = 'approved';
   saveState(st);
-  logEvent('approve', flow, { comment: flow.approved_comment });
-  console.log('подтверждено: ' + flow.id + ' · ' + (flow.approved_comment || 'без комментария'));
+  logEvent('approve', flow, { comment: flow.approved_comment, actor });
+  console.log('подтверждено: ' + flow.id + ' · ' + a.rec.name + (flow.approved_comment ? ' · ' + flow.approved_comment : ''));
   console.log('дальше: certify ' + flow.id + ' "<файл>"');
+  process.exit(0);
+}
+
+if (cmd === 'waive') {
+  // снятие ручной проверки: только владелец и только подписью, на конкретную проверку
+  const flow = find(st, rest[0]);
+  const check = rest[1] || '';
+  if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
+  if (!check) { console.log('нужно: waive <flow> <проверка> --as <id> --proof <base64>'); process.exit(2); }
+  const asIdx = rest.indexOf('--as');
+  const actor = asIdx >= 0 ? rest[asIdx + 1] : '';
+  const prIdx = rest.indexOf('--proof');
+  const proof = prIdx >= 0 ? rest[prIdx + 1] : '';
+  if (!actor || !proof) { console.log('❌ waive тоже требует подписи: --as <id> --proof <base64>'); process.exit(6); }
+  const a = loadApprover(actor);
+  if (!a.ok) { console.log('ОТКАЗ: ' + a.why); process.exit(9); }
+  const msg = 'waive:' + flow.id + ':' + check;
+  if (!verifyProof(a.rec, msg, proof)) { console.log('ОТКАЗ: подпись waive не сходится'); process.exit(6); }
+  flow.waivers = flow.waivers || {};
+  flow.waivers[check] = { actor, at: now(), proof, message: msg };
+  saveState(st);
+  logEvent('waive', flow, { check, actor });
+  console.log('проверка снята: ' + check + ' · ' + a.rec.name);
   process.exit(0);
 }
 
@@ -542,11 +637,6 @@ if (cmd === 'send') {
   // путь к сертификату берём из CERT_DIR: каталог может быть временным (тесты)
   const certPath = path.join(CERT_DIR, path.basename(flow.certificate || (flow.id + '.json')));
   const cert = JSON.parse(fs.readFileSync(certPath, 'utf8'));
-  if (cert.verdict !== 'пройдено') {
-    logEvent('reject', flow, { reason: 'сертификат не пройден' });
-    console.log('❌ ОТКАЗ: сертификат не пройден (' + cert.verdict + ')');
-    process.exit(4);
-  }
   // подпись: сертификат должен быть выдан нами, а не подделан руками
   // подпись обязательна всегда: нет подписи — нет сертификата
   if (!cert.signature) {
@@ -600,6 +690,14 @@ if (cmd === 'send') {
       console.log('   подпись сметчика: ' + check.by + ' (' + check.role + ')');
     }
   }
+  // вердикт проверяем последним: сначала честно говорим, что смета без подписи (код 10),
+  // а не прячем это за общим «сертификат не пройден»
+  if (cert.verdict !== 'пройдено') {
+    logEvent('reject', flow, { reason: 'сертификат не пройден' });
+    console.log('❌ ОТКАЗ: сертификат не пройден (' + cert.verdict + ')');
+    process.exit(4);
+  }
+
   flow.state = 'sent';
   saveState(st);
   logEvent('send', flow, { file: cert.file });
