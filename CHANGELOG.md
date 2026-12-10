@@ -7,6 +7,25 @@
 
 Ничего пока.
 
+## [0.39.0] — 2026-12-10
+
+### Исправлено по внешнему разбору
+
+- **Подтверждение владельца теперь удостоверяет владельца.** pprove-flow больше не
+  ставит флаг: нужно --as <id> --proof <base64> — подпись ключом человека, у которого
+  в действующем удостоверении есть право danger:approve. Подпись покрывает конкретную
+  операцию (pprove-flow:<id>) и проверяется повторно при send: подмена в
+  conntrack.json не проходит. Без подписи — код 6, без права — код 9.
+- **Незавершённая проверка больше не считается пройденной.** Ручная проверка без
+  скрипта получает статус pending и блокирует положительный сертификат. Снять её можно
+  только waive <flow> <проверка> --as <id> --proof — подписью владельца с правом
+  danger:approve; тогда в сертификате pass: waived и видно, кто снял.
+- send проверяет вердикт сертификата последним: сначала честно сообщает «смета без
+  подписи сметчика» (код 10), а не прячет причину за общим «сертификат не пройден».
+- Тесты обновлены: guarantees 20/20 (подписанное подтверждение, подмена, waive),
+  sign 11/11, mcp 11/11, walkthrough 7/7 — везде ручные проверки снимаются
+  подписью, а не молчаливым «верно».
+
 ## [0.38.0] — 2026-12-10
 
 ### Добавлено
@@ -907,7 +926,8 @@ pm test
 [0.36.0]: https://github.com/keinbk/egressgate/releases/tag/v0.36.0
 [0.37.0]: https://github.com/keinbk/egressgate/releases/tag/v0.37.0
 [0.38.0]: https://github.com/keinbk/egressgate/releases/tag/v0.38.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.38.0...HEAD
+[0.39.0]: https://github.com/keinbk/egressgate/releases/tag/v0.39.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.39.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
