@@ -7,6 +7,17 @@
 
 Ничего пока.
 
+## [0.40.0] — 2026-12-10
+
+### Исправлено по внешнему разбору
+
+- **Повреждённый файл политики больше не проглатывается.** Если data/policy.json
+  существует, но не читается как JSON, policy.js выходит с кодом 2 и объясняет,
+  что делать. Раньше ошибка молча возвращала только встроенные правила — корпоративные
+  запреты могли незаметно перестать работать. Пустой валидный файл по-прежнему
+  дополняет встроенные правила, а не заменяет их.
+- 	ests/policy.js — 13 проверок, добавлена проверка на битый файл.
+
 ## [0.39.0] — 2026-12-10
 
 ### Исправлено по внешнему разбору
@@ -927,7 +938,8 @@ pm test
 [0.37.0]: https://github.com/keinbk/egressgate/releases/tag/v0.37.0
 [0.38.0]: https://github.com/keinbk/egressgate/releases/tag/v0.38.0
 [0.39.0]: https://github.com/keinbk/egressgate/releases/tag/v0.39.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.39.0...HEAD
+[0.40.0]: https://github.com/keinbk/egressgate/releases/tag/v0.40.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.40.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
