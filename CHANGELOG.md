@@ -7,6 +7,19 @@
 
 Ничего пока.
 
+## [0.38.0] — 2026-12-10
+
+### Добавлено
+
+- 	ools/docs_check.js — проверка документации: каждый документ из docs/ упомянут
+  в индексе docs/README.md, относительные ссылки из README ведут на существующие
+  файлы, у каждого инструмента в шапке «что делает» и пример запуска, в репозитории
+  нет файлов-бэкапов. Выход кодом 1 при замечаниях, 20 первых в выводе.
+- 	ests/docs_check.js (5 проверок): ловит документ вне индекса, проходит после
+  добавления, ловит инструмент без шапки, проверяет сам проект. Добавлен в 
+pm test
+  (32 набора) и отдельным шагом в CI.
+
 ## [0.37.0] — 2026-12-10
 
 ### Добавлено
@@ -893,7 +906,8 @@
 [0.35.0]: https://github.com/keinbk/egressgate/releases/tag/v0.35.0
 [0.36.0]: https://github.com/keinbk/egressgate/releases/tag/v0.36.0
 [0.37.0]: https://github.com/keinbk/egressgate/releases/tag/v0.37.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.37.0...HEAD
+[0.38.0]: https://github.com/keinbk/egressgate/releases/tag/v0.38.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.38.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
