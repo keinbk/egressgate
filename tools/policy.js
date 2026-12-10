@@ -37,6 +37,15 @@ const BUILTIN = [
 ];
 
 function load() {
+  // файла нет — работаем на встроенных правилах; файл есть, но битый — это ошибка,
+  // иначе корпоративные запреты тихо перестанут применяться
+  if (fs.existsSync(FILE)) {
+    try {
+      JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    } catch (e) {
+      return { error: 'файл политики повреждён или не читается: ' + path.relative(ROOT, FILE) + ' (' + String(e.message).slice(0, 80) + ')' };
+    }
+  }
   try {
     const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     const list = Array.isArray(d) ? d : (d && Array.isArray(d.rules) ? d.rules : null);
@@ -62,7 +71,9 @@ function matches(rule, text) {
 function decide(task) {
   const t = String(task || '');
   const hits = [];
-  for (const r of load()) {
+  const loaded = load();
+  if (loaded && loaded.error) return { verdict: 'refuse', hits: [], error: loaded.error };
+  for (const r of loaded) {
     if (!matches(r, t)) continue;
     if (!Object.prototype.hasOwnProperty.call(STRICTNESS, r.action)) continue;
     hits.push({ id: r.id, action: r.action, note: r.note, match: r.match });
@@ -81,6 +92,10 @@ function decide(task) {
 
 function cmdList() {
   const rows = load();
+  if (rows && rows.error) {
+    console.log('❌ ' + rows.error);
+    return 2;
+  }
   console.log('правил политики: ' + rows.length + ' · источник: ' + (fs.existsSync(FILE) ? 'data/policy.json' : 'встроенные'));
   for (const r of rows) console.log('  ' + String(r.id).padEnd(28) + String(r.action).padEnd(12) + String(r.match).slice(0, 40));
   return 0;
@@ -117,6 +132,12 @@ if (require.main === module) {
   const task = args.filter((a) => a !== '--json').join(' ').trim();
   if (!task) { console.log('нужно: policy.js "<текст задачи>" | --json | list | add'); process.exit(2); }
   const d = decide(task);
+  // битый файл политики — это не вердикт, а ошибка запуска: не работаем по неполным правилам
+  if (d.error) {
+    console.log('❌ ' + d.error);
+    console.log('   почини или убери data/policy.json — на догадках политику не применяем');
+    process.exit(2);
+  }
   if (json) {
     console.log(JSON.stringify({ task, ...d }, null, 1));
     process.exit(d.deny ? 8 : 0);
