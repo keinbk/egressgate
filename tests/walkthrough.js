@@ -28,6 +28,7 @@ function run(args) {
 
 const walk = run([path.join('tools', 'walkthrough.js')]);
 
+if (walk.code !== 0) console.log('ДЕМО ВЫВОД:\n' + walk.out);
 const tail = String(walk.out).split('\n').filter((l) => /✗|ошибка|Error|код/.test(l)).slice(-3).join(' | ');
 check('пример проходит целиком', walk.code === 0 && /все шаги прошли/.test(walk.out), 'код ' + walk.code + (tail ? ' · ' + tail : ''));
 
