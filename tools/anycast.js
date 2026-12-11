@@ -104,6 +104,15 @@ function decide(task, st) {
 // устройстве, локальной модели или, если все заняты, кладёт в очередь и публикует
 // событие в шину — работу подхватит другой агент.
 
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch (e) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { /* ждём */ }
+  }
+}
+
 function idemKey(task, prompt) {
   const crypto = require('crypto');
   return crypto.createHash('sha256').update(String(task) + '\u0000' + String(prompt || '')).digest('hex').slice(0, 16);
@@ -111,6 +120,16 @@ function idemKey(task, prompt) {
 
 function queueAdd(job) {
   fs.mkdirSync(DATA, { recursive: true });
+  // drain перезаписывает файл целиком, поэтому постановка идёт под тем же замком:
+  // иначе dispatch между чтением и записью drain терялся бы вместе с задачей.
+  const waitMs = Number(process.env.ANYCAST_QUEUE_WAIT_MS || 30000);
+  const deadline = Date.now() + waitMs;
+  let locked = lockAcquire();
+  while (!locked && Date.now() < deadline) {
+    sleepSync(50);
+    locked = lockAcquire();
+  }
+  try {
   const idem = job.idem || idemKey(job.task, job.prompt);
   // идемпотентность постановки: та же задача уже ждёт — вторую не заводим
   const existing = queueRows().find((r) => !r.done && !r.failed && r.idem && r.idem === idem);
@@ -120,11 +139,14 @@ function queueAdd(job) {
     at: new Date().toISOString(),
     attempts: 0,
     ...job,
-    allowLocal: job.allowLocal !== false,
+    allowLocal: job.allowLocal === true,
     idem,
   };
   fs.appendFileSync(QUEUE, JSON.stringify(row) + '\n', 'utf8');
   return row;
+  } finally {
+    if (locked) lockRelease();
+  }
 }
 
 // -------- замок drain: атомарный, с heartbeat и освобождением по владельцу ----
@@ -274,13 +296,13 @@ async function dispatch(task, opts) {
   }
 
   // 2. своя машина: маленькая модель, если она вообще есть
-  if (o.allowLocal !== false) {
+  if (o.allowLocal === true) {
     const r = await askModel(ollamaUrl('local'), localModel, o.prompt || task, o.timeoutMs || 60000);
     if (r.ok) return { delivered: 'local', model: localModel, text: r.text, reason: 'remote busy or unavailable' };
   }
 
   // 3. все заняты — в очередь и событие в шину, чтобы подхватил другой агент
-  const job = queueAdd({ task, prompt: o.prompt || '', model: d.model || localModel, reason: d.reason, temp: st.temp, busy: st.busy, wanted: 'any', allowLocal: o.allowLocal !== false });
+  const job = queueAdd({ task, prompt: o.prompt || '', model: d.model || localModel, reason: d.reason, temp: st.temp, busy: st.busy, wanted: 'any', allowLocal: o.allowLocal === true });
   const pub = busPublish('anycast.задача', { id: job.id, task, model: job.model });
   return { delivered: 'queued', queued: job, published: pub, reason: d.reason, busy: st.busy };
 }
@@ -419,7 +441,7 @@ async function runSub(sub, rest) {
   if (sub === 'dispatch') {
     const task = rest.filter((a) => !a.startsWith('--') && a !== flag('--prompt')).join(' ').trim();
     if (!task) { console.log('нужно: anycast.js dispatch "задача" [--prompt "текст для модели"]'); return 2; }
-    const r = await dispatch(task, { prompt: flag('--prompt'), allowLocal: !rest.includes('--no-local') });
+    const r = await dispatch(task, { prompt: flag('--prompt'), allowLocal: rest.includes('--local') });
     if (r.delivered === 'queued') {
       console.log('задача в очереди: ' + r.queued.id + ' · причина: ' + r.reason + (r.published ? ' · событие в шине' : ''));
       return 3;

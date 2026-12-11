@@ -184,6 +184,69 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+
+// 12. dispatch без --local не зовёт локальную модель
+{
+  const http = require('http');
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-nolocal-'));
+  let localCalls = 0;
+  const srv = http.createServer((req, res) => {
+    localCalls += 1;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ response: 'локальная модель ответила' }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const env = { ...ENV, EGRESSGATE_DATA: dir, ANYCAST_LOCAL_URL: 'http://127.0.0.1:' + port };
+  const ch = spawn(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'задача без локального разрешения'], { cwd: ROOT, env });
+  const code = await new Promise((resolve) => ch.on('close', resolve));
+  srv.close();
+  const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  check('по умолчанию задача не уходит в локальную модель', localCalls === 0 && code === 3, 'локальных ' + localCalls + ' · код ' + code);
+  check('в очереди записан запрет локального исполнения', rows.length === 1 && rows[0].allowLocal === false, 'allowLocal ' + (rows[0] && rows[0].allowLocal));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 13. dispatch с --local явно разрешает локальную модель
+{
+  const http = require('http');
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-local-'));
+  let localCalls = 0;
+  const srv = http.createServer((req, res) => {
+    localCalls += 1;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ response: 'локальная модель ответила' }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const env = { ...ENV, EGRESSGATE_DATA: dir, ANYCAST_LOCAL_URL: 'http://127.0.0.1:' + port };
+  const ch = spawn(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'задача с локальным разрешением', '--local'], { cwd: ROOT, env });
+  const code = await new Promise((resolve) => ch.on('close', resolve));
+  srv.close();
+  check('с --local модель отвечает локально', localCalls === 1 && code === 0, 'локальных ' + localCalls + ' · код ' + code);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 14. dispatch ждёт замок drain и не теряет задачу (гонка файла очереди)
+{
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-race-'));
+  const env = { ...ENV, EGRESSGATE_DATA: dir };
+  const slow = { ...env, ANYCAST_DRAIN_DELAY_MS: '1500' };
+  const drain = spawn(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'drain'], { cwd: ROOT, env: slow });
+  await new Promise((r) => setTimeout(r, 400)); // drain держит замок
+  const started = Date.now();
+  const r = run(['dispatch', 'задача во время drain'], env);
+  const waited = Date.now() - started;
+  await new Promise((resolve) => drain.on('close', resolve));
+  const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  check('dispatch дождался замка и поставил задачу', r.code === 3 && rows.length === 1 && /во время drain/.test(rows[0].task), 'код ' + r.code + ' · записей ' + rows.length + ' · ждал ' + waited + ' мс');
+  check('задача не потерялась после drain', rows.length === 1 && /во время drain/.test(rows[0].task), 'записей ' + rows.length);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
