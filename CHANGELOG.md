@@ -5,7 +5,31 @@
 
 ## [Unreleased]
 
-Ничего пока.
+### Добавлено (шина и маршруты, P2 аудита)
+
+- Шина: дедупликация по `idem` действует навсегда, по хешу — только `BUS_DEDUPE_TTL_MS`
+  (по умолчанию сутки). Раньше одинаковое событие не публиковалось никогда, и
+  ежедневная сводка с тем же текстом считалась вечным дублем.
+- Шина: подписчики запускаются параллельно (`BUS_CONCURRENCY`, по умолчанию 4), у каждого
+  свой таймаут `BUS_SUB_TIMEOUT_MS` (60 с). Раньше доставка была последовательной и один
+  зависший подписчик держал остальных до 10 минут.
+- Шина: ошибки доставки пишутся в `data/bus_failed.json` (число попыток, последняя ошибка),
+  успешная доставка их снимает; `node tools/bus.js status` показывает, кто сломался.
+- Anycast публикует `anycast.выполнено` и при прямой доставке, и по каждому заданию drain
+  (с idem на попытку и исход). Раньше шина видела только «поставлено в очередь».
+- Маршрут самодиагностики: `маршрутизац|аникаст|мультикаст|шина событий|аудит системы`
+  → навык `otladka` с проверками `router check --strict`, `test_router`, `test_anycast`,
+  `bus status`.
+- `router.js list`: колонки считаются по самой длинной строке, длинные шаблоны и навыки
+  больше не склеиваются с соседними.
+
+### Добавлено (проверки)
+
+- `tests/bus.js`: 7 проверок — дедупликация по хешу и по TTL, `idem`, доставка подписчику,
+  таймаут и счётчик ошибок, здоровый подписчик не страдает от медленного, `status`.
+- `tests/anycast_queue.js`: 27 проверок; добавлено, что локальная доставка публикует
+  `anycast.выполнено`.
+
 
 ## [0.42.2] — 2026-12-11
 
@@ -1063,7 +1087,8 @@ pm test
 [0.42.0]: https://github.com/keinbk/egressgate/releases/tag/v0.42.0
 [0.42.1]: https://github.com/keinbk/egressgate/releases/tag/v0.42.1
 [0.42.2]: https://github.com/keinbk/egressgate/releases/tag/v0.42.2
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.42.2...HEAD
+[0.43.0]: https://github.com/keinbk/egressgate/releases/tag/v0.43.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.43.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
