@@ -24,9 +24,9 @@ const ENV = {
 };
 const results = [];
 
-function run(args) {
+function run(args, env) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'anycast.js')].concat(args), {
-    cwd: ROOT, encoding: 'utf8', timeout: 120000, env: ENV,
+    cwd: ROOT, encoding: 'utf8', timeout: 120000, env: env || ENV,
   });
   return { code: r.status == null ? 1 : r.status, out: String(r.stdout || '') + String(r.stderr || '') };
 }
@@ -89,20 +89,99 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   check('drain отработал без падения', drained2.code === 0, drained2.out.split('\n')[0]);
 }
 
-// 7. параллельный drain не разбирает очередь повторно
+// 7. параллельные drain: очередь разбирает ровно один
 {
-  fs.writeFileSync(path.join(TMP, 'anycast.lock'), JSON.stringify({ owner: 'other', at: Date.now() }), 'utf8');
-  const before = queue();
-  const busy = run(['drain']);
-  const after = queue();
-  const sameAttempts = before.length === after.length && before.every((r, i) => (r.attempts || 0) === (after[i].attempts || 0));
-  check('второй drain при живом замке не трогает задачи', sameAttempts, 'попытки не изменились: ' + sameAttempts);
-  check('второй drain сообщает о занятости', /lock/.test(busy.out) || /занят/.test(busy.out), busy.out.split('\n')[0]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-par-'));
+  const env = { ...ENV, EGRESSGATE_DATA: dir };
+  const local = { ...env, ANYCAST_LOCAL_URL: 'http://127.0.0.1:1', ANYCAST_REMOTE_URL: 'http://127.0.0.1:1' };
+  const dispatch = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'параллельный разбор акта', '--no-local'], { cwd: ROOT, encoding: 'utf8', env: local, timeout: 120000 });
+  check('задача поставлена в очередь для параллельного теста', dispatch.status === 3, 'код ' + dispatch.status);
 
-  // просроченный замок снимается сам
-  fs.writeFileSync(path.join(TMP, 'anycast.lock'), JSON.stringify({ owner: 'old', at: Date.now() - 10 * 60 * 1000 }), 'utf8');
-  const stale = run(['drain']);
-  check('просроченный замок снимается', stale.code === 0 && !/lock/.test(stale.out), stale.out.split('\n')[0]);
+  const { spawn } = require('child_process');
+  const runDrain = (e) => new Promise((resolve) => {
+    const ch = spawn(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'drain'], { cwd: ROOT, env: e });
+    let out = '';
+    ch.stdout.on('data', (d) => { out += d; });
+    ch.stderr.on('data', (d) => { out += d; });
+    ch.on('close', (code) => resolve({ code, out }));
+  });
+  const slow = { ...env, ANYCAST_DRAIN_DELAY_MS: '800' };
+  const [a, b] = await Promise.all([runDrain(slow), runDrain(slow)]);
+  const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const attempts = rows.reduce((n, r) => n + (r.attempts || 0), 0);
+  check('два параллельных drain: попытка одна', attempts === 1, 'попыток ' + attempts + ' · a=' + a.code + ' b=' + b.code);
+  const busyCount = [a, b].filter((r) => /\(lock\)/.test(r.out)).length;
+  check('второй параллельный drain сообщает о занятости', busyCount === 1, 'занятых ' + busyCount);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 8. heartbeat продлевает замок: работа дольше lease не отдаёт замок второму
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-hb-'));
+  const env = { ...ENV, EGRESSGATE_DATA: dir, ANYCAST_LEASE_MS: '400' };
+  const { spawn } = require('child_process');
+  const holder = spawn(process.execPath, ['-e', `
+    process.env.EGRESSGATE_DATA = ${JSON.stringify(dir)};
+    process.env.ANYCAST_LEASE_MS = '400';
+    const a = require(${JSON.stringify(path.join(ROOT, 'tools', 'anycast.js'))});
+    if (!a.lockAcquire()) process.exit(2);
+    setTimeout(() => { a.lockRelease(); process.exit(0); }, 1600);
+  `], { cwd: ROOT });
+  await new Promise((r) => setTimeout(r, 900)); // lease 400 мс уже истёк бы без heartbeat
+  const second = run(['drain'], env);
+  check('heartbeat держит замок дольше lease', /\(lock\)/.test(second.out), second.out.split('\n')[0]);
+  await new Promise((r) => holder.on('close', r));
+  const after = run(['drain'], env);
+  check('после освобождения drain снова работает', !/\(lock\)/.test(after.out), after.out.split('\n')[0]);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 9. аварийное завершение: просроченный замок перехватывается, задача не теряется
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-crash-'));
+  const env = { ...ENV, EGRESSGATE_DATA: dir, ANYCAST_LEASE_MS: '300' };
+  spawnSync(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'задача после падения', '--no-local'], { cwd: ROOT, encoding: 'utf8', env, timeout: 120000 });
+  const { spawn } = require('child_process');
+  const crashed = spawn(process.execPath, ['-e', `
+    process.env.EGRESSGATE_DATA = ${JSON.stringify(dir)};
+    process.env.ANYCAST_LEASE_MS = '300';
+    const a = require(${JSON.stringify(path.join(ROOT, 'tools', 'anycast.js'))});
+    if (!a.lockAcquire()) process.exit(2);
+    process.kill(process.pid, 'SIGKILL');
+  `], { cwd: ROOT });
+  await new Promise((r) => crashed.on('close', r));
+  await new Promise((r) => setTimeout(r, 500)); // lease истёк
+  const recovered = run(['drain'], env);
+  check('замок после падения перехвачен', !/\(lock\)/.test(recovered.out), recovered.out.split('\n')[0]);
+  const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  check('задача не потеряна после падения', rows.length === 1 && (rows[0].attempts || 0) >= 1, 'записей ' + rows.length + ' · попыток ' + (rows[0] && rows[0].attempts));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 10. освобождение замка только владельцем
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-own-'));
+  process.env.EGRESSGATE_DATA = dir;
+  delete require.cache[require.resolve(path.join(ROOT, 'tools', 'anycast.js'))];
+  const a = require(path.join(ROOT, 'tools', 'anycast.js'));
+  check('замок взят своим процессом', a.lockAcquire() === true, 'acquire');
+  fs.writeFileSync(path.join(a.LOCK_DIR, 'owner.json'), JSON.stringify({ owner: 'чужой-процесс', at: Date.now() }), 'utf8');
+  const released = a.lockRelease();
+  const still = fs.existsSync(a.LOCK_DIR);
+  check('чужой замок не удаляется', released === false && still, 'release=' + released + ' · каталог ' + (still ? 'на месте' : 'удалён'));
+  fs.rmSync(a.LOCK_DIR, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 11. идемпотентность постановки: та же задача не дублируется в очереди
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anycast-idem-'));
+  const env = { ...ENV, EGRESSGATE_DATA: dir };
+  spawnSync(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'одна и та же задача', '--no-local'], { cwd: ROOT, encoding: 'utf8', env, timeout: 120000 });
+  spawnSync(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'dispatch', 'одна и та же задача', '--no-local'], { cwd: ROOT, encoding: 'utf8', env, timeout: 120000 });
+  const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean);
+  check('повторная постановка не создаёт вторую запись', rows.length === 1, 'записей ' + rows.length);
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 fs.rmSync(TMP, { recursive: true, force: true });

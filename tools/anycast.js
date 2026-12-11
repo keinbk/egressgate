@@ -104,60 +104,111 @@ function decide(task, st) {
 // устройстве, локальной модели или, если все заняты, кладёт в очередь и публикует
 // событие в шину — работу подхватит другой агент.
 
+function idemKey(task, prompt) {
+  const crypto = require('crypto');
+  return crypto.createHash('sha256').update(String(task) + '\u0000' + String(prompt || '')).digest('hex').slice(0, 16);
+}
+
 function queueAdd(job) {
   fs.mkdirSync(DATA, { recursive: true });
-  // allowLocal сохраняется вместе с задачей: иначе после перезапуска drain
-  // запрет оператора «не исполнять локально» теряется и задача уходит локальной модели
+  const idem = job.idem || idemKey(job.task, job.prompt);
+  // идемпотентность постановки: та же задача уже ждёт — вторую не заводим
+  const existing = queueRows().find((r) => !r.done && !r.failed && r.idem && r.idem === idem);
+  if (existing) return { ...existing, duplicate: true };
   const row = {
     id: 'q' + Date.now().toString(36),
     at: new Date().toISOString(),
     attempts: 0,
-    allowLocal: job.allowLocal !== false,
     ...job,
+    allowLocal: job.allowLocal !== false,
+    idem,
   };
   fs.appendFileSync(QUEUE, JSON.stringify(row) + '\n', 'utf8');
   return row;
 }
 
-// -------- атомарный захват: один drain в работе и lease на задачу ------------
-// Без этого два процесса drain читают одну очередь, оба берут одну задачу и
-// доставляют её дважды. Замок держится на файле, lease — на записи задачи.
-const LOCK = path.join(DATA, 'anycast.lock');
-const LEASE_MS = 5 * 60 * 1000;
+// -------- замок drain: атомарный, с heartbeat и освобождением по владельцу ----
+// Каталог создаётся атомарно (mkdir), содержимое пишется внутрь уже созданного
+// каталога — второй процесс не может прочитать половину файла. Живость замка —
+// mtime каталога, его продлевает heartbeat. Просроченный замок перехватывается
+// переименованием: rename может выиграть только один процесс.
+const LOCK_DIR = path.join(DATA, 'anycast.lock.d');
+const LOCK_OWNER_FILE = path.join(LOCK_DIR, 'owner.json');
+const LEASE_MS = Number(process.env.ANYCAST_LEASE_MS || 5 * 60 * 1000);
+const HEARTBEAT_MS = Math.max(50, Math.floor(LEASE_MS / 3));
 const OWNER = 'drain-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+let heartbeatTimer = null;
+
+function lockOwner() {
+  try { return JSON.parse(fs.readFileSync(LOCK_OWNER_FILE, 'utf8')); } catch (e) { return null; }
+}
+
+function lockAge() {
+  try { return Date.now() - fs.statSync(LOCK_DIR).mtimeMs; } catch (e) { return null; }
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    try {
+      const owner = lockOwner();
+      if (!owner || owner.owner !== OWNER) { stopHeartbeat(); return; }
+      fs.utimesSync(LOCK_DIR, new Date(), new Date());
+    } catch (e) {
+      stopHeartbeat();
+    }
+  }, HEARTBEAT_MS);
+  if (heartbeatTimer.unref) heartbeatTimer.unref();
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+}
+
+function createLockDir() {
+  try {
+    fs.mkdirSync(LOCK_DIR);
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  }
+  try {
+    fs.writeFileSync(LOCK_OWNER_FILE, JSON.stringify({ owner: OWNER, pid: process.pid, at: Date.now() }), 'utf8');
+  } catch (e) {}
+  return true;
+}
 
 function lockAcquire() {
   fs.mkdirSync(DATA, { recursive: true });
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
+    if (createLockDir()) { startHeartbeat(); return true; }
+    const owner = lockOwner();
+    if (owner && owner.owner === OWNER) { startHeartbeat(); return true; }
+    const age = lockAge();
+    if (age === null) continue;            // каталог исчез между проверками
+    if (age <= LEASE_MS) return false;     // замок живой, второй drain ждёт
+    // просроченный замок: переименование выигрывает только один процесс
+    const tomb = LOCK_DIR + '.stale-' + OWNER + '-' + Date.now();
     try {
-      const fd = fs.openSync(LOCK, 'wx');
-      fs.writeSync(fd, JSON.stringify({ owner: OWNER, at: Date.now() }));
-      fs.closeSync(fd);
-      return true;
+      fs.renameSync(LOCK_DIR, tomb);
     } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      let stale = false;
-      try {
-        const info = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
-        stale = !info || !info.at || Date.now() - Number(info.at) > LEASE_MS;
-      } catch (err) {
-        stale = true;
-      }
-      if (!stale) return false;
-      try { fs.unlinkSync(LOCK); } catch (err) {}
+      continue;
     }
+    try { fs.rmSync(tomb, { recursive: true, force: true }); } catch (e) {}
   }
   return false;
 }
 
 function lockRelease() {
-  try { fs.unlinkSync(LOCK); } catch (e) {}
-}
-
-function claimOf(job) {
-  const until = Number(job && job.claim && job.claim.until);
-  if (!until || until < Date.now()) return null;
-  return job.claim.owner || '(без владельца)';
+  stopHeartbeat();
+  const owner = lockOwner();
+  if (!owner || owner.owner !== OWNER) return false; // чужой замок не трогаем
+  try {
+    fs.rmSync(LOCK_DIR, { recursive: true, force: true });
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 function queueRows() {
@@ -239,15 +290,20 @@ async function drain(opts) {
   if (!lockAcquire()) {
     return [{ id: '(lock)', delivered: 'no', attempts: 0, busy: true }];
   }
+  // тестовый крючок: удержать замок, чтобы проверить параллельный drain
+  const holdMs = Number(process.env.ANYCAST_DRAIN_DELAY_MS || 0);
+  if (holdMs > 0) await new Promise((r) => setTimeout(r, holdMs));
   try {
     const rows = queueRows();
+    // мы единственный владелец замка: заявки прошлого упавшего drain снимаем
+    for (const row of rows) {
+      if (row.claim && row.claim.owner !== OWNER) delete row.claim;
+    }
     const results = [];
     for (const job of rows) {
       if (job.done || job.failed) continue;
       if ((job.attempts || 0) >= 3) continue;
-      const owner = claimOf(job);
-      if (owner && owner !== OWNER) continue; // задачу уже взял другой drain
-      job.claim = { owner: OWNER, until: Date.now() + LEASE_MS };
+      job.claim = { owner: OWNER, at: Date.now() };
       queueReplace(rows);
       job.attempts = (job.attempts || 0) + 1;
     const st = state();
@@ -383,7 +439,7 @@ async function runSub(sub, rest) {
   return 2;
 }
 
-module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows };
+module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows, lockAcquire, lockRelease, lockOwner, LOCK_DIR, OWNER, idemKey };
 
 if (require.main === module) {
   const rest = process.argv.slice(2);
