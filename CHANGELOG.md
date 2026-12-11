@@ -7,6 +7,10 @@
 
 Ничего пока.
 
+## [0.42.1] — 2026-12-11
+
+Ничего пока.
+
 ## [0.42.0] — 2026-12-11
 
 ### Добавлено
@@ -1038,7 +1042,8 @@ pm test
 [0.40.0]: https://github.com/keinbk/egressgate/releases/tag/v0.40.0
 [0.41.0]: https://github.com/keinbk/egressgate/releases/tag/v0.41.0
 [0.42.0]: https://github.com/keinbk/egressgate/releases/tag/v0.42.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.42.0...HEAD
+[0.42.1]: https://github.com/keinbk/egressgate/releases/tag/v0.42.1
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.42.1...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
