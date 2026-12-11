@@ -171,7 +171,9 @@ function fail(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-const SERVER_INFO = { name: 'egressgate', title: 'EgressGate — контроль выпуска артефактов', version: '0.8.0' };
+// версия берётся из package.json: иначе она расходится с релизом (было 0.8.0 при 0.41.0)\
+const PKG = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')); } catch (e) { return {}; } })();
+const SERVER_INFO = { name: 'egressgate', title: 'EgressGate — контроль выпуска артефактов', version: String(PKG.version || '0.0.0') };
 
 function handle(msg) {
   const { id, method, params } = msg;
