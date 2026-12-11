@@ -236,11 +236,12 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   const env = { ...ENV, EGRESSGATE_DATA: dir };
   const slow = { ...env, ANYCAST_DRAIN_DELAY_MS: '1500' };
   const drain = spawn(process.execPath, [path.join(ROOT, 'tools', 'anycast.js'), 'drain'], { cwd: ROOT, env: slow });
+  const drainDone = new Promise((resolve) => drain.on('close', resolve));
   await new Promise((r) => setTimeout(r, 400)); // drain держит замок
   const started = Date.now();
   const r = run(['dispatch', 'задача во время drain'], env);
   const waited = Date.now() - started;
-  await new Promise((resolve) => drain.on('close', resolve));
+  await drainDone;
   const rows = fs.readFileSync(path.join(dir, 'anycast_queue.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   check('dispatch дождался замка и поставил задачу', r.code === 3 && rows.length === 1 && /во время drain/.test(rows[0].task), 'код ' + r.code + ' · записей ' + rows.length + ' · ждал ' + waited + ' мс');
   check('задача не потерялась после drain', rows.length === 1 && /во время drain/.test(rows[0].task), 'записей ' + rows.length);
