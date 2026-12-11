@@ -39,6 +39,7 @@ const BUILTIN = [
   { id: 'unblock', pattern: 'обход|блокировк|заблокирован|unblock|blocked', stream: 'tcp', skill: 'obhod-blokirovok', tag: 'network', checks: ['obhod_check'] },
   { id: 'print', pattern: 'печат|3d|stl|слайсер|напечатай', stream: 'tcp', skill: 'pechat-3d', tag: 'print', checks: ['check_stl'] },
   { id: 'prices', pattern: 'цена|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['ссылка и дата у каждой цены'] },
+  { id: 'selfcheck', pattern: 'маршрутизац|аникаст|мультикаст|шина событий|аудит (маршрут|шины|аникаст|систем)', stream: 'udp', skill: 'otladka', tag: 'selfcheck', checks: ['router check --strict', 'test_router', 'test_anycast', 'bus status'] },
 ];
 
 // Классификация: один код на всех (раньше жил в firewall.js, потом разошёлся).
@@ -348,7 +349,9 @@ if (require.main === module) {
   if (args[0] === 'list') {
     const rows = loadRoutes();
     console.log('маршрутов: ' + rows.length + ' · источник: ' + (fs.existsSync(FILE) ? 'data/routes.json' : 'встроенные'));
-    for (const r of rows) console.log('  ' + String(r.pattern).padEnd(28) + String(r.stream).toUpperCase().padEnd(5) + String(r.skill).padEnd(24) + (r.checks || []).join(','));
+    const w1 = Math.max(8, ...rows.map((r) => String(r.pattern).length));
+    const w3 = Math.max(6, ...rows.map((r) => String(r.skill).length));
+    for (const r of rows) console.log('  ' + String(r.pattern).padEnd(w1 + 2) + String(r.stream).toUpperCase().padEnd(5) + String(r.skill).padEnd(w3 + 2) + (r.checks || []).join(','));
     process.exit(0);
   }
   const task = args.join(' ').trim();

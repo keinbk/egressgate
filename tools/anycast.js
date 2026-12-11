@@ -272,6 +272,14 @@ function askModel(url, model, prompt, timeoutMs) {
   });
 }
 
+function doneEvent(task, delivered, model, extra) {
+  const crypto = require('crypto');
+  const at = new Date();
+  const day = at.toISOString().slice(0, 10);
+  const h = crypto.createHash('sha1').update(String(task) + '|' + String(delivered) + '|' + String(model)).digest('hex').slice(0, 12);
+  return Object.assign({ task, delivered, model, at: at.toISOString(), idem: 'done-' + h + '-' + day }, extra || {});
+}
+
 function busPublish(topic, payload) {
   try {
     execFileSync(process.execPath, [path.join(__dirname, 'bus.js'), 'publish', topic, '--json', JSON.stringify(payload)],
@@ -292,13 +300,19 @@ async function dispatch(task, opts) {
   // 1. устройство свободно и не перегрето — отдаём ему
   if (probe.host && d.model && !d.wait) {
     const r = await askModel(ollamaUrl('remote'), d.model, o.prompt || task, o.timeoutMs);
-    if (r.ok) return { delivered: 'remote', model: d.model, text: r.text, reason: d.reason };
+    if (r.ok) {
+      busPublish('anycast.выполнено', doneEvent(task, 'remote', d.model, { reason: d.reason }));
+      return { delivered: 'remote', model: d.model, text: r.text, reason: d.reason };
+    }
   }
 
   // 2. своя машина: маленькая модель, если она вообще есть
   if (o.allowLocal === true) {
     const r = await askModel(ollamaUrl('local'), localModel, o.prompt || task, o.timeoutMs || 60000);
-    if (r.ok) return { delivered: 'local', model: localModel, text: r.text, reason: 'remote busy or unavailable' };
+    if (r.ok) {
+      busPublish('anycast.выполнено', doneEvent(task, 'local', localModel, { reason: 'remote busy or unavailable' }));
+      return { delivered: 'local', model: localModel, text: r.text, reason: 'remote busy or unavailable' };
+    }
   }
 
   // 3. все заняты — в очередь и событие в шину, чтобы подхватил другой агент
@@ -342,6 +356,12 @@ async function drain(opts) {
     }
       if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; }
       delete job.claim;
+      busPublish('anycast.выполнено', doneEvent(job.task, job.delivered || 'no', job.model, {
+        job: job.id,
+        attempts: job.attempts,
+        failed: Boolean(job.failed),
+        idem: 'job-' + job.id + '-' + job.attempts + '-' + (job.failed ? 'fail' : 'ok'),
+      }));
       results.push({ id: job.id, delivered: job.delivered || 'no', attempts: job.attempts, failed: Boolean(job.failed) });
       queueReplace(rows);
     }
