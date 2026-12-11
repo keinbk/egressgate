@@ -20,67 +20,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: smoke tests
-        run: node tests/smoke.js
-      - name: ports, labels, raw
-        run: node tests/ports.js
-      - name: registry
-        run: node tests/registry.js
-      - name: signing
-        run: node tests/signing.js
-      - name: identity
-        run: node tests/identity.js
-      - name: seal
-        run: node tests/seal.js
-      - name: mcp
-        run: node tests/mcp.js
-      - name: security
-        run: node tests/security.js
-      - name: integrations
-        run: node tests/integrations.js
-      - name: approvals
-        run: node tests/approvals.js
-      - name: roles
-        run: node tests/roles.js
-      - name: control
-        run: node tests/control.js
-      - name: setup
-        run: node tests/setup.js
-      - name: sign
-        run: node tests/sign.js
-      - name: launch
-        run: node tests/launch.js
-      - name: tls
-        run: node tests/tls.js
-      - name: fuzz
-        run: node tests/fuzz.js
-      - name: formats
-        run: node tests/formats.js
-      - name: addressing
-        run: node tests/addressing.js
-      - name: privacy
-        run: node tests/privacy.js
-      - name: memory
-        run: node tests/memory.js
-      - name: context
-        run: node tests/context.js
-      - name: labels
-        run: node tests/labels.js
-      - name: router
-        run: node tests/router.js
-      - name: policy
-        run: node tests/policy.js
-      - name: journal
-        run: node tests/journal.js
-      - name: guarantees
-        run: node tests/guarantees.js
-      - name: rule leases
-        run: node tests/rule_leases.js
-      - name: docs check
-        run: node tests/docs_check.js
-      - name: anycast queue
-        run: node tests/anycast_queue.js
-      - name: dangerous places audit
+      # Полный набор берём из package.json: свой список в workflow разошёлся
+      # с npm test на три набора (anycast, route_hygiene, walkthrough).
+      - name: полный набор тестов
+        run: npm test
+      - name: аудит опасных мест
         run: node tools/audit_danger.js || true
 
   release-check:

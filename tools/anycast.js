@@ -106,9 +106,58 @@ function decide(task, st) {
 
 function queueAdd(job) {
   fs.mkdirSync(DATA, { recursive: true });
-  const row = { id: 'q' + Date.now().toString(36), at: new Date().toISOString(), attempts: 0, ...job };
+  // allowLocal сохраняется вместе с задачей: иначе после перезапуска drain
+  // запрет оператора «не исполнять локально» теряется и задача уходит локальной модели
+  const row = {
+    id: 'q' + Date.now().toString(36),
+    at: new Date().toISOString(),
+    attempts: 0,
+    allowLocal: job.allowLocal !== false,
+    ...job,
+  };
   fs.appendFileSync(QUEUE, JSON.stringify(row) + '\n', 'utf8');
   return row;
+}
+
+// -------- атомарный захват: один drain в работе и lease на задачу ------------
+// Без этого два процесса drain читают одну очередь, оба берут одну задачу и
+// доставляют её дважды. Замок держится на файле, lease — на записи задачи.
+const LOCK = path.join(DATA, 'anycast.lock');
+const LEASE_MS = 5 * 60 * 1000;
+const OWNER = 'drain-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+
+function lockAcquire() {
+  fs.mkdirSync(DATA, { recursive: true });
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      const fd = fs.openSync(LOCK, 'wx');
+      fs.writeSync(fd, JSON.stringify({ owner: OWNER, at: Date.now() }));
+      fs.closeSync(fd);
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let stale = false;
+      try {
+        const info = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
+        stale = !info || !info.at || Date.now() - Number(info.at) > LEASE_MS;
+      } catch (err) {
+        stale = true;
+      }
+      if (!stale) return false;
+      try { fs.unlinkSync(LOCK); } catch (err) {}
+    }
+  }
+  return false;
+}
+
+function lockRelease() {
+  try { fs.unlinkSync(LOCK); } catch (e) {}
+}
+
+function claimOf(job) {
+  const until = Number(job && job.claim && job.claim.until);
+  if (!until || until < Date.now()) return null;
+  return job.claim.owner || '(без владельца)';
 }
 
 function queueRows() {
@@ -180,19 +229,27 @@ async function dispatch(task, opts) {
   }
 
   // 3. все заняты — в очередь и событие в шину, чтобы подхватил другой агент
-  const job = queueAdd({ task, prompt: o.prompt || '', model: d.model || localModel, reason: d.reason, temp: st.temp, busy: st.busy, wanted: 'any' });
+  const job = queueAdd({ task, prompt: o.prompt || '', model: d.model || localModel, reason: d.reason, temp: st.temp, busy: st.busy, wanted: 'any', allowLocal: o.allowLocal !== false });
   const pub = busPublish('anycast.задача', { id: job.id, task, model: job.model });
   return { delivered: 'queued', queued: job, published: pub, reason: d.reason, busy: st.busy };
 }
 
 // Проход по очереди: пробуем доставить снова, после трёх попыток — в «на разбор».
 async function drain(opts) {
-  const rows = queueRows();
-  const pending = rows.filter((r) => !r.done && (r.attempts || 0) < 3);
-  const rest = rows.filter((r) => !pending.includes(r));
-  const results = [];
-  for (const job of pending) {
-    job.attempts = (job.attempts || 0) + 1;
+  if (!lockAcquire()) {
+    return [{ id: '(lock)', delivered: 'no', attempts: 0, busy: true }];
+  }
+  try {
+    const rows = queueRows();
+    const results = [];
+    for (const job of rows) {
+      if (job.done || job.failed) continue;
+      if ((job.attempts || 0) >= 3) continue;
+      const owner = claimOf(job);
+      if (owner && owner !== OWNER) continue; // задачу уже взял другой drain
+      job.claim = { owner: OWNER, until: Date.now() + LEASE_MS };
+      queueReplace(rows);
+      job.attempts = (job.attempts || 0) + 1;
     const st = state();
     const d = decide(job.task, st);
     let delivered = false;
@@ -200,16 +257,20 @@ async function drain(opts) {
       const r = await askModel(ollamaUrl('remote'), d.model, job.prompt || job.task, opts && opts.timeoutMs);
       if (r.ok) { job.done = true; job.delivered = 'remote'; job.answer = r.text; delivered = true; }
     }
-    if (!delivered && job.allowLocal !== false) {
+    if (!delivered && job.allowLocal === true) {
       const localModel = (CFG.models && CFG.models.local) || 'qwen2.5:3b';
       const r = await askModel(ollamaUrl('local'), localModel, job.prompt || job.task, (opts && opts.timeoutMs) || 60000);
       if (r.ok) { job.done = true; job.delivered = 'local'; job.answer = r.text; delivered = true; }
     }
-    if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; }
-    results.push({ id: job.id, delivered: job.delivered || 'no', attempts: job.attempts, failed: Boolean(job.failed) });
+      if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; }
+      delete job.claim;
+      results.push({ id: job.id, delivered: job.delivered || 'no', attempts: job.attempts, failed: Boolean(job.failed) });
+      queueReplace(rows);
+    }
+    return results;
+  } finally {
+    lockRelease();
   }
-  queueReplace(rest.concat(pending));
-  return results;
 }
 
 // Ключ устройства принимается руками: сначала отпечатки, потом --accept.
