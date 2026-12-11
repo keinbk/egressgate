@@ -28,7 +28,8 @@ function run(args) {
 
 const walk = run([path.join('tools', 'walkthrough.js')]);
 
-check('пример проходит целиком', walk.code === 0 && /все шаги прошли/.test(walk.out), 'код ' + walk.code);
+const tail = String(walk.out).split('\n').filter((l) => /✗|ошибка|Error|код/.test(l)).slice(-3).join(' | ');
+check('пример проходит целиком', walk.code === 0 && /все шаги прошли/.test(walk.out), 'код ' + walk.code + (tail ? ' · ' + tail : ''));
 
 // каждый отказ на месте: без сертификата, без подписи, после подмены
 const gates = [
