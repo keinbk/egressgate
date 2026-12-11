@@ -7,6 +7,29 @@
 
 Ничего пока.
 
+## [0.42.2] — 2026-12-11
+
+Ничего пока.
+
+## [Unreleased]
+
+### Исправлено (P1 аудита рабочей системы)
+
+- Постановка в очередь anycast выполняется под тем же замком, что и `drain`. Раньше
+  `queueAdd` дописывал строку без замка, а `drain` перезаписывал файл целиком: задача,
+  пришедшая в этот момент, могла исчезнуть. Если замок занят, постановка ждёт до
+  `ANYCAST_QUEUE_WAIT_MS` (по умолчанию 30 секунд).
+- Локальная модель в `dispatch` включается только явным флагом `--local`. Раньше она
+  была разрешена по умолчанию (`allowLocal !== false`), и при недоступном устройстве
+  задача тихо уходила на машину агента — это противоречило правилу «тяжёлое — в цех».
+  В очереди запрет уже действовал, теперь поведение согласовано.
+
+### Добавлено (проверки)
+
+- `tests/anycast_queue.js`: 26 проверок. Новые: dispatch без `--local` не обращается к
+  локальной модели и пишет `allowLocal: false`; с `--local` получает ответ локально;
+  dispatch во время работающего `drain` дожидается замка, и задача не теряется.
+
 ## [0.42.1] — 2026-12-11
 
 ### Исправлено (конкурентность anycast, P1 повторного аудита)
@@ -1042,7 +1065,8 @@ pm test
 [0.41.0]: https://github.com/keinbk/egressgate/releases/tag/v0.41.0
 [0.42.0]: https://github.com/keinbk/egressgate/releases/tag/v0.42.0
 [0.42.1]: https://github.com/keinbk/egressgate/releases/tag/v0.42.1
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.42.1...HEAD
+[0.42.2]: https://github.com/keinbk/egressgate/releases/tag/v0.42.2
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.42.2...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
