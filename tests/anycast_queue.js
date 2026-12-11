@@ -226,6 +226,8 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   const code = await new Promise((resolve) => ch.on('close', resolve));
   srv.close();
   check('с --local модель отвечает локально', localCalls === 1 && code === 0, 'локальных ' + localCalls + ' · код ' + code);
+  const busText = fs.existsSync(path.join(dir, 'bus.jsonl')) ? fs.readFileSync(path.join(dir, 'bus.jsonl'), 'utf8') : '';
+  check('локальная доставка публикует «выполнено»', /anycast\.выполнено/.test(busText), 'событий ' + busText.split('\n').filter(Boolean).length);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
