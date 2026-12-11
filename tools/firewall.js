@@ -276,7 +276,9 @@ function certify(st, flow, target, ctxId) {
   const cert = {
     id,
     task: flow.task,
-    file: target,
+    // наружу (в сертификат) уходит только имя файла: абсолютный путь — это
+    // информация о нашей машине, ей не место в доказательстве для клиента
+    file: path.basename(target),
     hash: sha256(target),
     date,
     created: new Date().toISOString(),
@@ -299,6 +301,8 @@ function certify(st, flow, target, ctxId) {
   }
   fs.mkdirSync(CERT_DIR, { recursive: true });
   fs.writeFileSync(path.join(CERT_DIR, id + '.json'), JSON.stringify(cert, null, 1), 'utf8');
+  // путь нужен на send, чтобы проверить хеш после проверки; в сертификат он не идёт
+  flow.file = target;
   flow.certificate = path.join('certs', id + '.json');
   flow.verdict = ok ? 'certified' : 'failed';
   saveState(st);
@@ -668,10 +672,11 @@ if (cmd === 'send') {
   }
   // файл не подменили после проверки
   if (cert.hash) {
-    const now = sha256(cert.file);
+    const target = flow.file || cert.file;
+    const now = sha256(target);
     if (!now) {
       logEvent('reject', flow, { reason: 'файла нет' });
-      console.log('❌ ОТКАЗ: файла по пути из сертификата нет: ' + cert.file);
+      console.log('❌ ОТКАЗ: файла нет: ' + target);
       process.exit(5);
     }
     if (now !== cert.hash) {
