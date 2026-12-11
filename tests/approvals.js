@@ -9,17 +9,22 @@
 //   подтвердили X*           → X и X-что-угодно проходят (явная маска)
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// Свой каталог данных: тест не должен трогать настоящие подтверждения владельца.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-approvals-'));
 const APPROVALS = path.join(DATA, 'approvals.json');
 const results = [];
 
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execFileSync(process.execPath, args, {
+      cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, EGRESSGATE_DATA: DATA },
+    });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -39,14 +44,14 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 
 // 1. опасное без подтверждения — отказ
 {
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_approve_test_a');
+  const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_a');
   const r = acl(cmd);
   check('опасное действие без подтверждения отклонено', r.code === 7, 'код ' + r.code);
 }
 
 // 2. подтвердили — проходит
 {
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_approve_test_b');
+  const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_b');
   approve(cmd, 'разрешаю удалить тестовую папку');
   const r = acl(cmd);
   check('подтверждённое действие проходит', r.code === 0, 'код ' + r.code);
@@ -54,7 +59,7 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 
 // 3. второй раз то же — снова нужен ответ владельца (одноразовость)
 {
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_approve_test_c');
+  const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_c');
   approve(cmd);
   const first = acl(cmd);
   const second = acl(cmd);
@@ -64,33 +69,33 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 
 // 4. похожая команда не наследует подтверждение
 {
-  const base = 'rm -rf ' + path.join(ROOT, 'data', '_approve_test_d');
+  const base = 'rm -rf ' + path.join(DATA, '_approve_test_d');
   approve(base);
-  const wider = acl(base + ' ' + path.join(ROOT, 'data', 'важное'));
+  const wider = acl(base + ' ' + path.join(DATA, 'важное'));
   check('подтверждение не расширяется на другие файлы', wider.code === 7, 'код ' + wider.code);
 }
 
 // 5. явная маска разрешает вариант
 {
-  const mask = 'rm -rf ' + path.join(ROOT, 'data', '_approve_mask_') + '*';
+  const mask = 'rm -rf ' + path.join(DATA, '_approve_mask_') + '*';
   approve(mask, 'маска на тестовые папки');
-  const r = acl('rm -rf ' + path.join(ROOT, 'data', '_approve_mask_1'));
+  const r = acl('rm -rf ' + path.join(DATA, '_approve_mask_1'));
   check('явная маска * разрешает вариант', r.code === 0, 'код ' + r.code);
 }
 
 // 6. маска тоже одноразовая
 {
-  const mask = 'rm -rf ' + path.join(ROOT, 'data', '_approve_mask2_') + '*';
+  const mask = 'rm -rf ' + path.join(DATA, '_approve_mask2_') + '*';
   approve(mask);
-  const first = acl('rm -rf ' + path.join(ROOT, 'data', '_approve_mask2_1'));
-  const second = acl('rm -rf ' + path.join(ROOT, 'data', '_approve_mask2_2'));
+  const first = acl('rm -rf ' + path.join(DATA, '_approve_mask2_1'));
+  const second = acl('rm -rf ' + path.join(DATA, '_approve_mask2_2'));
   check('маска одноразовая', first.code === 0 && second.code === 7,
     'первый ' + first.code + ', второй ' + second.code);
 }
 
 // 7. подтверждение не вечное: старую запись не принимаем
 {
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_approve_test_old');
+  const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_old');
   fs.writeFileSync(APPROVALS, JSON.stringify([{
     cmd,
     comment: 'старое подтверждение',
@@ -105,7 +110,7 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 // 8. через exec.js подтверждение реально гасится и помечается на диске
 {
   try { fs.unlinkSync(APPROVALS); } catch (e) {}
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_exec_once');
+  const cmd = 'rm -rf ' + path.join(DATA, '_exec_once');
   approve(cmd, 'разрешаю один раз');
   const before = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
   const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
@@ -117,7 +122,7 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 
 // 9. второе выполнение той же команды через exec.js — снова код 7
 {
-  const cmd = 'rm -rf ' + path.join(ROOT, 'data', '_exec_twice');
+  const cmd = 'rm -rf ' + path.join(DATA, '_exec_twice');
   approve(cmd);
   const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
   const second = run([path.join('tools', 'exec.js'), cmd, '--dry']);
@@ -127,17 +132,14 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
 
 // 10. exec.js: подтверждение по вхождению не срабатывает
 {
-  const approved = 'rm -rf ' + path.join(ROOT, 'data', '_exec_substring');
+  const approved = 'rm -rf ' + path.join(DATA, '_exec_substring');
   approve(approved);
-  const wider = run([path.join('tools', 'exec.js'), approved + ' ' + path.join(ROOT, 'data', 'важное'), '--dry']);
+  const wider = run([path.join('tools', 'exec.js'), approved + ' ' + path.join(DATA, 'важное'), '--dry']);
   check('exec.js не принимает подстроку вместо команды', wider.code === 7, 'код ' + wider.code);
 }
 
-// уборка
-try { fs.unlinkSync(APPROVALS); } catch (e) {}
-for (const f of fs.readdirSync(DATA)) {
-  if (f.startsWith('_approve_')) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
-}
+// уборка: удаляем только свой временный каталог
+fs.rmSync(DATA, { recursive: true, force: true });
 
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
