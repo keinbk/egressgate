@@ -34,6 +34,9 @@ const BUILTIN = [
   { id: 'mail', pattern: 'почт|письм|папк', stream: 'tcp', skill: 'proverka-pochty', tag: 'mail', checks: ['mail_digest'] },
   { id: 'meters', pattern: 'счётчик|пульсар|eui|lorawan', stream: 'tcp', skill: 'zamena-schetchika', tag: 'meters', checks: ['сверка номеров владельцем'], snapshot: true },
   { id: 'network', pattern: 'сеть|роутер|микротик|vpn|туннел', stream: 'tcp', skill: 'set-i-routery', tag: 'network', checks: ['obhod_check'] },
+  { id: 'home', pattern: 'домашний роутер|домашн|кинетик|pihole|pi-hole|медиасервер|диск дома|nas', stream: 'tcp', skill: 'domashnyaya-infrastruktura', tag: 'home', checks: ['monitor.js'] },
+  { id: 'memory', pattern: 'памятк|реестр правил|какое правило|адрес правила|где что лежит', stream: 'udp', skill: 'pamyatka', tag: 'memory', checks: ['rules_audit'] },
+  { id: 'unblock', pattern: 'обход|блокировк|заблокирован|unblock|blocked', stream: 'tcp', skill: 'obhod-blokirovok', tag: 'network', checks: ['obhod_check'] },
   { id: 'print', pattern: 'печат|3d|stl|слайсер|напечатай', stream: 'tcp', skill: 'pechat-3d', tag: 'print', checks: ['check_stl'] },
   { id: 'prices', pattern: 'цена|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['ссылка и дата у каждой цены'] },
 ];
@@ -173,6 +176,9 @@ const PROBES = [
   'посчитай цену материала',
   'заведи счётчик в пульсаре',
   'проверь сеть и vpn',
+  'как устроен домашний роутер',
+  'какое правило про кодировку',
+  'обход блокировки ютуб',
   'поставь задачу на срок',
 ];
 
@@ -212,6 +218,7 @@ function validate(list) {
     if (patterns.has(pattern)) problems.push({ code: 'dup-pattern', id, message: 'такой шаблон уже есть у ' + patterns.get(pattern) });
     patterns.set(pattern, id);
     if (!String(r.skill || '')) warnings.push({ code: 'no-skill', id, message: 'нет навыка: маршрут сработает, а вести задачу нечем' });
+    if (!Array.isArray(r.checks) || !r.checks.length) warnings.push({ code: 'no-checks', id, message: 'нет обязательных проверок: результат нечем подтвердить' });
     if (re.test('')) problems.push({ code: 'matches-empty', id, message: 'шаблон совпадает с пустой строкой: подойдёт к любому тексту и по длине совпадения перебьёт точные' });
     if (PROBES.every((p) => re.test(p))) problems.push({ code: 'matches-all', id, message: 'шаблон подходит ко всем пробам: он не различает задачи, а забирает их все' });
     if (pattern.startsWith('.*') || pattern.endsWith('.*')) {
@@ -315,8 +322,13 @@ if (require.main === module) {
   const rest = args.filter((a) => a !== '--json');
   if (rest[0] === 'check') {
     const v = validate(loadRoutes());
-    if (json) console.log(JSON.stringify(v, null, 1));
+    const strict = rest.includes('--strict');
+    if (json) console.log(JSON.stringify({ ...v, strict }, null, 1));
     else printValidate(v);
+    if (strict && v.warnings.length) {
+      console.log('строгий режим: предупреждения считаются ошибкой');
+      process.exit(1);
+    }
     process.exit(v.problems.length ? 1 : 0);
   }
   if (rest[0] === 'explain') {

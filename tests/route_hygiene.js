@@ -142,6 +142,38 @@ const codes = (list) => (list || []).map((p) => p.code);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// 8. маршрут без проверок: предупреждение, а в строгом режиме — ошибка
+{
+  const v = router.validate([{ id: 'nc', pattern: 'проверь почту', skill: 'mail' }]);
+  check('без проверок — предупреждение', v.problems.length === 0 && codes(v.warnings).includes('no-checks'), codes(v.warnings).join(', '));
+
+  const dir = tmpData([{ id: 'nc', pattern: 'проверь почту', skill: 'mail', stream: 'tcp' }]);
+  const plain = run([path.join('tools', 'router.js'), 'check'], { EGRESSGATE_DATA: dir });
+  const strict = run([path.join('tools', 'router.js'), 'check', '--strict'], { EGRESSGATE_DATA: dir });
+  check('обычный check на маршруте без проверок выходит 0', plain.code === 0, 'код ' + plain.code);
+  check('строгий check --strict выходит 1', strict.code === 1, 'код ' + strict.code);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 9. новые маршруты: дом, память и обход не перебиваются сетью и сметами
+{
+  const home = router.decide('как устроен домашний роутер');
+  check('домашний роутер уходит в дом, а не в сеть', home.skill === 'domashnyaya-infrastruktura', home.skill);
+
+  const mem = router.decide('какое правило про кодировку');
+  check('вопрос про правило уходит в память', mem.skill === 'pamyatka', mem.skill);
+
+  const unblock = router.decide('обход блокировки ютуб');
+  check('обход блокировки уходит в свой навык', unblock.skill === 'obhod-blokirovok', unblock.skill);
+
+  const net = router.decide('проверь сеть и vpn');
+  check('сеть и vpn остаются в сетевом навыке', net.skill === 'set-i-routery', net.skill);
+
+  const est = router.decide('сделай смету по акту');
+  check('смета остаётся в сметном навыке', est.skill === 'smeta-po-aktu', est.skill);
+}
+
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
