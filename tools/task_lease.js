@@ -24,9 +24,32 @@ function load() {
     return Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : []);
   } catch (e) { return []; }
 }
+const { writeJsonAtomic } = require('./lib/atomic');
+const LOCK_DIR = path.join(DATA, 'tasks.lock.d');
+
+// запись атомарная (tmp + rename), иначе параллельный claim может прочитать
+// файл, который другой процесс ещё пишет
 function save(rows) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify({ tasks: rows }, null, 1), 'utf8');
+  writeJsonAtomic(FILE, { tasks: rows });
+}
+
+function sleepSync(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) {} }
+
+// одна критическая секция на всех: без неё два claim подряд читают одно
+// состояние и оба считают задачу свободной
+function locked(fn, waitMs) {
+  fs.mkdirSync(path.dirname(LOCK_DIR), { recursive: true });
+  const deadline = Date.now() + Number(waitMs || 10000);
+  let taken = false;
+  while (!taken) {
+    try { fs.mkdirSync(LOCK_DIR); taken = true; }
+    catch (e) {
+      if (Date.now() > deadline) return { ok: false, why: 'задача занята другим процессом' };
+      sleepSync(15);
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(LOCK_DIR); } catch (e) {} }
 }
 function now() { return Date.now(); }
 function iso(ms) { return new Date(ms).toISOString(); }
@@ -113,22 +136,26 @@ function reap() {
 if (require.main === module) {
   const cmd = process.argv[2];
   if (cmd === 'add') {
-    const r = add({ task_id: arg('--task-id'), route_id: arg('--route'), profile_id: arg('--profile'), text: arg('--text'), snapshot: arg('--snapshot'), capabilities: arg('--capabilities'), idem: arg('--idem') });
+    const r = locked(() => add({ task_id: arg('--task-id'), route_id: arg('--route'), profile_id: arg('--profile'), text: arg('--text'), snapshot: arg('--snapshot'), capabilities: arg('--capabilities'), idem: arg('--idem') }));
+    if (!r) { console.log('не удалось взять замок задач'); process.exit(1); }
     console.log(r.ok ? (r.existing ? 'уже есть: ' + r.task.task_id + ' (' + r.task.status + ')' : 'задача добавлена: ' + r.task.task_id) : r.why);
     process.exit(r.ok ? 0 : 2);
   }
   if (cmd === 'claim') {
-    const r = claim(process.argv[3], arg('--owner'), arg('--lease-ms'));
+    const r = locked(() => claim(process.argv[3], arg('--owner'), arg('--lease-ms')));
+    if (!r) { console.log('не удалось взять замок задач'); process.exit(1); }
     console.log(r.ok ? 'аренда: ' + r.task.task_id + ' · ' + r.task.lease_owner + ' до ' + r.task.lease_expires_at : r.why);
     process.exit(r.ok ? 0 : 1);
   }
   if (cmd === 'release' || cmd === 'done') {
-    const r = release(process.argv[3], arg('--owner'), cmd === 'done' ? 'done' : 'pending');
+    const r = locked(() => release(process.argv[3], arg('--owner'), cmd === 'done' ? 'done' : 'pending'));
+    if (!r) { console.log('не удалось взять замок задач'); process.exit(1); }
     console.log(r.ok ? 'задача ' + r.task.task_id + ' → ' + r.task.status : r.why);
     process.exit(r.ok ? 0 : 1);
   }
   if (cmd === 'reap') {
-    const n = reap();
+    const n = locked(() => reap());
+    if (n === null || n === undefined) { console.log('не удалось взять замок задач'); process.exit(1); }
     console.log('освобождено просроченных: ' + n);
     process.exit(0);
   }
