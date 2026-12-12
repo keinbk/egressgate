@@ -105,6 +105,17 @@ if (/\.docx$/i.test(file)) {
     console.log(JSON.stringify({ ok: false, why: 'разбор PDF недоступен: ' + String(e.message).slice(0, 120), source: 'none' }));
     process.exit(3);
   }
+  // скан без текстового слоя: пробуем OCR (tesseract на цехе), позиции из строк
+  let usedOcr = false;
+  if (String(text).replace(/\s+/g, '').length < 200) {
+    try {
+      const { spawnSync } = require('child_process');
+      const py = process.platform === 'win32' ? 'python' : 'python3';
+      const r = spawnSync(py, [path.join(__dirname, 'ocr_act.py'), file], { encoding: 'utf8', timeout: 300000 });
+      const ocr = JSON.parse(String(r.stdout || '').trim().split('\n').pop());
+      if (ocr && ocr.ok && ocr.text) { text = ocr.text; usedOcr = true; }
+    } catch (e) { /* OCR не вышел — остаёмся с тем, что есть */ }
+  }
   const parsed = parsePositions(text);
   result = { ok: parsed.positions.length > 0, text: parsed.text, positions: parsed.positions, source };
 }

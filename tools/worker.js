@@ -94,7 +94,7 @@ function handleShareOnly() {
     const done = run('share.js', ['done', shared.id, '--to', REPLY_BOX, '--result', resultPath]);
     console.log('вернул результат: ' + (done.code === 0 ? 'в ящик ' + REPLY_BOX : 'не удалось: ' + done.out.slice(0, 80)));
   } else {
-    const why = (parsed && (parsed.why || 'разбор не удался')) || 'разбор не удался';
+    const why = (parsed && (parsed.why || (parsed.text ? 'распознан, но позиций нет — таблица не разобрана' : 'разбор не удался'))) || 'разбор не удался';
     run('share.js', ['fail', shared.id, '--why', why]);
     console.log('разбор не удался: ' + String(why).slice(0, 120));
   }
@@ -139,7 +139,7 @@ function handleJob(job) {
     console.log('вернул результат: ' + (done.code === 0 ? 'в ящик ' + REPLY_BOX : 'не удалось: ' + done.out.slice(0, 80)));
     console.log('задание закрыто: ' + job.id + (closed.code === 0 ? '' : ' · ' + closed.out.slice(0, 80)));
   } else {
-    const why = (parsed && (parsed.why || 'разбор не удался')) || 'разбор не удался';
+    const why = (parsed && (parsed.why || (parsed.text ? 'распознан, но позиций нет — таблица не разобрана' : 'разбор не удался'))) || 'разбор не удался';
     run('anycast.js', ['job', 'fail', job.id, '--why', why]);
     run('share.js', ['fail', shared.id, '--why', why]);
     console.log('разбор не удался: ' + String(why).slice(0, 120));
