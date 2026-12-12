@@ -18,6 +18,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
+const atomic = require('./lib/atomic');
+const { splitCommand } = require('./lib/argv');
 const router = require('./router');
 const policy = require('./policy');
 
@@ -39,8 +41,7 @@ function loadState() {
   }
 }
 function saveState(s) {
-  fs.mkdirSync(path.dirname(STATE), { recursive: true });
-  fs.writeFileSync(STATE, JSON.stringify(s, null, 1), 'utf8');
+  atomic.writeJsonAtomic(STATE, s);
 }
 function routeFor(text) {
   // один источник маршрутов: tools/router.js (данные — data/routes.json)
@@ -140,8 +141,7 @@ function loadApprovals() {
 }
 
 function saveApprovals(list) {
-  fs.mkdirSync(path.dirname(APPROVALS), { recursive: true });
-  fs.writeFileSync(APPROVALS, JSON.stringify(list.slice(-200), null, 1), 'utf8');
+  atomic.writeJsonAtomic(APPROVALS, list.slice(-200));
 }
 
 function matchApproval(cmd) {
@@ -245,13 +245,18 @@ function certify(st, flow, target, ctxId) {
     // проверка — либо внешняя команда ("command:node tools/checks/x.js"),
     // либо файл tools/checks/<имя>.js, иначе считается ручной
     try {
-      let cmd = null;
+      // проверка — либо внешняя команда ("command:node tools/checks/x.js"),
+      // либо файл tools/checks/<имя>.js, иначе считается ручной.
+      // Запуск без шелла: команда делится на аргументы, путь к файлу — отдельный
+      // аргумент, а не кусок строки (shell: true позволял выполнить имя файла).
+      let argv = null;
       if (String(check).startsWith('command:')) {
-        cmd = String(check).slice(8);
+        argv = splitCommand(String(check).slice(8));
       } else if (fs.existsSync(path.join(__dirname, 'checks', check + '.js'))) {
-        cmd = 'node ' + path.join(__dirname, 'checks', check + '.js') + ' ' + JSON.stringify(target);
+        argv = [process.execPath, path.join(__dirname, 'checks', check + '.js'), String(target)];
       }
-      if (!cmd) {
+      if (argv && argv.length && argv[0] === 'node') argv[0] = process.execPath;
+      if (!argv || !argv.length) {
         // ручная проверка без подписанного waive — незавершённая, сертификат не выдаём
         const w = (flow.waivers || {})[check];
         if (w) {
@@ -266,7 +271,7 @@ function certify(st, flow, target, ctxId) {
         ok = false;
         continue;
       }
-      const out = execFileSync(cmd, { encoding: 'utf8', timeout: 120000, shell: true });
+      const out = execFileSync(argv[0], argv.slice(1), { encoding: 'utf8', timeout: 120000 });
       const good = !/\bFAIL\b|❌/i.test(out);
       checks.push({ check, pass: good, note: good ? 'ok' : 'failed' });
       ok = ok && good;
@@ -275,6 +280,11 @@ function certify(st, flow, target, ctxId) {
       ok = false;
     }
   }
+  // хеш — основа доказательства: файла нет или он не читается — сертификат не выдаём
+  const targetHash = sha256(target);
+  if (!targetHash) {
+    return { refused: 'файл не читается: ' + path.basename(String(target || '')) + ' — проверять нечего' };
+  }
 
   const cert = {
     id,
@@ -282,7 +292,7 @@ function certify(st, flow, target, ctxId) {
     // наружу (в сертификат) уходит только имя файла: абсолютный путь — это
     // информация о нашей машине, ей не место в доказательстве для клиента
     file: path.basename(target),
-    hash: sha256(target),
+    hash: targetHash,
     date,
     created: new Date().toISOString(),
     ttl_hours: CERT_TTL_HOURS,

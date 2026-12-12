@@ -9,11 +9,15 @@
 //
 // Дедупликация: одинаковое событие (тот же topic + тот же payload) второй раз не публикуется.
 // Подписчик — команда, которой событие отдаётся через переменную окружения BUS_EVENT.
+// Команда подписчика разбирается на аргументы и запускается без шелла (tools/lib/argv.js):
+// текст события и пути не могут превратиться в команду.
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execSync, execFileSync, spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
+const atomic = require('./lib/atomic');
+const { splitCommand } = require('./lib/argv');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -42,8 +46,7 @@ function subs() {
 }
 
 function saveSubs(s) {
-  fs.mkdirSync(path.dirname(SUBS), { recursive: true });
-  fs.writeFileSync(SUBS, JSON.stringify(s, null, 1), 'utf8');
+  atomic.writeJsonAtomic(SUBS, s);
 }
 
 function sent() {
@@ -70,8 +73,7 @@ function failedTable() {
 
 function saveFailed(t) {
   try {
-    fs.mkdirSync(path.dirname(FAILED), { recursive: true });
-    fs.writeFileSync(FAILED, JSON.stringify(t, null, 1), 'utf8');
+    atomic.writeJsonAtomic(FAILED, t);
   } catch (e) {}
 }
 
@@ -93,12 +95,15 @@ function clearFailed(evId, consumer) {
 }
 
 // Подписчик — отдельный процесс: свой таймаут, падение одного не держит остальных.
+// Команда не идёт в шелл: разбираем на аргументы и запускаем напрямую.
 function deliverOne(ev, x) {
   return new Promise((resolve) => {
     let err = '';
     let done = false;
-    const ch = spawn(x.cmd, {
-      shell: true, cwd: ROOT,
+    const argv = splitCommand(x.cmd);
+    if (!argv.length) { resolve({ ok: false, error: 'пустая команда подписчика' }); return; }
+    const ch = spawn(argv[0], argv.slice(1), {
+      shell: false, cwd: ROOT,
       env: { ...process.env, BUS_EVENT: JSON.stringify(ev) },
     });
     const timer = setTimeout(() => {
@@ -123,23 +128,40 @@ function deliverOne(ev, x) {
   });
 }
 
+// Подтверждение владельца — та же логика, что в шлюзе (firewall.js matchApproval):
+// точное совпадение, «*» только в конце записи, одноразовость и срок.
+// Подстрока здесь опасна: «rm -rf /tmp/x» не должно покрывать «rm -rf /tmp/x /etc».
+function approvalMatches(a, action) {
+  const approved = String(a.cmd || '');
+  if (approved === action) return true;
+  if (approved.endsWith('*')) return action.startsWith(approved.slice(0, -1));
+  return false;
+}
+
+function approvals() {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA, 'approvals.json'), 'utf8')); } catch (e) { return []; }
+}
+
 function approved(action) {
   try {
-    const list = JSON.parse(fs.readFileSync(path.join(DATA, 'approvals.json'), 'utf8'));
+    const list = approvals();
     const now = Date.now();
-    return list.find((a) => !a.used && now - (a.ts || 0) < 15 * 60000 &&
-      (a.cmd === action || action.includes(a.cmd) || a.cmd.includes(action)));
+    return list.find((a) => !a.used
+      && now - (a.ts || (a.at ? Date.parse(a.at) : 0)) < 15 * 60000
+      && approvalMatches(a, action)) || null;
   } catch (e) {
     return null;
   }
 }
 
-function consumeApproval(action) {
+// Гасим именно найденную запись, а не любую похожую
+function consumeApproval(rec) {
   try {
+    if (!rec) return;
     const file = path.join(DATA, 'approvals.json');
-    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const i = list.findIndex((a) => a.cmd === action || action.includes(a.cmd) || a.cmd.includes(action));
-    if (i >= 0) { list[i].used = true; fs.writeFileSync(file, JSON.stringify(list, null, 1), 'utf8'); }
+    const list = approvals();
+    const i = list.findIndex((a) => a.cmd === rec.cmd && (a.ts || a.at) === (rec.ts || rec.at) && !a.used);
+    if (i >= 0) { list[i].used = true; atomic.writeJsonAtomic(file, list); }
   } catch (e) {}
 }
 
@@ -184,7 +206,7 @@ async function deliverAll(dry) {
   }
   const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, () => worker());
   await Promise.all(workers);
-  fs.writeFileSync(SENT, JSON.stringify(delivered, null, 1), 'utf8');
+  atomic.writeJsonAtomic(SENT, delivered);
   return { ran, failed, skipped, dry: false };
 }
 
@@ -328,9 +350,10 @@ async function main() {
       console.log('нужно: broadcast "сообщение"');
       return 2;
     }
-    // предохранитель 1: подтверждение владельца
+    // предохранитель 1: подтверждение владельца, точное на этот текст
+    // (или запись «broadcast *» с явной звёздочкой, если владелец разрешил класс)
     const action = 'broadcast ' + text;
-    const ap = approved(action) || approved('broadcast');
+    const ap = approved(action) || approved('broadcast*');
     if (!ap) {
       console.log('✋ broadcast требует подтверждения владельца:');
       console.log('   firewall.js approve "broadcast ' + text.slice(0, 40) + '" --comment "что сказал владелец"');
@@ -343,7 +366,7 @@ async function main() {
       console.log('лимит broadcast исчерпан (5 в час) — это защита от шторма');
       return 6;
     }
-    consumeApproval(action);
+    consumeApproval(ap);
     const list = subs()['объявление'] || [];
     if (!list.length) {
       console.log('нет подписчиков на «объявление» — рассылать некому');

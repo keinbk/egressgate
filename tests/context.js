@@ -49,9 +49,9 @@ write('rules.json', [
 ]);
 write('rule_leases.json', {
   'R-001': { mask: 32, permanent: true, tag: 'estimates', issued: now, last_used: now, expires: null },
-  'R-002': { mask: 24, tag: 'estimates', issued: now, last_used: now, expires: later },
+  'R-002': { mask: 24, tag: 'estimates', issued: '2026-01-01T00:00:00Z', last_used: '2026-01-01T00:00:00Z', expires: later },
   'R-003': { mask: 16, tag: 'estimates', issued: now, last_used: now, expires: later },
-  'R-004': { mask: 8, tag: 'estimates', issued: now, last_used: now, expires: '2020-01-01T00:00:00Z' },
+  'R-004': { mask: 8, tag: 'estimates', issued: now, last_used: '2026-01-01T00:00:00Z', expires: '2020-01-01T00:00:00Z' },
 });
 write('knowledge.json', [
   // источник пустой: файла нет, проверять хеш нечего (внешний прайс)
@@ -68,6 +68,15 @@ check('в контексте есть правила по теме', /R-001/.tes
 check('отменённое правило не попало', !/R-005 · уровень/.test(asm.out), 'R-005 исключено');
 check('правило с истёкшей арендой не попало', !/R-004 · уровень/.test(asm.out), 'R-004 исключено');
 check('знание с истёкшим сроком не попало', !/Старый прайс 2024/.test(asm.out), 'K-002 исключено');
+
+// правило, попавшее в снимок, отмечается как использованное (иначе «простой» — враньё)
+{
+  const ls = JSON.parse(fs.readFileSync(path.join(DATA, 'rule_leases.json'), 'utf8'));
+  const fresh = (Date.now() - Date.parse(ls['R-002'].last_used)) < 5000;
+  check('правило из снимка отмечено как использованное', fresh, 'R-002 last_used ' + ls['R-002'].last_used);
+  check('правило вне снимка отметку не получило', Date.parse(ls['R-004'].last_used) < Date.now() - 1000, 'R-004 не тронуто');
+  check('сборка сказала об отметке', /использование отмечено/.test(asm.out), 'видно в выводе');
+}
 check('непроверенное знание не попало', !/Черновик норм расхода/.test(asm.out), 'K-003 исключено');
 check('проверенное знание попало с версией', /Прайс поставщика.*версия 3/.test(asm.out), 'K-001 v3');
 

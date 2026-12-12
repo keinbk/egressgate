@@ -1,4 +1,4 @@
-// Аренда правил: правило живёт 72 часа, продление — только после проверки.
+// Аренда правил: срок вместо «мы это помним».
 //
 //   node tools/rule_leases.js init                 завести аренды по реестру правил
 //   node tools/rule_leases.js report               что истекает и что на разбор
@@ -8,15 +8,16 @@
 //   node tools/rule_leases.js add "<текст>" --mask 16 --tag estimates
 //
 // Логика:
-//   /32  бессрочное — не истекает никогда, продление не требуется
-//   живое (использовалось за неделю) — 72 часа
-//   редкое — 72 + 24 за каждую неделю простоя, максимум 720 часов
-//   простой 1000+ часов — в раздел «на разбор»: нужно ли правило вообще
+//   /32        бессрочное — не истекает никогда
+//   важное     длинная аренда: 720 / 336 / 168 ч по приоритету (P1 / P2 / P3)
+//   простой 1000+ часов — короткая аренда 72 ч и строка «на разбор»: нужно ли правило
+//   использование правило отмечает само: context.js при сборке снимка зовёт touchUsed
 //
 // Истечение НИЧЕГО не удаляет: правило попадает в отчёт, решение принимает человек.
 
 const fs = require('fs');
 const path = require('path');
+const atomic = require('./lib/atomic');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных переопределяется EGRESSGATE_DATA: тесты не трогают рабочий data/
@@ -27,8 +28,6 @@ const LEASES = path.join(DATA, 'rule_leases.json');
 const REPORT = process.env.EGRESSGATE_DATA ? path.join(String(process.env.EGRESSGATE_DATA), 'RULES_TTL.md') : path.join(ROOT, 'RULES_TTL.md');
 
 const LEASE_MIN_H = 72;
-const LEASE_STEP_H = 24;
-const LEASE_MAX_H = 720;
 const IDLE_REVIEW_H = 1000;
 
 // Приоритет по меткам (labels.js): 1 — срочно, 2 — деньги/гарантия, 3 — обычное.
@@ -70,8 +69,21 @@ function loadLeases() {
 }
 
 function saveLeases(obj) {
-  fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(LEASES, JSON.stringify(obj, null, 1), 'utf8');
+  atomic.writeJsonAtomic(LEASES, obj);
+}
+
+// Отметка «правило реально использовалось»: context.js зовёт её, когда правило
+// попало в снимок контекста. Без этого «простой» означал бы «никто не продлевал
+// руками», а не «правило не понадобилось».
+function touchUsed(ids) {
+  const leases = loadLeases();
+  const at = new Date().toISOString();
+  let n = 0;
+  for (const id of ids || []) {
+    if (leases[id]) { leases[id].last_used = at; n += 1; }
+  }
+  if (n) saveLeases(leases);
+  return n;
 }
 
 function hours(n, unit) {
@@ -317,8 +329,11 @@ function cmdRenew() {
 
 const cmd = (process.argv[2] || 'report').toLowerCase();
 const map = { add: cmdAdd, init: cmdInit, report: cmdReport, auto: cmdAuto, check: cmdCheck, renew: cmdRenew };
-if (!map[cmd]) {
-  console.log('команды: add | init | report | auto | check <id> | renew <id>');
-  process.exit(2);
+module.exports = { loadLeases, saveLeases, touchUsed, leaseHours, idleHours, health, priorityOf };
+if (require.main === module) {
+  if (!map[cmd]) {
+    console.log('команды: add | init | report | auto | check <id> | renew <id>');
+    process.exit(2);
+  }
+  process.exit(map[cmd]());
 }
-process.exit(map[cmd]());
