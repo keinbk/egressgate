@@ -333,10 +333,12 @@ function cmdList() {
 
 module.exports = { classify, findRoute, collectRules, collectKnowledge, resolveConflicts, level };
 
-const cmd = (process.argv[2] || '').toLowerCase();
-let code = 2;
-if (cmd === 'assemble') code = cmdAssemble();
-else if (cmd === 'show') code = cmdShow();
-else if (cmd === 'list') code = cmdList();
-else console.log('команды: assemble "<задача>" | show [id] | list');
-process.exit(code);
+if (require.main === module) {
+  const cmd = (process.argv[2] || '').toLowerCase();
+  let code = 2;
+  if (cmd === 'assemble') code = cmdAssemble();
+  else if (cmd === 'show') code = cmdShow();
+  else if (cmd === 'list') code = cmdList();
+  else console.log('команды: assemble "<задача>" | show [id] | list');
+  process.exit(code);
+}
