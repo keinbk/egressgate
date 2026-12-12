@@ -105,7 +105,7 @@ const codes = (list) => (list || []).map((p) => p.code);
 // 6. свой маршрут приоритетнее встроенного, и это видно в объяснении
 {
   const dir = tmpData([{ id: 'my-mail', pattern: 'смет', skill: 'my-skill', stream: 'tcp', checks: [] }]);
-  const r = run(['-e', `process.env.EGRESSGATE_DATA=${JSON.stringify(dir)}; const r=require('./tools/router.js'); console.log(JSON.stringify(r.explain('проверь смету по акту')));`]);
+  const r = run(['-e', `process.env.EGRESSGATE_DATA=${JSON.stringify(dir)}; const r=require('./tools/router.js'); console.log(JSON.stringify(r.explain('проверь монтаж по смете')));`]);
   let e = {};
   try { e = JSON.parse(r.out.split('\n').pop()); } catch (err) {}
   check('свой маршрут побеждает', e.chosen === 'my-mail', e.chosen || 'пусто');

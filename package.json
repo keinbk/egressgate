@@ -1,6 +1,6 @@
 {
   "name": "egressgate",
-  "version": "0.50.0",
+  "version": "0.51.0",
   "description": "EgressGate: addressable routing and release gate for AI agents. Addresses and ARP registry for rules/skills/knowledge, raw/mangle routing, context snapshots, token savings, certificate-bound release",
   "license": "MIT",
   "private": false,
@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node tests/smoke.js && node tests/ports.js && node tests/registry.js && node tests/signing.js && node tests/identity.js && node tests/seal.js && node tests/mcp.js && node tests/security.js && node tests/integrations.js && node tests/approvals.js && node tests/roles.js && node tests/control.js && node tests/setup.js && node tests/sign.js && node tests/launch.js && node tests/tls.js && node tests/fuzz.js && node tests/formats.js && node tests/addressing.js && node tests/token_report.js && node tests/arp.js && node tests/role_packs.js && node tests/task_lease.js && node tests/dispatch.js && node tests/failures.js && node tests/mode_b.js && node tests/privacy.js && node tests/memory.js && node tests/context.js && node tests/labels.js && node tests/router.js && node tests/policy.js && node tests/journal.js && node tests/guarantees.js && node tests/rule_leases.js && node tests/docs_check.js && node tests/anycast_queue.js && node tests/bus.js && node tests/route_hygiene.js && node tests/anycast.js && node tests/walkthrough.js",
+    "test": "node tests/smoke.js && node tests/ports.js && node tests/registry.js && node tests/signing.js && node tests/identity.js && node tests/seal.js && node tests/mcp.js && node tests/security.js && node tests/integrations.js && node tests/approvals.js && node tests/roles.js && node tests/control.js && node tests/setup.js && node tests/sign.js && node tests/launch.js && node tests/tls.js && node tests/fuzz.js && node tests/formats.js && node tests/addressing.js && node tests/token_report.js && node tests/arp.js && node tests/role_packs.js && node tests/task_lease.js && node tests/dispatch.js && node tests/failures.js && node tests/mode_b.js && node tests/sandbox.js && node tests/privacy.js && node tests/memory.js && node tests/context.js && node tests/labels.js && node tests/router.js && node tests/policy.js && node tests/journal.js && node tests/guarantees.js && node tests/rule_leases.js && node tests/docs_check.js && node tests/anycast_queue.js && node tests/bus.js && node tests/route_hygiene.js && node tests/anycast.js && node tests/walkthrough.js",
     "audit": "node tools/audit_danger.js",
     "bump": "node tools/bump.js",
     "demo": "node tools/demo.js",

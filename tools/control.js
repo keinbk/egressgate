@@ -2,7 +2,7 @@
 //
 //   node tools/control.js status        жив ли сервис, какой режим
 //   node tools/control.js lease <id>    получить аренду (нужен приватный ключ <id>.key)
-//   node tools/control.js rules         забрать подписанный набор правил
+//   node tools/control.js rules [<id>]  забрать подписанный набор правил (с id — пакет профиля)
 //   node tools/control.js mode          online | local-only | standalone
 //   node tools/control.js url http://192.168.1.10:8099   записать адрес сервиса
 //
@@ -21,7 +21,8 @@ const crypto = require('crypto');
 const signing = require('./lib/signing');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных переопределяется: у каждого агента он свой
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const DIR = path.join(DATA, 'identities');
 const CONFIG = path.join(DATA, 'control.json');
 const LEASE = path.join(DATA, 'lease.json');
@@ -142,16 +143,30 @@ async function lease(id) {
 
   fs.mkdirSync(DATA, { recursive: true });
   fs.writeFileSync(LEASE, JSON.stringify(d.lease, null, 1), 'utf8');
+
+  // удостоверение: сервис отдаёт его владельцу ключа, чтобы «показать» и «подписать»
+  // работали на машине сотрудника. В нём только публичные данные, но подпись системы.
+  if (d.identity && d.identity.id === id) {
+    const copy = { ...d.identity };
+    const idSig = copy.signature;
+    delete copy.signature;
+    if (signing.verify(copy, idSig)) {
+      fs.mkdirSync(DIR, { recursive: true });
+      fs.writeFileSync(path.join(DIR, id + '.json'), JSON.stringify(d.identity, null, 1), 'utf8');
+    }
+  }
   return { ok: true, lease: d.lease };
 }
 
-async function rules() {
+async function rules(id) {
   const base = baseUrl();
   if (!base) return { ok: false, error: 'адрес сервиса не задан' };
   if (!(await health(1500)).ok) return { ok: false, error: 'сервис недоступен' };
-  const r = await fetch(base + '/api/rules');
+  // с id сервис отдаёт пакет профиля роли: права, правила, коэффициенты, поставщики
+  const me = String(id || '').trim();
+  const r = await fetch(base + '/api/rules' + (me ? '?id=' + encodeURIComponent(me) : ''));
   const d = await r.json();
-  if (!d.ok) return { ok: false, error: d.error || 'правил нет' };
+  if (!d.ok) return { ok: false, error: d.error || (d.why || 'правил нет') };
   const b = { ...d.bundle };
   const sig = b.signature;
   delete b.signature;
@@ -234,9 +249,20 @@ async function main() {
   }
 
   if (cmd === 'rules') {
-    const r = await rules();
+    const id = process.argv[3] || currentId();
+    const r = await rules(id);
     if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
-    console.log('правил в наборе: ' + (r.bundle.rules || []).length + ' · до ' + String(r.bundle.expires).slice(0, 10));
+    const b = r.bundle;
+    console.log('правил в наборе: ' + (b.rules || []).length + ' · до ' + String(b.expires).slice(0, 10));
+    if (b.role) {
+      console.log('профиль: ' + b.role + ' v' + b.profile_version + ' · хеш ' + b.profile_hash
+        + ' · коэффициентов ' + (b.coefficients || []).length
+        + ' · поставщиков ' + (b.suppliers || []).length
+        + ' · интеграций ' + (b.integrations || []).length);
+      console.log('  права:      ' + ((b.rights || []).join(', ') || '—'));
+      console.log('  маршруты:   ' + ((b.routes || []).join(', ') || '—'));
+      console.log('  проверки:   ' + ((b.checks || []).join(', ') || '—'));
+    }
     console.log('подпись проверена, сохранил в data/rules.bundle.json');
     return 0;
   }
