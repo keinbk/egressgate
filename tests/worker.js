@@ -67,6 +67,13 @@ if (canPdf) {
   check('задание не висит в очереди', jobs.some((j) => j.kind === 'act_parse' && j.failed === true), 'заданий ' + jobs.length);
 }
 
+// режим --share-only: ящик сам служит очередью (так работает ASUS с шары)
+run('share.js', ['put', '--to', 'asus', '--kind', 'act', '--file', act, '--from', 'est']);
+const solo = run('worker.js', ['--share-only', '--id', 'asus-2', '--box', 'asus', '--once']);
+check('share-only: файл взят из ящика', /взял файл из ящика:/.test(solo.out), (solo.out.split('\n').find((l) => /взял файл/.test(l)) || '').slice(0, 60));
+if (canPdf) check('share-only: результат в ящике заказчика', /вернул результат: в ящик est/.test(solo.out), (solo.out.split('\n').find((l) => /вернул результат/.test(l)) || '').slice(0, 60));
+else check('share-only: честная неудача', /разбор не удался/.test(solo.out), (solo.out.split('\n').find((l) => /разбор не удался/.test(l)) || '').slice(0, 60));
+
 fs.rmSync(TMP, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
