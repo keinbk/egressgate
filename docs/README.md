@@ -5,6 +5,7 @@ jump straight to the one you need if you are not.
 
 | Document | Question it answers | Read time |
 |---|---|---|
+| [index.md](index.md) | Landing page for the published docs site (GitHub Pages) | ~1 min |
 | [architecture.md](architecture.md) | What are the parts, and why is the gate built this way? | ~10 min |
 | [CHANNELS.md](CHANNELS.md) | What leaves the machine, through which channel, with what proof? | ~15 min |
 | [ROUTING.md](ROUTING.md) | Which destination wins: task classes, routing table, collisions | ~30 min |
