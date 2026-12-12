@@ -55,6 +55,8 @@ if (canPdf) {
   check('договор = себестоимость × 1,4', Math.abs(est.totals.contract - est.totals.cost * 1.4) < 0.01, est.totals.cost + ' → ' + est.totals.contract);
   const kp = JSON.parse(fs.readFileSync(path.join(out, 'КП заказчику.json'), 'utf8'));
   check('в КП нет наших цифр', kp.totals.cost === undefined && kp.positions.every((p) => p.cost === undefined), 'чисто');
+  const internal = JSON.parse(fs.readFileSync(path.join(out, 'Внутренняя смета.json'), 'utf8'));
+  check('внутренняя = розница − 10 %', Math.abs(internal.totals.cost - internal.totals.list_cost * 0.9) < 0.02, internal.totals.list_cost + ' → ' + internal.totals.cost);
   check('пакет лежит в ящике владельца', /пакет в ящике owner:/.test(r.out), 'owner');
 } else {
   check('без PyMuPDF сценарий честно останавливается на разборе', /разбор|разбор не удался|локальный разбор/.test(r.out), (r.out.split('\n').slice(-1)[0] || '').slice(0, 60));
