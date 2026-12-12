@@ -122,19 +122,21 @@ function decide(text) {
   return build(t, cls, null, own.length > 0);
 }
 
-// самый длинный шаблон; при равенстве решает id — ответ не зависит от порядка в файле
+// самый длинный шаблон; при равенстве решает порядок в таблице — как в рабочей системе
 function pick(t, pool) {
   let best = null;
-  for (const r of pool) {
+  let bestIdx = -1;
+  pool.forEach((r, idx) => {
     let m;
-    try { m = new RegExp(r.pattern, 'i').exec(t); } catch (e) { continue; }
-    if (!m) continue;
+    try { m = new RegExp(r.pattern, 'i').exec(t); } catch (e) { return; }
+    if (!m) return;
     // специфичность — сколько текста захватил шаблон: «пробная задача» точнее, чем «задач»
     const hit = { route: r, score: m[0].length };
-    if (!best || hit.score > best.score || (hit.score === best.score && r.id < best.route.id)) {
+    if (!best || hit.score > best.score || (hit.score === best.score && idx < bestIdx)) {
       best = hit;
+      bestIdx = idx;
     }
-  }
+  });
   return best ? best.route : null;
 }
 
@@ -228,14 +230,14 @@ function validate(list) {
     compiled.push({ id, re });
   }
 
-  // одинаково точные претенденты на один текст: выбор решит id, а не смысл
+  // одинаково точные претенденты на один текст: выбор решит порядок в таблице
   for (const probe of PROBES) {
     const hits = compiled.map((c) => ({ id: c.id, score: span(c.re, probe) })).filter((h) => h.score >= 0);
     if (!hits.length) continue;
     const top = Math.max(...hits.map((h) => h.score));
     const winners = hits.filter((h) => h.score === top);
     if (winners.length > 1) {
-      warnings.push({ code: 'tie', id: winners.map((w) => w.id).join(' / '), message: 'на «' + probe + '» одинаковая специфичность (' + top + ' симв) — решит id' });
+      warnings.push({ code: 'tie', id: winners.map((w) => w.id).join(' / '), message: 'на «' + probe + '» одинаковая специфичность (' + top + ' симв) — решит порядок в таблице' });
     }
   }
 
