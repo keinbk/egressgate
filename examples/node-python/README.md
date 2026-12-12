@@ -68,5 +68,12 @@ node tools/firewall.js certify <id> /tmp/hub/result.json \
      --producer py-prices-1 --lease T1 --gen 1 --input <запрос>
 ```
 
-Это не SDK: узел зовёт те же CLI, что и остальные. SDK на Python и JavaScript
-появится, когда контракт узла будет зафиксирован в `docs/NODE-CONTRACT.md`.
+## Через SDK, а не через CLI напрямую
+
+Узел использует [Python SDK](../../sdk/python/egressgate_node.py): `Node.assigned`
+проверяет аренду и её поколение, `Box.take/done` — ящики, `Result` — конверт v1,
+`Refused` — код отказа вместо «что-то пошло не так». Протокол при этом не спрятан:
+под капотом те же CLI, что и у остальных.
+
+Контракт целиком — [docs/NODE-CONTRACT.md](../../docs/NODE-CONTRACT.md).
+SDK проверяется отдельно: `python sdk/python/test_node.py` (10 проверок).

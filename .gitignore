@@ -14,3 +14,7 @@ data_backup/
 {}
 *.tmp
 tmp/
+
+# python
+__pycache__/
+*.pyc

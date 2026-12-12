@@ -39,11 +39,28 @@
   доказывается живой арендой. Порядок: узел исполняет, релиз выпускает, `done --gen`
   закрывает аренду после `send`. Записано в `docs/architecture.md` и README примера.
 
+### Добавлено (контракт узла и Python SDK)
+
+- `docs/NODE-CONTRACT.md` — контракт узла версии 1: identity, capabilities, contract,
+  lease, result, attestation; обязательный порядок «узел исполняет — релиз выпускает»;
+  коды отказов; честный список того, чего контракт не даёт (exactly-once, обнаружение,
+  выбор узла по загрузке).
+- `sdk/python/egressgate_node.py` — тонкая обёртка над CLI без зависимостей:
+  `Node` (register, heartbeat, assigned, claim, close), `Box` (take, put, done, fail),
+  `Gate` (open, certify, send, pending), `Result` (конверт v1), `Refused` (код проекта
+  вместо «что-то пошло не так»), `utf8_stdout()` для Windows-консоли.
+- `sdk/python/test_node.py` — 10 проверок SDK без хаба: конверт, хеш входа, коды
+  отказов, разбор ручных проверок.
+- `examples/node-python/price_node.py` переписан на SDK: поведение то же, протокол
+  теперь один и тот же у примера и у SDK.
+
 ### Проверки
 
 - `npm test`: 50 наборов, 641 проверка, зелёный (код 0).
 - `node examples/node-python/run_experiment.js`: 19 из 19 (в `npm test` не входит —
   нужен Python).
+- `python sdk/python/test_node.py`: 10 из 10.
+- `node tools/docs_check.js`: 23 документа, 50 инструментов, 0 проблем.
 
 ## [0.77.1] — 2026-12-13
 
