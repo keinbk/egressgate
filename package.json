@@ -1,7 +1,7 @@
 {
   "name": "egressgate",
   "version": "0.43.0",
-  "description": "Control what an AI agent is allowed to release: certificates, quarantine, approvals, audit log",
+  "description": "EgressGate: addressable routing and release gate for AI agents. Addresses for rules/skills/knowledge, raw/mangle routing, context snapshots, certificate-bound release",
   "license": "MIT",
   "private": false,
   "engines": {
@@ -35,6 +35,14 @@
     "certificate",
     "mcp",
     "multi-agent",
-    "anycast"
+    "anycast",
+    "routing",
+    "address-space",
+    "context-engineering",
+    "token-economy",
+    "memory",
+    "dhcp-like",
+    "mangle",
+    "prefilter"
   ]
 }
