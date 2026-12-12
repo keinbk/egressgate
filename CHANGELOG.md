@@ -5,7 +5,13 @@
 
 ## [Unreleased]
 
-Ничего пока.
+### Исправлено (равенство маршрутов)
+
+- При одинаковой длине совпадения двух маршрутов побеждает тот, что раньше в таблице
+  (`data/routes.json` / `BUILTIN`), а не алфавитный порядок id. Так порядок в таблице
+  снова означает приоритет — как в рабочей системе. Специфичность (самое длинное
+  совпадение) остаётся главным правилом.
+
 
 ## [0.43.0] — 2026-12-11
 
@@ -1092,7 +1098,8 @@ pm test
 [0.42.2]: https://github.com/keinbk/egressgate/releases/tag/v0.42.2
 [0.43.0]: https://github.com/keinbk/egressgate/releases/tag/v0.43.0
 [0.44.0]: https://github.com/keinbk/egressgate/releases/tag/v0.44.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.44.0...HEAD
+[0.43.1]: https://github.com/keinbk/egressgate/releases/tag/v0.43.1
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.43.1...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
