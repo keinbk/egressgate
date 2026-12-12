@@ -18,6 +18,7 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = __dirname;
+const shareRows = require('./share.js').rows;
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 
 function arg(name, def) {
@@ -25,10 +26,10 @@ function arg(name, def) {
   return i >= 0 ? process.argv[i + 1] : def;
 }
 function flag(name) { return process.argv.includes(name); }
-function run(tool, args, timeout) {
+function run(tool, args, timeout, env) {
   try {
     const out = execFileSync(process.execPath, [path.join(TOOLS, tool)].concat(args), {
-      cwd: ROOT, encoding: 'utf8', timeout: timeout || 120000, env: process.env,
+      cwd: ROOT, encoding: 'utf8', timeout: timeout || 120000, env: env || process.env,
     });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
@@ -47,6 +48,7 @@ const actFile = process.argv[2] && !process.argv[2].startsWith('--') ? process.a
 const TO_BOX = String(arg('--to', 'owner'));
 const OUT = String(arg('--out', path.join('tmp', 'пакет')));
 const LOCAL_WORKER = flag('--local-worker');
+const GATE = flag('--gate');
 const WORKER = String(arg('--worker', 'est-scenario'));
 
 if (!actFile) { console.log('нужно: run_act.js "<акт.pdf>" [--to owner] [--out tmp/пакет]'); process.exit(2); }
@@ -90,11 +92,21 @@ function priceFor(name) {
     if (!/вернул результат/.test(w.out)) { console.log('локальный разбор не удался: ' + w.out.split('\n').slice(-2).join(' | ')); process.exit(3); }
   }
   let result = null;
-  for (let i = 0; i < 60 && !result; i += 1) {
+  let failed = null;
+  for (let i = 0; i < 60 && !result && !failed; i += 1) {
     await sleep(1000);
+    // сначала смотрим, не пометил ли цех файл неудачным: молча ждать 60 с нельзя,
+    // причина провала должна дойти до сметчика (правило «честный отказ»)
+    const rec = shareRows().slice().reverse().find((r) => r.status === 'failed' && r.name === estFile.name);
+    if (rec) { failed = rec; break; }
     const t = run('share.js', ['take', '--box', 'est', '--worker', WORKER]);
     const f = lastJson(t.out);
     if (f && /act_result/.test(String(f.kind || ''))) result = f;
+  }
+  if (failed) {
+    console.log('цех отказал: ' + (failed.error || 'разбор не удался'));
+    console.log('причина: документ не разобрался (' + estFile.name + ') — цех пометил файл неудачным');
+    process.exit(6);
   }
   if (!result) { console.log('разбор не пришёл за 60 с'); process.exit(4); }
   const parsed = JSON.parse(fs.readFileSync(path.isAbsolute(result.path) ? result.path : path.join(ROOT, result.path), 'utf8'));
@@ -178,6 +190,29 @@ function priceFor(name) {
   fs.writeFileSync(files.internal, JSON.stringify(internal, null, 1), 'utf8');
   fs.writeFileSync(files.kp, JSON.stringify(kp, null, 1), 'utf8');
   fs.writeFileSync(path.join(OUT, 'akt.txt'), (parsed.text || '') + '\n', 'utf8');
+
+  // 3.5) шлюз: сертификат на смету и подпись сметчика ДО того, как пакет ляжет
+  // владельцу. Без --gate пакет собирается, но помечается «без сертификата».
+  if (GATE) {
+    const HUB = String(arg('--hub', process.env.EGRESSGATE_DATA || ''));
+    const AGENT = String(arg('--agent', HUB));
+    const AS = String(arg('--as', ''));
+    if (!HUB || !AGENT || !AS) { console.log('--gate требует --hub, --agent и --as <id сметчика>'); process.exit(2); }
+    const hubEnv = { ...process.env, EGRESSGATE_DATA: HUB };
+    const agentEnv = { ...process.env, EGRESSGATE_DATA: AGENT };
+    const open = run('firewall.js', ['open', 'Смета по акту'], 60000, hubEnv);
+    const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+    if (!flow) { console.log('шлюз не открыл поток: ' + open.out.split('\n')[0]); process.exit(7); }
+    const ctx = run('context.js', ['assemble', 'Смета по акту'], 120000, hubEnv);
+    const ctxId = (ctx.out.match(/ctx-[\w-]+/) || [])[0] || '';
+    const cert = run('firewall.js', ['certify', flow, files.smeta].concat(ctxId ? ['--context', ctxId] : []), 120000, hubEnv);
+    if (cert.code !== 0) { console.log('шлюз отказал в сертификате: ' + cert.out.split('\n').filter(Boolean).slice(-2).join(' | ')); process.exit(4); }
+    const signed = run('sign.js', ['sign', files.smeta, '--as', AS], 60000, agentEnv);
+    if (signed.code !== 0) { console.log('подпись сметчика не прошла: ' + signed.out.split('\n').filter(Boolean).slice(-2).join(' | ')); process.exit(10); }
+    console.log('шлюз: поток ' + flow + ' · сертификат ' + cert.out.split('\n')[0].slice(0, 60) + ' · подпись ' + AS);
+  } else {
+    console.log('ВНИМАНИЕ: пакет без сертификата и подписи (--gate не указан) — наружу не выпускать');
+  }
 
   // 4) проверки теми же инструментами, что и шлюз
   const checkS = run('checks/smeta_check.js', [files.smeta]);

@@ -170,6 +170,15 @@ function cmdFail() {
   const rec = rows().slice().reverse().find((r) => r.id === id);
   if (!rec) { console.log('нет записи ' + id); return 1; }
   append({ ...rec, status: 'failed', error: String(why).slice(0, 200), failed_at: now() });
+  // файл из работы убираем в архив неудач: в work/ он висел бы навсегда
+  const src = path.join(SHARE, 'work', rec.box, rec.worker || '', rec.name);
+  const day = new Date().toISOString().slice(0, 10);
+  const dir = path.join(SHARE, 'done', day, 'failed');
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.existsSync(src)) {
+    try { fs.renameSync(src, path.join(dir, rec.name)); console.log('файл убран в done/' + day + '/failed'); }
+    catch (e) { console.log('файл не убрался: ' + String(e.message).slice(0, 80)); }
+  }
   console.log('помечено: ' + id + ' · ' + why);
   return 0;
 }
