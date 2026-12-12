@@ -1,6 +1,6 @@
 {
   "name": "egressgate",
-  "version": "0.43.1",
+  "version": "0.43.2",
   "description": "EgressGate: addressable routing and release gate for AI agents. Addresses for rules/skills/knowledge, raw/mangle routing, context snapshots, certificate-bound release",
   "license": "MIT",
   "private": false,
