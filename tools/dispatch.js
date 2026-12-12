@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const lease = require('./task_lease');
+const profileRoute = require('./profile_route');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
@@ -68,6 +69,14 @@ function dispatch(taskId, leaseMs) {
   const task = tasks.find((t) => t.task_id === taskId);
   if (!task) return { ok: false, why: 'нет задачи ' + taskId };
   if (task.status === 'done') return { ok: false, why: 'задача уже выполнена' };
+  // режим B: маршрут выбирает профиль до диспетчера; подмена специализации запрещена
+  if (task.task_text) {
+    const r = profileRoute.resolve(task.task_text);
+    if (!r) return { ok: false, why: 'маршрут не определён — задачу не выдаю' };
+    if (r.role !== task.profile_id) {
+      return { ok: false, why: 'профиль задачи (' + task.profile_id + ') не совпадает с маршрутом «' + r.pattern + '» → ' + r.role };
+    }
+  }
   // занята живой арендой — не трогаем; просроченную освободит reap
   if (task.status === 'claimed' && task.lease_expires_at && new Date(task.lease_expires_at).getTime() > now()) {
     return { ok: false, why: 'задача занята: ' + task.lease_owner, lease_owner: task.lease_owner };

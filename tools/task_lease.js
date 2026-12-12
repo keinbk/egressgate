@@ -48,6 +48,7 @@ function add(o) {
     task_id: String(o.task_id),
     route_id: String(o.route_id || ''),
     profile_id: String(o.profile_id || ''),
+    task_text: String(o.text || ''),
     context_snapshot: String(o.snapshot || ''),
     required_capabilities: String(o.capabilities || '').split(',').map((x) => x.trim()).filter(Boolean),
     status: 'pending',
@@ -112,7 +113,7 @@ function reap() {
 if (require.main === module) {
   const cmd = process.argv[2];
   if (cmd === 'add') {
-    const r = add({ task_id: arg('--task-id'), route_id: arg('--route'), profile_id: arg('--profile'), snapshot: arg('--snapshot'), capabilities: arg('--capabilities'), idem: arg('--idem') });
+    const r = add({ task_id: arg('--task-id'), route_id: arg('--route'), profile_id: arg('--profile'), text: arg('--text'), snapshot: arg('--snapshot'), capabilities: arg('--capabilities'), idem: arg('--idem') });
     console.log(r.ok ? (r.existing ? 'уже есть: ' + r.task.task_id + ' (' + r.task.status + ')' : 'задача добавлена: ' + r.task.task_id) : r.why);
     process.exit(r.ok ? 0 : 2);
   }
