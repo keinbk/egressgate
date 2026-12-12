@@ -31,13 +31,13 @@ const BUILTIN = [
   { id: 'estimate', pattern: 'смет', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
   { id: 'kp', pattern: 'кп|коммерческое предложение', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['kp_check'], snapshot: true },
   { id: 'montage', pattern: 'монтаж|проклад|гофр|кабел|шкаф', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
-  { id: 'acts', pattern: 'акт|дефектац|замер', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'], snapshot: true },
+  { id: 'acts', pattern: 'акт|скан|распозна', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'], snapshot: true },
   { id: 'tasks', pattern: 'задач|срок|напомн', stream: 'tcp', skill: 'zhurnal-zadach', tag: 'tasks', checks: ['tasks_digest'] },
   { id: 'mail', pattern: 'почт|письм|папк', stream: 'tcp', skill: 'proverka-pochty', tag: 'mail', checks: ['mail_digest'] },
   { id: 'meters', pattern: 'счётчик|пульсар|eui|lorawan', stream: 'tcp', skill: 'zamena-schetchika', tag: 'meters', checks: ['сверка номеров владельцем'], snapshot: true },
   { id: 'network', pattern: 'сеть|роутер|микротик|vpn|туннел', stream: 'tcp', skill: 'set-i-routery', tag: 'network', checks: ['obhod_check'] },
   { id: 'home', pattern: 'домашний роутер|домашн|кинетик|pihole|pi-hole|медиасервер|диск дома|nas', stream: 'tcp', skill: 'domashnyaya-infrastruktura', tag: 'home', checks: ['monitor.js'] },
-  { id: 'memory', pattern: 'памятк|реестр правил|какое правило|адрес правила|где что лежит', stream: 'udp', skill: 'pamyatka', tag: 'memory', checks: ['rules_audit'] },
+  { id: 'memory', pattern: 'памятк|память|реестр правил|какое правило|адрес правила|где что лежит', stream: 'udp', skill: 'pamyatka', tag: 'memory', checks: ['rules_audit'] },
   { id: 'unblock', pattern: 'обход|блокировк|заблокирован|unblock|blocked', stream: 'tcp', skill: 'obhod-blokirovok', tag: 'network', checks: ['obhod_check'] },
   { id: 'print', pattern: 'печат|3d|stl|слайсер|напечатай', stream: 'tcp', skill: 'pechat-3d', tag: 'print', checks: ['check_stl'] },
   { id: 'prices', pattern: 'цен[аыуеой]|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['ссылка и дата у каждой цены'] },
@@ -125,15 +125,29 @@ function decide(text) {
 }
 
 // самый длинный шаблон; при равенстве решает порядок в таблице — как в рабочей системе
+// Длина самого длинного захвата шаблона. Важно: обычный .exec() отдаёт ПЕРВЫЙ
+// найденный вариант альтернативы («цены» из «цен…|поставщик»), из-за чего
+// «проверь цены на кабель» уезжало в монтаж. Ищем все совпадения и берём лучшее.
+function longestMatch(pattern, t) {
+  let best = { text: '', len: 0 };
+  let re;
+  try { re = new RegExp(pattern, 'gi'); } catch (e) { return best; }
+  let m;
+  while ((m = re.exec(t)) !== null) {
+    if (m[0].length > best.len) best = { text: m[0], len: m[0].length };
+    if (m.index === re.lastIndex) re.lastIndex += 1; // пустое совпадение — не зацикливаемся
+  }
+  return best;
+}
+
 function pick(t, pool) {
   let best = null;
   let bestIdx = -1;
   pool.forEach((r, idx) => {
-    let m;
-    try { m = new RegExp(r.pattern, 'i').exec(t); } catch (e) { return; }
-    if (!m) return;
     // специфичность — сколько текста захватил шаблон: «пробная задача» точнее, чем «задач»
-    const hit = { route: r, score: m[0].length };
+    const m = longestMatch(r.pattern, t);
+    if (!m.len) return;
+    const hit = { route: r, score: m.len };
     if (!best || hit.score > best.score || (hit.score === best.score && idx < bestIdx)) {
       best = hit;
       bestIdx = idx;
@@ -261,16 +275,14 @@ function explain(text) {
   const t = task.toLowerCase();
   const rows = [];
   for (const r of loadRoutes()) {
-    const re = compile(r);
-    if (!re) continue;
-    const m = re.exec(t);
-    if (!m) continue;
+    const m = longestMatch(r.pattern, t);
+    if (!m.len) continue;
     rows.push({
       id: String(r.id || ''),
       pattern: String(r.pattern || ''),
       skill: String(r.skill || ''),
-      matched: m[0],
-      score: m[0].length,
+      matched: m.text,
+      score: m.len,
       source: r.fromFile ? 'data/routes.json' : 'builtin',
     });
   }

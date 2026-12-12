@@ -92,6 +92,28 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   check('без маршрута skill пустой и matched false', d.matched === false && d.skill === '', 'matched ' + d.matched);
 }
 
+// 6. живая речь: маршрут должен попадать по смыслу, а не по первому совпадению.
+// Раньше «цены на кабель» уезжало в монтаж: брался первый вариант альтернативы
+// («цены» = 4) вместо самого длинного («поставщик» = 9).
+{
+  const cases = [
+    ['проверь цены на кабель у поставщиков', 'prices'],
+    ['узнай цену датчика у поставщика', 'prices'],
+    ['купи гофру по прайсу поставщика', 'prices'],
+    ['разбери скан акта и вытащи позиции', 'acts'],
+    ['проверь память и правила', 'memory'],
+    ['подготовь КП заказчику', 'kp'],
+    ['напечатай корпус для датчика', 'print'],
+  ];
+  for (const [text, want] of cases) {
+    const d = router.decide(text);
+    check('по смыслу: ' + want + ' · ' + text, d.id === want, 'выбран ' + (d.id || 'ничего'));
+  }
+  // «кабель» в задаче про смету — это всё равно смета (навык и права те же)
+  const mixed = router.decide('посчитай смету и проверь цены на кабель');
+  check('смета с упоминанием кабеля остаётся сметой', mixed.skill === 'smeta-po-aktu', mixed.id + ' · ' + mixed.skill);
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
