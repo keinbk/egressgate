@@ -76,6 +76,7 @@ function priceFor(name) {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
+  const startedAt = Date.now();
   // 1) акт владельца в ящик сметчика
   const putEst = run('share.js', ['put', '--to', 'est', '--kind', 'act', '--file', absAct, '--from', 'owner']);
   const estId = (putEst.out.match(/положено: (\S+)/) || [])[1] || '';
@@ -97,7 +98,7 @@ function priceFor(name) {
     await sleep(1000);
     // сначала смотрим, не пометил ли цех файл неудачным: молча ждать 60 с нельзя,
     // причина провала должна дойти до сметчика (правило «честный отказ»)
-    const rec = shareRows().slice().reverse().find((r) => r.status === 'failed' && r.name === estFile.name);
+    const rec = shareRows().slice().reverse().find((r) => r.status === 'failed' && r.name === estFile.name && Date.parse(r.failed_at || r.at || 0) >= startedAt);
     if (rec) { failed = rec; break; }
     const t = run('share.js', ['take', '--box', 'est', '--worker', WORKER]);
     const f = lastJson(t.out);
