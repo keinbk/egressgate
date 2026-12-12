@@ -257,41 +257,26 @@ async function main() {
       expect('акт переложен в ящик цеха', toAsus.code === 0 && /положено/.test(toAsus.out), firstLine(toAsus.out));
       const jobId = (queued.out.match(/задание в очереди: (\w+)/) || [])[1] || '';
       expect('задание на разбор легло в очередь anycast', queued.code === 0 && Boolean(jobId), firstLine(queued.out));
-      // 4) цех: берёт задание в аренду, забирает файл из своего ящика, разбирает
-      const taken = run([tool('anycast.js'), 'job', 'take', '--worker', 'asus-1'], hubEnv());
-      let job = null;
-      try { job = JSON.parse(taken.out.split('\n').filter(Boolean).pop()); } catch (e) { job = null; }
-      expect('цех взял задание в аренду', taken.code === 0 && job && job.id === jobId, job ? job.id : 'нет задания');
-      const asusTake = run([tool('share.js'), 'take', '--box', 'asus', '--worker', 'asus-1'], hubEnv());
-      let asusFile = null;
-      try { asusFile = JSON.parse(asusTake.out.split('\n').filter(Boolean).pop()); } catch (e) { asusFile = null; }
-      expect('цех забрал файл из своего ящика', Boolean(asusFile && asusFile.path), asusFile ? asusFile.name : 'нет файла');
-      if (job && job.id && asusFile) {
-        const fileAbs = path.isAbsolute(asusFile.path) ? asusFile.path : path.join(ROOT, asusFile.path);
-        const pr = run([tool('act_parse.js'), fileAbs, '--json']);
-        let parsed = null;
-        try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
-        if (parsed && parsed.ok) {
-          const resultPath = path.join(WORK, 'разбор-акта.json');
-          writeJson(resultPath, parsed);
-          const shareDone = run([tool('share.js'), 'done', asusFile.id, '--to', 'est', '--result', resultPath], hubEnv());
-          expect('цех вернул разбор в ящик сметчика', shareDone.code === 0 && /готово/.test(shareDone.out), firstLine(shareDone.out));
-          run([tool('anycast.js'), 'job', 'complete', jobId, '--result', resultPath], hubEnv());
-          // 5) сметчик забирает разбор из своего ящика
-          const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
-          let backFile = null;
-          try { backFile = JSON.parse(backTake.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
-          if (backFile) {
-            const backAbs = path.join(ROOT, backFile.path);
-            try {
-              const res = JSON.parse(fs.readFileSync(backAbs, 'utf8'));
-              actText = (res.text || '') + '\n';
-              actPositions = res.positions || [];
-            } catch (e) { actPositions = []; }
-          }
-        } else {
-          run([tool('anycast.js'), 'job', 'fail', jobId, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
-          run([tool('share.js'), 'fail', asusFile.id, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
+      // 4) цех: работник (tools/worker.js) берёт задание в аренду, забирает файл
+      //    из своего ящика, проверяет sha, разбирает и возвращает результат
+      const worker = run([tool('worker.js'), '--id', 'asus-1', '--box', 'asus', '--once'], hubEnv());
+      const workerLine = (re) => (worker.out.split('\n').find((l) => re.test(l)) || '').trim();
+      expect('работник цеха взял задание в аренду', /взял задание:/.test(worker.out), workerLine(/взял задание/));
+      expect('работник цеха забрал файл из своего ящика', /забрал файл:/.test(worker.out), workerLine(/забрал файл/));
+      expect('работник цеха вернул разбор в ящик сметчика', /вернул результат: в ящик est/.test(worker.out), workerLine(/вернул результат/));
+      expect('задание в очереди закрыто', /задание закрыто:/.test(worker.out), workerLine(/задание закрыто/));
+      if (/вернул результат/.test(worker.out)) {
+        // 5) сметчик забирает разбор из своего ящика
+        const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+        let backFile = null;
+        try { backFile = JSON.parse(backTake.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
+        if (backFile) {
+          const backAbs = path.join(ROOT, backFile.path);
+          try {
+            const res = JSON.parse(fs.readFileSync(backAbs, 'utf8'));
+            actText = (res.text || '') + '\n';
+            actPositions = res.positions || [];
+          } catch (e) { actPositions = []; }
         }
       }
     }
