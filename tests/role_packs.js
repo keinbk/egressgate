@@ -1,4 +1,5 @@
-// Проверка шаблонов ролей: сметчик и закупщик получают разные правила и права.
+// Проверка профилей агентов: сметчик и закупщик получают разные правила,
+// коэффициенты, поставщиков и интеграции; хеш профиля меняется при правке.
 // Запуск: node tests/role_packs.js
 const fs = require('fs');
 const os = require('os');
@@ -23,37 +24,49 @@ function run(args, env) {
 
 (async () => {
   const v = run(['validate']);
-  check('пакеты валидны', v.code === 0 && /проблем 0/.test(v.out), v.out.split('\n')[0]);
+  check('профили валидны', v.code === 0 && /проблем 0/.test(v.out), v.out.split('\n')[0]);
 
   const est = JSON.parse(run(['bundle', 'estimator', '--json']).out);
   const buy = JSON.parse(run(['bundle', 'buyer', '--json']).out);
 
+  check('у профиля есть версия и хеш', est.version === 1 && /^[0-9a-f]{16}$/.test(est.profile_hash), 'хеш ' + est.profile_hash);
   check('сметчик получает сметные права', est.rights.includes('estimates:write') && !est.rights.includes('suppliers:read'), est.rights.join(','));
-  check('сметчик получает формулу и проверки сметы', est.rules.some((r) => /себестоимость × 1,4/.test(r.text)) && est.checks.includes('smeta_check'), 'правил ' + est.rules.length);
-  check('закупщик получает поставщиков и свежесть цен', buy.rights.includes('suppliers:read') && buy.rules.some((r) => /ссылк.*дата/.test(r.text)), buy.rights.join(','));
-  check('закупщик не получает сметных прав', !buy.rights.some((r) => /estimates:write|sign:estimates/.test(r)), buy.rights.join(','));
-  check('закупщику не уходит формула смет', !buy.rules.some((r) => /себестоимость × 1,4/.test(r.text)), 'проверено');
+  check('сметчик получает коэффициенты с условиями', est.coefficients.length === 2 && est.coefficients.every((c) => c.conditions && typeof c.value === 'number'), 'коэф ' + est.coefficients.length);
+  check('у коэффициента есть источник и подтверждение', est.coefficients.some((c) => c.source && c.requires_confirmation === true), 'ok');
+  check('закупщик получает поставщиков и интеграции', buy.suppliers.length === 2 && buy.integrations.length === 2, 'поставщиков ' + buy.suppliers.length);
+  check('секреты только ссылками', buy.integrations.every((i) => !i.secret_ref || /^(vault|env):/.test(i.secret_ref)), buy.integrations.map((i) => i.secret_ref).join(','));
+  check('закупщик не получает сметных прав и формулы', !buy.rights.some((r) => /estimates:write|sign:estimates/.test(r)) && !buy.rules.some((r) => /себестоимость × 1,4/.test(r.text)), 'ok');
   check('общие правила есть у обоих', est.rules.some((r) => r.id === 'C-1') && buy.rules.some((r) => r.id === 'C-1'), 'C-1');
 
-  const mr = run(['bundle', 'buyer', '--json']);
-  check('у закупщика свои маршруты', /цен|поставщик/.test(buy.routes.join(',')) && !/смет/.test(buy.routes.join(',')), buy.routes.join(','));
+  // хеш меняется, если поправить коэффициент
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profiles-'));
+  fs.cpSync(path.join(ROOT, 'profiles'), path.join(dir, 'profiles'), { recursive: true });
+  const coefFile = path.join(dir, 'profiles', 'estimator', 'coefficients', 'coefficients.json');
+  const coefs = JSON.parse(fs.readFileSync(coefFile, 'utf8'));
+  coefs[0].value = 1.2;
+  fs.writeFileSync(coefFile, JSON.stringify(coefs, null, 1), 'utf8');
+  const est2 = JSON.parse(run(['bundle', 'estimator', '--json'], { ROLE_PACKS_DIR: path.join(dir, 'profiles') }).out);
+  check('правка коэффициента меняет хеш профиля', est2.profile_hash !== est.profile_hash, est.profile_hash + ' → ' + est2.profile_hash);
 
-  // битый пакет: неизвестное право и маска ловятся валидатором
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'role-pack-'));
-  fs.mkdirSync(path.join(dir, 'role_packs'), { recursive: true });
-  for (const f of ['common.json', 'estimator.json', 'buyer.json']) {
-    fs.copyFileSync(path.join(ROOT, 'role_packs', f), path.join(dir, 'role_packs', f));
-  }
-  const bad = JSON.parse(fs.readFileSync(path.join(dir, 'role_packs', 'buyer.json'), 'utf8'));
-  bad.rights.push('magic:admin');
-  bad.rules.push({ id: 'B-X', mask: 7, tag: 'prices', text: 'Плохая маска.' });
-  fs.writeFileSync(path.join(dir, 'role_packs', 'buyer.json'), JSON.stringify(bad, null, 1), 'utf8');
-  const badRes = run(['validate'], { ROLE_PACKS_DIR: path.join(dir, 'role_packs') });
-  check('валидатор ловит неизвестное право и маску', badRes.code === 1 && /magic:admin/.test(badRes.out) && /маска 7/.test(badRes.out), badRes.out.split('\n')[1] || '');
+  // битый профиль: неизвестное право, коэффициент без условий, секрет значением
+  const badProfile = path.join(dir, 'profiles', 'buyer', 'profile.json');
+  const bp = JSON.parse(fs.readFileSync(badProfile, 'utf8'));
+  bp.rights.push('magic:admin');
+  fs.writeFileSync(badProfile, JSON.stringify(bp, null, 1), 'utf8');
+  const coefBad = path.join(dir, 'profiles', 'estimator', 'coefficients', 'coefficients.json');
+  const cb = JSON.parse(fs.readFileSync(coefBad, 'utf8'));
+  cb[0].conditions = null;
+  fs.writeFileSync(coefBad, JSON.stringify(cb, null, 1), 'utf8');
+  const provBad = path.join(dir, 'profiles', 'buyer', 'integrations', 'providers.json');
+  const pb = JSON.parse(fs.readFileSync(provBad, 'utf8'));
+  pb[0].secret_ref = 'sk-live-12345';
+  fs.writeFileSync(provBad, JSON.stringify(pb, null, 1), 'utf8');
+  const bad = run(['validate'], { ROLE_PACKS_DIR: path.join(dir, 'profiles') });
+  check('валидатор ловит право, условия и секрет', bad.code === 1 && /magic:admin/.test(bad.out) && /нет условий/.test(bad.out) && /vault:\/env:/.test(bad.out), bad.out.split('\n').slice(1, 3).join(' | '));
   fs.rmSync(dir, { recursive: true, force: true });
 
   const okAll = results.every(Boolean);
   console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
   if (!okAll) process.exit(1);
-  console.log('роли: у сметчика форма и проверки, у закупщика поставщики и API');
+  console.log('профили: правила, коэффициенты и поставщики под роль, хеш профиля меняется');
 })();

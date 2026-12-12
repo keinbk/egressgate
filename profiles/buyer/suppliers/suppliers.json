@@ -1,0 +1,24 @@
+[
+  {
+    "id": "SUP-EX-1",
+    "name": "Поставщик (пример)",
+    "contacts": { "phone": "+7-000-000-00-00", "email": "sales@example.invalid" },
+    "categories": ["видеонаблюдение", "кабель"],
+    "region": "Москва",
+    "payment": "по счёту",
+    "lead_time_days": 5,
+    "reliability": "проверен",
+    "checked_at": "2026-12-01"
+  },
+  {
+    "id": "SUP-EX-2",
+    "name": "Поставщик-2 (пример)",
+    "contacts": { "email": "order@example.invalid" },
+    "categories": ["сетевое оборудование"],
+    "region": "Санкт-Петербург",
+    "payment": "предоплата",
+    "lead_time_days": 10,
+    "reliability": "новый",
+    "checked_at": "2026-12-10"
+  }
+]

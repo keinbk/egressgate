@@ -1,0 +1,26 @@
+[
+  {
+    "id": "labor_region_01",
+    "name": "Региональный коэффициент к работам",
+    "value": 1.15,
+    "applies_to": ["labor"],
+    "conditions": { "work_type": ["installation"], "region_known": true },
+    "source": "internal_policy",
+    "valid_from": "2026-01-01",
+    "version": 1,
+    "requires_confirmation": true,
+    "note": "Если регион не указан в акте — коэффициент не применять, запросить уточнение."
+  },
+  {
+    "id": "material_index_01",
+    "name": "Индекс материалов",
+    "value": 1.1,
+    "applies_to": ["materials"],
+    "conditions": { "price_date_after": "2026-01-01" },
+    "source": "internal_policy",
+    "valid_from": "2026-01-01",
+    "version": 1,
+    "requires_confirmation": false,
+    "note": "Применяется только к ценам не старше даты вступления."
+  }
+]

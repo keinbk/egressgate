@@ -173,8 +173,13 @@ async function handler(req, res) {
         if (p2) {
           const bundle = Object.assign({}, base, {
             role: p2.role,
+            profile_version: p2.version,
+            profile_hash: p2.profile_hash,
             rights: rec.rights || p2.rights,
             rules: p2.rules,
+            coefficients: p2.coefficients,
+            suppliers: p2.suppliers,
+            integrations: p2.integrations,
             knowledge: p2.knowledge,
             routes: p2.routes,
             checks: p2.checks,

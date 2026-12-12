@@ -1,0 +1,10 @@
+{
+  "role": "common",
+  "version": 1,
+  "note": "общая база любого сотрудника: выпуск, подтверждение, ключи",
+  "rights": ["sandbox", "message", "files"],
+  "rules": ["rules/common.json"],
+  "knowledge": [],
+  "routes": [],
+  "checks": []
+}

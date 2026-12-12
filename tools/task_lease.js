@@ -1,0 +1,145 @@
+// Аренда задачи: один исполнитель на задачу, owner-aware release, восстановление.
+//
+//   node tools/task_lease.js add --task-id T1 --route procurement --profile buyer \
+//        --snapshot ctx-123 --capabilities "price_lookup,stock_lookup" [--idem key]
+//   node tools/task_lease.js claim T1 --owner buyer-a [--lease-ms 30000]
+//   node tools/task_lease.js release T1 --owner buyer-a
+//   node tools/task_lease.js done T1 --owner buyer-a
+//   node tools/task_lease.js reap                 просроченные аренды → снова свободны
+//   node tools/task_lease.js show [--json]
+//
+// Lease не равно exactly-once: результат может быть потерян после внешнего вызова.
+// Поэтому у задачи есть idem, а необратимые действия — только после подтверждения.
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const FILE = path.join(DATA, 'tasks.json');
+const DEFAULT_LEASE_MS = Number(process.env.TASK_LEASE_MS || 60000);
+
+function load() {
+  try {
+    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    return Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : []);
+  } catch (e) { return []; }
+}
+function save(rows) {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true });
+  fs.writeFileSync(FILE, JSON.stringify({ tasks: rows }, null, 1), 'utf8');
+}
+function now() { return Date.now(); }
+function iso(ms) { return new Date(ms).toISOString(); }
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : def;
+}
+function flag(name) { return process.argv.includes(name); }
+
+function add(o) {
+  const rows = load();
+  const idem = String(o.idem || '');
+  if (idem) {
+    const same = rows.find((r) => r.idem === idem);
+    if (same) return { ok: true, existing: true, task: same };
+  }
+  if (rows.some((r) => r.task_id === o.task_id)) return { ok: false, why: 'задача уже есть' };
+  const task = {
+    task_id: String(o.task_id),
+    route_id: String(o.route_id || ''),
+    profile_id: String(o.profile_id || ''),
+    context_snapshot: String(o.snapshot || ''),
+    required_capabilities: String(o.capabilities || '').split(',').map((x) => x.trim()).filter(Boolean),
+    status: 'pending',
+    lease_owner: null,
+    lease_expires_at: null,
+    attempts: 0,
+    idem: idem || null,
+    created_at: iso(now()),
+    updated_at: iso(now()),
+  };
+  rows.push(task);
+  save(rows);
+  return { ok: true, task };
+}
+
+function claim(id, owner, leaseMs) {
+  const rows = load();
+  const t = rows.find((r) => r.task_id === id);
+  if (!t) return { ok: false, why: 'нет задачи ' + id };
+  if (!owner) return { ok: false, why: 'нужен --owner' };
+  if (t.status === 'done') return { ok: false, why: 'задача уже выполнена' };
+  const expired = t.status === 'claimed' && t.lease_expires_at && new Date(t.lease_expires_at).getTime() <= now();
+  if (t.status === 'claimed' && !expired) return { ok: false, why: 'задача занята: ' + t.lease_owner, lease_owner: t.lease_owner };
+  t.status = 'claimed';
+  t.lease_owner = owner;
+  t.lease_expires_at = iso(now() + Number(leaseMs || DEFAULT_LEASE_MS));
+  t.attempts = Number(t.attempts || 0) + 1;
+  t.updated_at = iso(now());
+  save(rows);
+  return { ok: true, task: t };
+}
+
+function release(id, owner, status) {
+  const rows = load();
+  const t = rows.find((r) => r.task_id === id);
+  if (!t) return { ok: false, why: 'нет задачи ' + id };
+  if (t.lease_owner !== owner) return { ok: false, why: 'аренда принадлежит ' + (t.lease_owner || 'никому') + ', не ' + owner };
+  t.status = status || 'pending';
+  t.lease_owner = null;
+  t.lease_expires_at = null;
+  t.updated_at = iso(now());
+  save(rows);
+  return { ok: true, task: t };
+}
+
+function reap() {
+  const rows = load();
+  let freed = 0;
+  for (const t of rows) {
+    if (t.status === 'claimed' && t.lease_expires_at && new Date(t.lease_expires_at).getTime() <= now()) {
+      t.status = 'pending';
+      t.lease_owner = null;
+      t.lease_expires_at = null;
+      t.updated_at = iso(now());
+      freed += 1;
+    }
+  }
+  save(rows);
+  return freed;
+}
+
+if (require.main === module) {
+  const cmd = process.argv[2];
+  if (cmd === 'add') {
+    const r = add({ task_id: arg('--task-id'), route_id: arg('--route'), profile_id: arg('--profile'), snapshot: arg('--snapshot'), capabilities: arg('--capabilities'), idem: arg('--idem') });
+    console.log(r.ok ? (r.existing ? 'уже есть: ' + r.task.task_id + ' (' + r.task.status + ')' : 'задача добавлена: ' + r.task.task_id) : r.why);
+    process.exit(r.ok ? 0 : 2);
+  }
+  if (cmd === 'claim') {
+    const r = claim(process.argv[3], arg('--owner'), arg('--lease-ms'));
+    console.log(r.ok ? 'аренда: ' + r.task.task_id + ' · ' + r.task.lease_owner + ' до ' + r.task.lease_expires_at : r.why);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (cmd === 'release' || cmd === 'done') {
+    const r = release(process.argv[3], arg('--owner'), cmd === 'done' ? 'done' : 'pending');
+    console.log(r.ok ? 'задача ' + r.task.task_id + ' → ' + r.task.status : r.why);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (cmd === 'reap') {
+    const n = reap();
+    console.log('освобождено просроченных: ' + n);
+    process.exit(0);
+  }
+  if (cmd === 'show') {
+    const rows = load();
+    if (flag('--json')) { console.log(JSON.stringify(rows)); process.exit(0); }
+    console.log('задач: ' + rows.length);
+    for (const t of rows) console.log('  ' + t.task_id.padEnd(16) + String(t.status).padEnd(9) + (t.profile_id || '—').padEnd(12) + 'аренда: ' + (t.lease_owner || '—') + (t.lease_expires_at ? ' до ' + t.lease_expires_at : ''));
+    process.exit(0);
+  }
+  console.log('команды: add | claim <id> --owner | release <id> --owner | done <id> --owner | reap | show');
+  process.exit(2);
+}
+
+module.exports = { load, save, add, claim, release, reap, DEFAULT_LEASE_MS };
