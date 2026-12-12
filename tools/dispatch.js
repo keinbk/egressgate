@@ -93,6 +93,15 @@ if (require.main === module) {
   if (cmd === 'worker') {
     if (sub === 'add') { const r = workerAdd(arg('--id'), arg('--profile'), arg('--capabilities')); console.log(r.ok ? 'работник: ' + r.worker.id + ' · ' + r.worker.profile_id : r.why); process.exit(r.ok ? 0 : 2); }
     if (sub === 'heartbeat') { const r = heartbeat(arg('--id')); console.log(r.ok ? 'жив: ' + r.worker.id : r.why); process.exit(r.ok ? 0 : 1); }
+    if (sub === 'remove') {
+      const id = arg('--id');
+      const rows = loadWorkers();
+      const left = rows.filter((w) => w.id !== id);
+      if (left.length === rows.length) { console.log('нет работника ' + id); process.exit(1); }
+      saveWorkers(left);
+      console.log('работник снят: ' + id);
+      process.exit(0);
+    }
     if (sub === 'list' || !sub) {
       const rows = loadWorkers();
       console.log('работников: ' + rows.length);
