@@ -150,7 +150,7 @@ function cmdDone() {
   if (!fs.existsSync(abs)) { console.log('результата нет: ' + result); return 2; }
   const rec = rows().slice().reverse().find((r) => r.id === id);
   if (!rec) { console.log('нет записи ' + id); return 1; }
-  const out = putInto(to, abs, { kind: rec.kind + '_result', from: rec.worker || 'worker', name: path.basename(abs), reply_to: rec.from });
+  const out = putInto(to, abs, { kind: rec.kind + '_result', from: rec.worker || 'worker', name: argv('--name', '') || path.basename(abs), reply_to: rec.from });
   append({ ...rec, status: 'done', done_at: now(), result: out.id });
   // оригинал в архив
   const day = new Date().toISOString().slice(0, 10);

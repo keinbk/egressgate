@@ -89,12 +89,22 @@ function handleShareOnly() {
   let parsed = null;
   if (shared.kind === 'act') parsed = lastJson(run('act_parse.js', [abs, '--json']).out);
   else parsed = { ok: false, why: 'неизвестный тип файла: ' + shared.kind };
+  // имя ответа детерминированное: result-<имя акта>.json / failed-<имя акта>.json.
+// Так заказчик ждёт конкретный файл и не гоняется с чтением каталога по SMB.
+  const base = String(shared.name || 'act').replace(/[\\/:*?"<>|]+/g, '_');
   if (parsed && parsed.ok) {
     fs.writeFileSync(resultPath, JSON.stringify(parsed, null, 1), 'utf8');
-    const done = run('share.js', ['done', shared.id, '--to', REPLY_BOX, '--result', resultPath]);
+    const done = run('share.js', ['done', shared.id, '--to', REPLY_BOX, '--name', 'result-' + base + '.json', '--result', resultPath]);
     console.log('вернул результат: ' + (done.code === 0 ? 'в ящик ' + REPLY_BOX : 'не удалось: ' + done.out.slice(0, 80)));
   } else {
     const why = (parsed && (parsed.why || (parsed.text ? 'распознан, но позиций нет — таблица не разобрана' : 'разбор не удался'))) || 'разбор не удался';
+    // маркер отказа рядом с местом, где ждут результат: причина видна без манифеста
+    const failPath = path.join(DATA, 'worker', 'failed-' + String(shared.id) + '.json');
+    try {
+      fs.mkdirSync(path.dirname(failPath), { recursive: true });
+      fs.writeFileSync(failPath, JSON.stringify({ ok: false, act: base, why, at: new Date().toISOString() }, null, 1), 'utf8');
+      run('share.js', ['put', '--to', REPLY_BOX, '--kind', 'act_failed', '--name', 'failed-' + base + '.json', '--file', failPath, '--from', ID]);
+    } catch (e) { /* маркер не вышел — останется манифест */ }
     run('share.js', ['fail', shared.id, '--why', why]);
     console.log('разбор не удался: ' + String(why).slice(0, 120));
   }

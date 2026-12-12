@@ -19,6 +19,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const TOOLS = __dirname;
 const shareRows = require('./share.js').rows;
+const SHARE = require('./share.js').SHARE;
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 
 function arg(name, def) {
@@ -92,25 +93,30 @@ function priceFor(name) {
     const w = run('worker.js', ['--share-only', '--id', 'local-1', '--box', 'asus', '--once']);
     if (!/вернул результат/.test(w.out)) { console.log('локальный разбор не удался: ' + w.out.split('\n').slice(-2).join(' | ')); process.exit(3); }
   }
-  let result = null;
-  let failed = null;
-  for (let i = 0; i < 60 && !result && !failed; i += 1) {
+  // Ждём конкретные файлы, а не «что-нибудь в ящике»: работник кладёт
+  // result-<имя>.json или failed-<имя>.json. Так нет гонки с чтением каталога
+  // по SMB (Windows отдаёт кэш) и файл не теряется на take.
+  const estDir = path.join(SHARE, 'inbox', 'est');
+  const resultName = 'result-' + estFile.name + '.json';
+  const failedName = 'failed-' + estFile.name + '.json';
+  let resultFile = null;
+  let failReason = null;
+  for (let i = 0; i < 60 && !resultFile && !failReason; i += 1) {
     await sleep(1000);
-    // сначала смотрим, не пометил ли цех файл неудачным: молча ждать 60 с нельзя,
-    // причина провала должна дойти до сметчика (правило «честный отказ»)
-    const rec = shareRows().slice().reverse().find((r) => r.status === 'failed' && r.name === estFile.name && Date.parse(r.failed_at || r.at || 0) >= startedAt);
-    if (rec) { failed = rec; break; }
-    const t = run('share.js', ['take', '--box', 'est', '--worker', WORKER]);
-    const f = lastJson(t.out);
-    if (f && /act_result/.test(String(f.kind || ''))) result = f;
+    if (fs.existsSync(path.join(estDir, failedName))) {
+      try { failReason = JSON.parse(fs.readFileSync(path.join(estDir, failedName), 'utf8')).why || 'разбор не удался'; }
+      catch (e) { failReason = 'разбор не удался'; }
+      break;
+    }
+    if (fs.existsSync(path.join(estDir, resultName))) resultFile = path.join(estDir, resultName);
   }
-  if (failed) {
-    console.log('цех отказал: ' + (failed.error || 'разбор не удался'));
-    console.log('причина: документ не разобрался (' + estFile.name + ') — цех пометил файл неудачным');
+  if (failReason) {
+    console.log('цех отказал: ' + failReason);
+    console.log('причина: документ не разобрался (' + estFile.name + ') — цех оставил маркер отказа');
     process.exit(6);
   }
-  if (!result) { console.log('разбор не пришёл за 60 с'); process.exit(4); }
-  const parsed = JSON.parse(fs.readFileSync(path.isAbsolute(result.path) ? result.path : path.join(ROOT, result.path), 'utf8'));
+  if (!resultFile) { console.log('разбор не пришёл за 60 с'); process.exit(4); }
+  const parsed = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
   console.log('разбор получен: позиций ' + (parsed.positions || []).length);
 
   // 3) документы
