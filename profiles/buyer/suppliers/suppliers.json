@@ -2,7 +2,7 @@
   {
     "id": "SUP-EX-1",
     "name": "Поставщик (пример)",
-    "contacts": { "phone": "+7-000-000-00-00", "email": "sales@example.invalid" },
+    "contacts": { "email": "sales@example.invalid" },
     "categories": ["видеонаблюдение", "кабель"],
     "region": "Москва",
     "payment": "по счёту",
