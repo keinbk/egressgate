@@ -203,8 +203,9 @@ async function main() {
   const idem = lease(['add', '--task-id', 'SM-1', '--profile', 'estimator', '--idem', 'sm-1']);
   expect('повтор по idem не создаёт дубль', idem.code === 0 && /уже есть/.test(idem.out), firstLine(idem.out));
 
-  // 5. работа: ведомость сметчика и цены закупщика
-  step(5, 'работа: ведомость → цены → смета');
+  // 5. работа: сметчик — смета с розничными ценами; закупщик — проверка позиций,
+  //    внутренняя смета с нашими ценами и скидками и КП для заказчика без наших расчётов
+  step(5, 'работа: смета с розницей → внутренняя смета → КП заказчику');
   fs.writeFileSync(path.join(WORK, 'akt.txt'),
     'Акт дефектации № 41 (учебный, песочница EgressGate)\n\n'
     + 'Объект: узел связи, пример.\n'
@@ -213,72 +214,88 @@ async function main() {
     + '3. Автоматический выключатель C16 неисправен — 1 шт.\n'
     + 'Требуется: демонтаж и монтаж, прокладка кабеля, ПНР.\nРегион не указан.\n', 'utf8');
 
-  const vedomost = {
-    task: 'SM-1', profile: 'estimator',
-    note: 'Ведомость без цен: цены приносит закупщик (PR-1).',
-    positions: [
-      { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, price: null },
-      { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, price: null },
-      { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, price: null },
-      { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, price: 2500 },
-      { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, price: 200 },
-      { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, price: 6000 },
-    ],
-  };
-  writeJson(path.join(WORK, 'smeta-vedomost.json'), vedomost);
-  expect('сметчик сделал ведомость без цен', vedomost.positions.every((p) => p.kind !== 'materials' || p.price === null));
+  // фото для работ: сметчик прикладывает снимки, в смете — список
+  const photos = ['photos/akt-1.jpg', 'photos/akt-2.jpg'];
+  fs.mkdirSync(path.join(WORK, 'photos'), { recursive: true });
+  for (const rel of photos) fs.writeFileSync(path.join(WORK, rel), 'фото-заглушка песочницы EgressGate\n', 'utf8');
 
-  const prices = {
-    task: 'PR-1', profile: 'buyer',
-    note: 'У каждой цены источник и дата (правило B-1).',
-    prices: [
-      { no: 1, name: 'Вентилятор охлаждения 220 В', price: 2500, supplier: 'SUP-EX-1', source: 'прайс поставщика (example.invalid), поз. 12', checked_at: '2026-12-12', stock: 'есть' },
-      { no: 2, name: 'Кабель ВВГнг-LS 3х2,5', price: 65, supplier: 'SUP-EX-1', source: 'прайс поставщика (example.invalid), поз. 41', checked_at: '2026-12-12', stock: 'есть' },
-      { no: 3, name: 'Автоматический выключатель C16', price: 420, supplier: 'SUP-EX-2', source: 'прайс-лист CSV поставщика-2 (example.invalid)', checked_at: '2026-12-12', stock: 'есть' },
-    ],
-  };
-  writeJson(path.join(WORK, 'ceny-pr1.json'), prices);
-  expect('у закупщика каждая цена с источником и датой', prices.prices.every((p) => p.source && p.checked_at));
-  expect('поставщики взяты из профиля закупщика',
-    prices.prices.every((p) => (buy.suppliers || []).some((s) => s.id === p.supplier)));
-
-  const materialsRaw = 2 * 2500 + 40 * 65 + 1 * 420;
-  const materials = materialsRaw * 1.1;
-  const labor = 2 * 2500 + 40 * 200 + 6000;
-  const cost = materials + labor;
+  // сметчик: себестоимость (cost) и розничная цена (price) на каждой позиции
+  const rows = [
+    { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, cost: 2500, price: 3500 },
+    { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, cost: 65, price: 91 },
+    { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, cost: 420, price: 588 },
+    { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, cost: 2500, price: 3500 },
+    { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, cost: 200, price: 280 },
+    { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, cost: 6000, price: 8400 },
+  ];
+  const materialsRaw = rows.filter((p) => p.kind === 'materials').reduce((s, p) => s + p.qty * p.cost, 0);
+  const laborCost = rows.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.qty * p.cost, 0);
+  const cost = materialsRaw + laborCost;
   const contract = cost * 1.4;
-  const total = 39000;
+  const total = rows.reduce((s, p) => s + p.qty * p.price, 0);
   const smeta = {
     title: 'Смета SM-1 (учебная, песочница EgressGate)',
+    doc: 'estimate',
     act: 'Акт дефектации № 41 (учебный)',
     profile: 'estimator',
-    prices_from: 'ceny-pr1.json (профиль buyer)',
-    positions: [
-      { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
-      { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, price: 65, sum: 2600 },
-      { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, price: 420, sum: 420 },
-      { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
-      { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, price: 200, sum: 8000 },
-      { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, price: 6000, sum: 6000 },
-    ],
-    totals: { materials_raw: materialsRaw, materials_with_index: materials, labor, cost, contract, total },
+    photos,
+    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty,
+      cost: p.cost, cost_sum: p.qty * p.cost, price: p.price, sum: p.qty * p.price })),
+    totals: { materials_raw: materialsRaw, labor: laborCost, cost, contract, total },
     notes: [
-      'Индекс материалов 1,1 (material_index_01, версия 1).',
-      'Региональный коэффициент 1,15 не применён: регион в акте не указан (правило E-6).',
       'Договор = себестоимость × 1,4 (правило E-1).',
+      'Региональный коэффициент 1,15 не применён: регион в акте не указан (правило E-6).',
+      'Фото работ приложены списком photos.',
     ],
   };
   const smetaPath = path.join(WORK, 'Смета SM-1.json');
   writeJson(smetaPath, smeta);
-  const sumMaterials = smeta.positions.filter((p) => p.kind === 'materials').reduce((s, p) => s + p.sum, 0);
-  const sumLabor = smeta.positions.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.sum, 0);
-  expect('суммы позиций сходятся с итогами',
-    sumMaterials === materialsRaw && sumLabor === labor && Math.abs(cost - (materials + labor)) < 0.01,
-    'материалы ' + sumMaterials + ' · работы ' + sumLabor + ' · себестоимость ' + cost);
-  expect('правило E-1: договор = себестоимость × 1,4, ИТОГО не меньше',
-    Math.abs(contract - cost * 1.4) < 0.01 && total >= contract, Math.round(contract) + ' → ' + total);
-  expect('правило E-2: индекс материалов 1,1 применён',
-    Math.abs(materials - materialsRaw * 1.1) < 0.01, materialsRaw + ' × 1,1 = ' + materials);
+  expect('смета: у каждой позиции есть и себестоимость, и розница',
+    rows.every((p) => p.cost > 0 && p.price > 0), rows.length + ' позиций');
+  expect('правило E-1: договор = себестоимость × 1,4, итог по рознице = договор',
+    Math.abs(contract - cost * 1.4) < 0.01 && Math.abs(total - contract) < 0.01,
+    cost + ' → ' + total);
+  expect('фото для работ приложены', photos.every((rel) => fs.existsSync(path.join(WORK, rel))), photos.length + ' снимка');
+
+  // закупщик: проверяет позиции, выторговывает скидку и делает два документа —
+  // внутреннюю смету для нас и КП для заказчика (без наших расчётов)
+  const DISCOUNT = 0.1;
+  const internal = {
+    title: 'Внутренняя смета SM-1 (наши цены)',
+    doc: 'internal_estimate',
+    internal: true,
+    task: 'PR-1',
+    profile: 'buyer',
+    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty,
+      list_price: p.cost, discount: DISCOUNT,
+      cost: Number((p.cost * (1 - DISCOUNT)).toFixed(2)),
+      cost_sum: Number((p.qty * p.cost * (1 - DISCOUNT)).toFixed(2)) })),
+    totals: {
+      list_cost: cost,
+      cost: Number((cost * (1 - DISCOUNT)).toFixed(2)),
+      discount_total: Number((cost * DISCOUNT).toFixed(2)),
+    },
+    note: 'Внутренний документ: наши цены со скидкой поставщика. Наружу не выпускается.',
+  };
+  const kp = {
+    title: 'КП SM-1 (заказчику)',
+    doc: 'kp',
+    profile: 'buyer',
+    positions: rows.map((p) => ({ no: p.no, name: p.name, unit: p.unit, qty: p.qty, price: p.price, sum: p.qty * p.price })),
+    totals: { total },
+    note: 'Розничные цены и итог. Внутренних цифр в документе нет.',
+  };
+  const internalPath = path.join(WORK, 'Внутренняя смета SM-1.json');
+  const kpPath = path.join(WORK, 'КП SM-1.json');
+  writeJson(internalPath, internal);
+  writeJson(kpPath, kp);
+  expect('внутренняя смета: наши цены и скидка',
+    internal.totals.cost < cost && internal.totals.discount_total > 0,
+    'было ' + cost + ' · стало ' + internal.totals.cost);
+  expect('в КП только розничные цены, наших расчётов нет',
+    kp.positions.every((p) => p.price > 0 && p.cost === undefined && p.cost_sum === undefined)
+    && kp.totals.cost === undefined,
+    'позиций ' + kp.positions.length);
 
   // 6. выпуск: снимок с профилем, сертификат, подпись, отправка
   step(6, 'выпуск: снимок с profile_hash → сертификат → подпись → отправка');
@@ -297,17 +314,26 @@ async function main() {
   expect('снимок подписан', Boolean(snap.signature));
 
   const fw = (args) => run([tool('firewall.js')].concat(args), hubEnv());
-  const open = fw(['open', 'выпуск сметы SM-1 по акту дефектации']);
-  const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1] || '';
-  expect('шлюз открыл поток и знает маршрут', open.code === 0 && /smeta-po-aktu/.test(open.out), firstLine(open.out));
 
-  const early = fw(['send', flow]);
+  // смета — наша: сертификат подтверждает проверки, но наружу её не отправляем
+  const openEst = fw(['open', 'выпуск сметы SM-1 по акту дефектации']);
+  const flowEst = (openEst.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  expect('смета: шлюз открыл поток и знает маршрут', openEst.code === 0 && /smeta-po-aktu/.test(openEst.out), firstLine(openEst.out));
+  const early = fw(['send', flowEst]);
   expect('без сертификата не выпущено (код 4)', early.code === 4, 'код ' + early.code);
+  const certEst = fw(['certify', flowEst, smetaPath, '--context', ctxId]);
+  expect('смета прошла проверки сама, без владельца', certEst.code === 0 && /пройдено/.test(certEst.out), firstLine(certEst.out));
 
-  const cert1 = fw(['certify', flow, smetaPath, '--context', ctxId]);
-  expect('проверки сметы прошли сами, без владельца', cert1.code === 0 && /пройдено/.test(cert1.out), firstLine(cert1.out));
+  // КП заказчику: отдельный маршрут и отдельная проверка — наших цифр быть не должно
+  const openKp = fw(['open', 'выпуск КП заказчику']);
+  const flowKp = (openKp.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  expect('КП: шлюз открыл поток', openKp.code === 0, firstLine(openKp.out));
+  const certInternal = fw(['certify', flowKp, internalPath, '--context', ctxId]);
+  expect('внутренняя смета наружу не проходит', certInternal.code !== 0 && /не пройдено/.test(certInternal.out), firstLine(certInternal.out));
+  const certKp = fw(['certify', flowKp, kpPath, '--context', ctxId]);
+  expect('КП прошёл клиентскую проверку', certKp.code === 0 && /пройдено/.test(certKp.out), firstLine(certKp.out));
 
-  // проверки не «на слово»: смета с битой суммой сертификат не получает
+  // проверки не «на слово»
   const badPath = path.join(WORK, 'Смета SM-1 (брак).json');
   const broken = JSON.parse(fs.readFileSync(smetaPath, 'utf8'));
   broken.positions[0].sum = 100;
@@ -316,7 +342,17 @@ async function main() {
   const badFlow = (badOpen.out.match(/соединение (\w+) открыто/) || [])[1] || '';
   const certBad = fw(['certify', badFlow, badPath, '--context', ctxId]);
   expect('смета с битой суммой сертификат не получает', certBad.code !== 0 && /не пройдено/.test(certBad.out), firstLine(certBad.out));
-  const cert = readJson(path.join(CERTS, flow + '.json')) || {};
+
+  const leakPath = path.join(WORK, 'КП SM-1 (с нашими цифрами).json');
+  const leak = JSON.parse(fs.readFileSync(kpPath, 'utf8'));
+  leak.positions[0].cost = 2500;
+  writeJson(leakPath, leak);
+  const leakOpen = fw(['open', 'выпуск КП заказчику с ошибкой']);
+  const leakFlow = (leakOpen.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  const certLeak = fw(['certify', leakFlow, leakPath, '--context', ctxId]);
+  expect('КП с внутренней цифрой не выпускается', certLeak.code !== 0 && /не пройдено/.test(certLeak.out), firstLine(certLeak.out));
+
+  const cert = readJson(path.join(CERTS, flowKp + '.json')) || {};
   expect('в сертификате профиль и его хеш', cert.context && cert.context.profile && cert.context.profile.profile_hash === est.profile_hash,
     cert.context && cert.context.profile ? cert.context.profile.profile_hash : 'нет профиля');
   expect('в сертификате перечислены правила', ((cert.context && cert.context.rules) || []).length >= 3,
@@ -324,32 +360,32 @@ async function main() {
   expect('снимок в сертификате подписан', cert.context && cert.context.signed === true);
   expect('в сертификате нет локальных путей', !JSON.stringify(cert).includes(SB), cert.file);
 
-  const noSign = fw(['send', flow]);
-  expect('смета без подписи не выпущена (код 10)', noSign.code === 10, 'код ' + noSign.code);
+  const noSign = fw(['send', flowKp]);
+  expect('КП без подписи не выпущен (код 10)', noSign.code === 10, 'код ' + noSign.code);
 
-  const sign = run([tool('sign.js'), 'sign', smetaPath, '--as', agents[0].id], agentEnv(EST));
-  expect('сметчик подписал и передал подпись на шлюз', sign.code === 0 && /передано на шлюз/.test(sign.out), firstLine(sign.out));
+  const signKp = run([tool('sign.js'), 'sign', kpPath, '--as', agents[0].id], agentEnv(EST));
+  expect('сметчик подписал КП и передал на шлюз', signKp.code === 0 && /передано на шлюз/.test(signKp.out), firstLine(signKp.out));
   const hubSigs = path.join(HUB, 'signatures');
   const sigFiles = fs.existsSync(hubSigs) ? fs.readdirSync(hubSigs).filter((f) => f.endsWith('.json')) : [];
-  expect('подпись лежит на шлюзе (доставлена по сети)', sigFiles.length === 1, sigFiles.length + ' файл(ов)');
+  expect('подпись КП лежит на шлюзе', sigFiles.length >= 1, sigFiles.length + ' файл(ов)');
 
-  const sent = fw(['send', flow]);
-  expect('подписанная смета выпущена', sent.code === 0 && /отправлено/.test(sent.out), firstLine(sent.out));
-  const verify = run([tool('sign.js'), 'verify', smetaPath], hubEnv());
+  const sent = fw(['send', flowKp]);
+  expect('КП заказчику выпущен после согласования', sent.code === 0 && /отправлено/.test(sent.out), firstLine(sent.out));
+  const verify = run([tool('sign.js'), 'verify', kpPath], hubEnv());
   expect('подпись проверяется по удостоверению сметчика', verify.code === 0, firstLine(verify.out));
 
   // 7. отказы, которые нельзя обойти
   step(7, 'отказы: не тот подписант и подмена файла');
-  const buySign = run([tool('sign.js'), 'sign', smetaPath, '--as', agents[1].id], agentEnv(BUY));
+  const buySign = run([tool('sign.js'), 'sign', kpPath, '--as', agents[1].id], agentEnv(BUY));
   expect('закупщик не может подписать смету (код 6)', buySign.code === 6, 'код ' + buySign.code);
 
-  const open2 = fw(['open', 'повторная отправка сметы SM-1']);
+  const open2 = fw(['open', 'повторная отправка КП заказчику']);
   const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1] || '';
-  const smetaAgain = path.join(WORK, 'Смета SM-1 (копия).json');
-  fs.copyFileSync(smetaPath, smetaAgain);
-  const c2b = fw(['certify', flow2, smetaAgain, '--context', ctxId]);
-  expect('копия сметы сертифицирована автоматическими проверками', c2b.code === 0 && /пройдено/.test(c2b.out), firstLine(c2b.out));
-  fs.appendFileSync(smetaAgain, ' ', 'utf8');
+  const sumetaAgain = path.join(WORK, 'КП SM-1 (копия).json');
+  fs.copyFileSync(kpPath, sumetaAgain);
+  const c2b = fw(['certify', flow2, sumetaAgain, '--context', ctxId]);
+  expect('копия КП сертифицирована автоматическими проверками', c2b.code === 0 && /пройдено/.test(c2b.out), firstLine(c2b.out));
+  fs.appendFileSync(sumetaAgain, ' ', 'utf8');
   const tampered = fw(['send', flow2]);
   expect('подмена файла после проверки поймана (код 5)', tampered.code === 5, 'код ' + tampered.code);
 

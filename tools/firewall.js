@@ -703,7 +703,7 @@ if (cmd === 'send') {
   // должен подписать именно этот файл (по хешу). Проверка — ДО отметки «отправлено»:
   // иначе поток считался выпущенным, а результат оставался на месте.
   {
-    const isEstimate = /смет/i.test(flow.task || '') || (flow.required || []).some((r) => /smeta|смет/i.test(String(r)));
+    const isEstimate = /смет|кп|коммерческ/i.test(flow.task || '') || (flow.required || []).some((r) => /smeta|смет|kp_check/i.test(String(r)));
     if (isEstimate) {
       const signer = require('./sign');
       const check = signer.checkSignature(cert.hash);
