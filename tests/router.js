@@ -114,6 +114,16 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   check('смета с упоминанием кабеля остаётся сметой', mixed.skill === 'smeta-po-aktu', mixed.id + ' · ' + mixed.skill);
 }
 
+// 7. критичный пользовательский маршрут сохраняет требование снимка
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'routes-'));
+  fs.writeFileSync(path.join(tmp, 'routes.json'), JSON.stringify([{ id: 'critical', pattern: 'критично', stream: 'tcp', skill: 'smeta-po-aktu', checks: ['smeta_check'], snapshot: true }]), 'utf8');
+  const probe = execFileSync(process.execPath, ['-e', "const r=require('" + path.join(ROOT, 'tools', 'router.js').replace(/\\/g, '/') + "');console.log(JSON.stringify(r.decide('критично: посчитай')))"], { encoding: 'utf8', env: { ...process.env, EGRESSGATE_DATA: tmp } });
+  let d = null; try { d = JSON.parse(probe.trim().split('\n').pop()); } catch (e) { d = null; }
+  check('пользовательский маршрут выбран', Boolean(d && d.id === 'critical'), d ? d.id : 'нет ответа');
+  check('критичный маршрут требует снимок', Boolean(d && d.snapshot === true), d ? String(d.snapshot) : '');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);

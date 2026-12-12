@@ -535,18 +535,21 @@ function jobTake(worker, leaseMs) {
     const job = rows.find((r) => r.kind && !r.done && !r.failed
       && (!r.claim || !r.claim.until || Date.parse(r.claim.until) < now));
     if (!job) return { job: null };
-    job.claim = { owner: String(worker), until: new Date(now + Number(leaseMs || 60000)).toISOString() };
+    job.generation = Number(job.generation || 0) + 1;
+    job.claim = { owner: String(worker), until: new Date(now + Number(leaseMs || 60000)).toISOString(), gen: job.generation };
     job.attempts = Number(job.attempts || 0) + 1;
     queueReplace(rows);
     return { job };
   });
 }
 
-function jobComplete(id, result) {
+function jobComplete(id, result, worker) {
   return withLock(() => {
     const rows = queueRows();
     const job = rows.find((r) => r.id === id);
     if (!job) return { error: 'нет задания ' + id };
+    const guard = checkOwner(job, worker);
+    if (guard) return { error: guard };
     job.result = result;
     job.done = true;
     job.status = 'done';
@@ -557,17 +560,31 @@ function jobComplete(id, result) {
   });
 }
 
-function jobFail(id, why) {
+function jobFail(id, why, worker) {
   return withLock(() => {
     const rows = queueRows();
     const job = rows.find((r) => r.id === id);
     if (!job) return { error: 'нет задания ' + id };
+    const guard = checkOwner(job, worker);
+    if (guard) return { error: guard };
     job.failed = true;
     job.status = 'failed';
     job.error = String(why || '').slice(0, 200);
     queueReplace(rows);
     return { job };
   });
+}
+
+// завершить или провалить задание может только тот, кто держит живую аренду,
+// и только в её текущем поколении (fencing): старый исполнитель после перехвата
+// аренды записать результат уже не сможет
+function checkOwner(job, worker) {
+  if (!worker) return 'нужен --worker (кто завершает задание)';
+  if (!job.claim) return 'задание не взято в работу';
+  if (job.claim.owner !== worker) return 'задание принадлежит ' + job.claim.owner;
+  if (job.claim.gen != null && job.claim.gen !== job.generation) return 'аренда перехвачена другим поколением';
+  if (job.claim.until && Date.parse(job.claim.until) < Date.now()) return 'аренда истекла — возьмите задание заново';
+  return '';
 }
 
 function jobGet(id) { return queueRows().find((r) => r.id === id) || null; }
@@ -597,7 +614,7 @@ function runJob(rest) {
     const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
     let result;
     try { result = JSON.parse(fs.readFileSync(abs, 'utf8')); } catch (e) { console.log('результат не читается: ' + e.message); return 2; }
-    const r = jobComplete(id, result);
+    const r = jobComplete(id, result, flag('--worker'));
     if (r.error) { console.log('ОТКАЗ: ' + r.error); return 1; }
     console.log('задание выполнено: ' + r.job.id + ' · позиций ' + ((r.job.result && r.job.result.positions || []).length));
     return 0;
@@ -605,7 +622,7 @@ function runJob(rest) {
   if (sub === 'fail') {
     const id = rest[1] || '';
     const why = flag('--why') || 'ошибка разбора';
-    const r = jobFail(id, why);
+    const r = jobFail(id, why, flag('--worker'));
     if (r.error) { console.log('ОТКАЗ: ' + r.error); return 1; }
     console.log('задание помечено как неудачное: ' + r.job.id + ' · ' + why);
     return 0;

@@ -264,12 +264,27 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   check('второй узел не берёт задание с живой арендой', /нет заданий/.test(t2.out), t2.out.trim().slice(0, 40));
   const res = path.join(TMP, 'res.json');
   fs.writeFileSync(res, JSON.stringify({ ok: true, positions: [{ no: 1, name: 'Вентилятор', qty: 2, unit: 'шт' }] }), 'utf8');
-  const done = run(['job', 'complete', id, '--result', res]);
+  const done = run(['job', 'complete', id, '--worker', 'asus-1', '--result', res]);
   check('цех вернул результат в очередь', done.code === 0 && /задание выполнено/.test(done.out), done.out.trim().slice(0, 60));
   let got = null;
   try { got = JSON.parse(run(['job', 'get', id]).out.split('\n').filter(Boolean).pop()); } catch (e) { got = null; }
   check('агент видит готовый результат', Boolean(got && got.done && got.result && got.result.positions.length === 1), got ? got.status : 'нет');
   check('аренда: взяло задание именно asus-1', Boolean(t1.out.includes('"id"') && t1.code === 0), t1.out.trim().slice(0, 40));
+}
+
+// 7. завершить задание может только владелец аренды (и только её поколение)
+{
+  const pdf = path.join(TMP, 'own.pdf');
+  fs.writeFileSync(pdf, '%PDF-1.4 владелец\n', 'utf8');
+  const add = run(['job', 'add', '--kind', 'act_parse', '--file', pdf, '--idem', 'own-1']);
+  const id = (add.out.match(/задание в очереди: (\S+)/) || [])[1] || '';
+  run(['job', 'take', '--worker', 'w-a']);
+  const foreign = run(['job', 'complete', id, '--worker', 'w-b', '--result', path.join(TMP, 'res.json')]);
+  check('чужой не завершает задание', /принадлежит w-a/.test(foreign.out), foreign.out.trim().slice(0, 50));
+  const foreignFail = run(['job', 'fail', id, '--worker', 'w-b', '--why', 'не моё']);
+  check('чужой не проваливает задание', /принадлежит w-a/.test(foreignFail.out), foreignFail.out.trim().slice(0, 50));
+  const noWorker = run(['job', 'complete', id, '--result', path.join(TMP, 'res.json')]);
+  check('без работника завершение отклонено', /нужен --worker/.test(noWorker.out), noWorker.out.trim().slice(0, 50));
 }
 
 fs.rmSync(TMP, { recursive: true, force: true });

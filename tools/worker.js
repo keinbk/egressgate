@@ -117,14 +117,14 @@ function handleJob(job) {
   const file = run('share.js', ['take', '--box', BOX, '--worker', ID]);
   const shared = lastJson(file.out);
   if (!shared || !shared.path) {
-    run('anycast.js', ['job', 'fail', job.id, '--why', 'нет файла в ящике ' + BOX]);
+    run('anycast.js', ['job', 'fail', job.id, '--worker', ID, '--why', 'нет файла в ящике ' + BOX]);
     console.log('файла в ящике нет — задание помечено неудачным');
     return true;
   }
   console.log('забрал файл: ' + shared.name);
   // файл по дороге не подменили
   if (job.sha256 && shared.sha256 && job.sha256 !== shared.sha256) {
-    run('anycast.js', ['job', 'fail', job.id, '--why', 'sha256 не совпал']);
+    run('anycast.js', ['job', 'fail', job.id, '--worker', ID, '--why', 'sha256 не совпал']);
     run('share.js', ['fail', shared.id, '--why', 'sha256 не совпал с заданием']);
     console.log('SHA не совпал: задание и файл помечены неудачными');
     return true;
@@ -145,12 +145,12 @@ function handleJob(job) {
   if (parsed && parsed.ok) {
     fs.writeFileSync(resultPath, JSON.stringify(parsed, null, 1), 'utf8');
     const done = run('share.js', ['done', shared.id, '--to', REPLY_BOX, '--result', resultPath]);
-    const closed = run('anycast.js', ['job', 'complete', job.id, '--result', resultPath]);
+    const closed = run('anycast.js', ['job', 'complete', job.id, '--worker', ID, '--result', resultPath]);
     console.log('вернул результат: ' + (done.code === 0 ? 'в ящик ' + REPLY_BOX : 'не удалось: ' + done.out.slice(0, 80)));
     console.log('задание закрыто: ' + job.id + (closed.code === 0 ? '' : ' · ' + closed.out.slice(0, 80)));
   } else {
     const why = (parsed && (parsed.why || (parsed.text ? 'распознан, но позиций нет — таблица не разобрана' : 'разбор не удался'))) || 'разбор не удался';
-    run('anycast.js', ['job', 'fail', job.id, '--why', why]);
+    run('anycast.js', ['job', 'fail', job.id, '--worker', ID, '--why', why]);
     run('share.js', ['fail', shared.id, '--why', why]);
     console.log('разбор не удался: ' + String(why).slice(0, 120));
   }

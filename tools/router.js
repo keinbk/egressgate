@@ -101,6 +101,7 @@ function loadRoutes() {
         address: String(r.address || ''),
         tag: String(r.tag || ''),
         checks: Array.isArray(r.checks) ? r.checks : [],
+        snapshot: Boolean(r.snapshot), // критичный маршрут требует подписанный снимок
         version: Number(r.version || VERSION),
         fromFile: true,
       })).filter((r) => r.pattern);

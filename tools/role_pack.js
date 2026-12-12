@@ -54,13 +54,16 @@ function pack(role) {
   const integrations = (own.integrations || []).flatMap((rel) => readList(base, rel));
   const knowledge = [...(common.knowledge || []), ...(own.knowledge || [])];
 
-  const content = { rules, coefficients, suppliers, integrations, knowledge, routes: own.routes || [], checks: own.checks || [] };
+  const effectiveRights = Array.from(new Set([...(common.rights || []), ...(own.rights || [])]));
+  // права входят в хеш: смена полномочий обязана менять profile_hash, иначе
+  // сертификат ссылается на «тот же профиль» с другими правами
+  const content = { rights: effectiveRights, rules, coefficients, suppliers, integrations, knowledge, routes: own.routes || [], checks: own.checks || [] };
   return {
     role,
     version: Number(own.version || 1),
     profile_hash: sha(content),
     note: own.note || '',
-    rights: Array.from(new Set([...(common.rights || []), ...(own.rights || [])])),
+    rights: effectiveRights,
     rules,
     coefficients,
     suppliers,
@@ -82,6 +85,14 @@ function validate() {
   for (const name of names) {
     const p = pack(name);
     if (!p) { problems.push(name + ': profile.json не читается'); continue; }
+    // обязательные файлы профиля должны быть на месте: иначе пакет соберётся
+    // «успешно», но без правил, коэффициентов или поставщиков
+    let own = {};
+    try { own = JSON.parse(fs.readFileSync(path.join(DIR, name, 'profile.json'), 'utf8')); } catch (e) { own = {}; }
+    const required = [].concat(own.rules || [], own.coefficients || [], own.suppliers || [], own.integrations || []);
+    for (const rel of required) {
+      if (!fs.existsSync(path.join(DIR, name, rel))) problems.push(name + ': нет обязательного файла ' + rel);
+    }
     for (const r of p.rights) if (known.size && !known.has(r)) problems.push(name + ': неизвестное право ' + r);
     for (const r of p.rules) {
       if (!MASKS.includes(Number(r.mask))) problems.push(name + ': ' + r.id + ' — маска ' + r.mask);
