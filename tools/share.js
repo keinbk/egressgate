@@ -24,7 +24,16 @@ const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
-const SHARE = process.env.SHARE_DIR ? String(process.env.SHARE_DIR) : path.join(DATA, 'share');
+// каталог шары: переменная окружения, иначе data/share.json { "dir": "S:\\" }, иначе data/share
+function shareDir() {
+  if (process.env.SHARE_DIR) return String(process.env.SHARE_DIR);
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(DATA, 'share.json'), 'utf8'));
+    if (c && c.dir) return String(c.dir);
+  } catch (e) { /* нет конфига — берём локальный каталог */ }
+  return path.join(DATA, 'share');
+}
+const SHARE = shareDir();
 const MANIFEST = path.join(SHARE, 'manifest.jsonl');
 const BOXES = ['est', 'buyer', 'asus', 'owner'];
 
