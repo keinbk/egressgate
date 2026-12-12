@@ -1,0 +1,14 @@
+{
+  "role": "buyer",
+  "version": 1,
+  "note": "закупщик: поставщики, источники цен, разрешённые операции; секреты — вне профиля",
+  "rights": ["sandbox", "message", "files", "suppliers:read", "mail:own"],
+  "rules": ["rules/prices.json", "rules/actions.json"],
+  "suppliers": ["suppliers/suppliers.json"],
+  "integrations": ["integrations/providers.json"],
+  "knowledge": [
+    { "id": "K-SUP", "title": "Реестр поставщиков и точки API", "source": "docs/SUPPLIERS.md", "tags": ["suppliers", "prices"] }
+  ],
+  "routes": ["цен", "поставщик", "прайс", "налич"],
+  "checks": ["monitoring-cen", "ссылка и дата у каждой цены"]
+}

@@ -1,0 +1,13 @@
+{
+  "role": "estimator",
+  "version": 1,
+  "note": "сметчик: форма, коэффициенты с условиями, проверки сметы",
+  "rights": ["sandbox", "message", "files", "estimates:read", "estimates:write", "acts:read", "acts:parse"],
+  "rules": ["rules/estimate-format.json", "rules/calculation.json"],
+  "coefficients": ["coefficients/coefficients.json"],
+  "knowledge": [
+    { "id": "K-SMETA", "title": "Правила смет: форма, наценка, K, примечания", "source": "СМЕТЫ_ПРАВИЛА.md", "tags": ["estimates"] }
+  ],
+  "routes": ["смет", "акт", "монт"],
+  "checks": ["smeta_check", "smeta_act_check"]
+}

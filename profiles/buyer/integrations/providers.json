@@ -1,0 +1,20 @@
+[
+  {
+    "id": "price_api_1",
+    "supplier_id": "SUP-EX-1",
+    "type": "api",
+    "capabilities": ["price_lookup", "stock_lookup"],
+    "allowed_ops": ["search", "price", "compare"],
+    "secret_ref": "vault:supplier-1-token",
+    "note": "В профиле только идентификатор секрета; сам ключ в защищённом хранилище."
+  },
+  {
+    "id": "price_csv_2",
+    "supplier_id": "SUP-EX-2",
+    "type": "csv",
+    "capabilities": ["price_lookup"],
+    "allowed_ops": ["search", "price", "compare"],
+    "secret_ref": null,
+    "note": "Прайс-лист файлом, без ключей."
+  }
+]
