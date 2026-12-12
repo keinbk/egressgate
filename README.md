@@ -208,6 +208,10 @@ integrations  MCP server and LangChain / LlamaIndex adapters
 prompt filtering    other tools do that
 model calls         EgressGate decides what leaves, not what is asked
 TLS out of the box  the service speaks HTTP; one command enables HTTPS for an office LAN
+trust boundary      the gate runs next to the agent, with the same rights and the same
+                    files: it catches mistakes, not deliberate tampering by code that
+                    already runs on the machine. Against that, keys and data have to
+                    belong to another user or another machine.
 ```
 
 ## Try it in a minute
