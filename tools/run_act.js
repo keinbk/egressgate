@@ -107,8 +107,9 @@ function priceFor(name) {
     console.log('заполни ' + path.join('data', 'prices.json') + ' (образец: examples/prices.json)');
     process.exit(3);
   }
-  // Позиция акта даёт до двух строк сметы: материалы и работы (у каждой своя
-  // цена и своя розница). Позиции без цены — расходники, отдельной строкой не идут.
+  // Позиция акта даёт до двух строк сметы: материалы и работы.
+  // Материалы: розница поставщика R → наша = R × (1 − скидка) → цена клиенту ×1,4.
+  // Работы: наши расценки, без скидки (это не поставщик).
   const rows = [];
   const consumables = [];
   (parsed.positions || []).forEach((p) => {
@@ -117,14 +118,18 @@ function priceFor(name) {
     const unit = p.unit || 'шт';
     if (pr.mat + pr.work <= 0) { consumables.push(p.name); return; }
     if (pr.mat > 0) {
-      const price = Number((pr.mat * 1.4).toFixed(4));
-      rows.push({ no: rows.length + 1, kind: 'materials', name: p.name, unit, qty, cost: pr.mat, price,
-        cost_sum: Number((pr.mat * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
+      const our = Number((pr.mat * (1 - discount)).toFixed(4));
+      const price = Number((our * 1.4).toFixed(4));
+      rows.push({ no: rows.length + 1, kind: 'materials', name: p.name, unit, qty,
+        list_price: pr.mat, our, price,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
     }
     if (pr.work > 0) {
-      const price = Number((pr.work * 1.4).toFixed(4));
-      rows.push({ no: rows.length + 1, kind: 'labor', name: p.name + ' — работы', unit, qty, cost: pr.work, price,
-        cost_sum: Number((pr.work * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
+      const our = pr.work;
+      const price = Number((our * 1.4).toFixed(4));
+      rows.push({ no: rows.length + 1, kind: 'labor', name: p.name + ' — работы', unit, qty,
+        list_price: pr.work, our, price,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
     }
   });
   if (!rows.length) { console.log('в разборе нет позиций с ценой — нечего считать'); process.exit(3); }
@@ -135,12 +140,12 @@ function priceFor(name) {
   const labor = Number(rows.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.cost_sum, 0).toFixed(2));
   const cost = Number((materialsRaw + labor).toFixed(2));
   const contract = Number((cost * 1.4).toFixed(2));
-  let total = Number(rows.reduce((s, p) => s + p.sum, 0).toFixed(2));
+  let total = Number(rows.reduce((s, p) => s + Math.round(p.sum * 100), 0) / 100);
   if (total < contract && contract - total < 0.1) {
     const big = rows.slice().sort((a, b) => b.sum - a.sum)[0];
     big.sum = Number((big.sum + (contract - total)).toFixed(2));
     big.price = Number((big.sum / big.qty).toFixed(4));
-    total = Number(rows.reduce((s, p) => s + p.sum, 0).toFixed(2));
+    total = Number(rows.reduce((s, p) => s + Math.round(p.sum * 100), 0) / 100);
   }
   const smeta = {
     title: 'Смета по акту', doc: 'estimate', profile: 'estimator',
@@ -150,21 +155,22 @@ function priceFor(name) {
   if (consumables.length) {
     smeta.notes = ['расходники учтены в цене работ: ' + consumables.join(', ')];
   }
-  // внутренняя смета: наша цена = розница − 10 % (учебная скидка закупщика).
+  // внутренняя смета — для анализа и учёта: наши цены (розница поставщика − 10 %
+  // для материалов, наши расценки для работ) и договор ×1,4 для сверки.
   // Метка internal: true держит её вне клиентского пакета.
-  const ourTotal = Number(rows.reduce((s, p) => s + p.price * (1 - discount) * p.qty, 0).toFixed(2));
+  const ourTotal = Number(rows.reduce((s, p) => s + Math.round(p.cost_sum * 100), 0) / 100);
+  const listTotal = Number(rows.reduce((s, p) => s + p.list_price * p.qty, 0).toFixed(2));
   const internal = {
     title: 'Внутренняя смета', doc: 'internal_estimate', internal: true,
-    positions: rows.map((p) => {
-      const our = Number((p.price * (1 - discount)).toFixed(4));
-      return { no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty,
-        list_price: p.price, discount, cost: our, cost_sum: Number((our * p.qty).toFixed(2)) };
-    }),
-    totals: { list_cost: total, cost: ourTotal, discount_total: Number((total - ourTotal).toFixed(2)) },
+    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty,
+      list_price: p.list_price, discount: p.kind === 'materials' ? discount : 0,
+      cost: p.cost, cost_sum: p.cost_sum, contract: Number((p.cost * 1.4).toFixed(4)) })),
+    totals: { list_cost: listTotal, cost: ourTotal, discount_total: Number((listTotal - ourTotal).toFixed(2)),
+      contract: Number((ourTotal * 1.4).toFixed(2)) },
   };
   const kp = {
     title: 'КП заказчику', doc: 'kp',
-    positions: rows.map((p) => ({ no: p.no, name: p.name, unit: p.unit, qty: p.qty, price: p.price, sum: p.qty * p.price })),
+    positions: rows.map((p) => ({ no: p.no, name: p.name, unit: p.unit, qty: p.qty, price: p.price, sum: p.sum })),
     totals: { total },
   };
   const files = { smeta: path.join(OUT, 'Смета по акту.json'), internal: path.join(OUT, 'Внутренняя смета.json'), kp: path.join(OUT, 'КП заказчику.json') };
