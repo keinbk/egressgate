@@ -65,6 +65,15 @@ function run(args, env) {
   check('валидатор ловит право, условия и секрет', bad.code === 1 && /magic:admin/.test(bad.out) && /нет условий/.test(bad.out) && /vault:\/env:/.test(bad.out), bad.out.split('\n').slice(1, 3).join(' | '));
   fs.rmSync(dir, { recursive: true, force: true });
 
+  // снимок контекста записывает профиль и его хеш
+  const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snap-profile-'));
+  const ctxOut = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'context.js'), 'assemble', 'сделай смету по акту', '--profile', 'estimator'],
+    { cwd: ROOT, encoding: 'utf8', timeout: 60000, env: { ...process.env, EGRESSGATE_DATA: snapDir } });
+  const snap = JSON.parse(fs.readFileSync(path.join(snapDir, 'context', 'latest.json'), 'utf8'));
+  check('снимок хранит профиль и хеш', snap.profile && snap.profile.id === 'estimator' && snap.profile.profile_hash === est.profile_hash, (snap.profile && snap.profile.profile_hash) || 'нет');
+  check('в снимке есть версии коэффициентов', snap.profile && snap.profile.coefficients.length === 2 && snap.profile.coefficients.every((c) => c.id && c.version), JSON.stringify(snap.profile && snap.profile.coefficients));
+  fs.rmSync(snapDir, { recursive: true, force: true });
+
   const okAll = results.every(Boolean);
   console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
   if (!okAll) process.exit(1);

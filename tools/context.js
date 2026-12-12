@@ -25,6 +25,7 @@ const path = require('path');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
 const snapshotLog = require('./snapshot_log');
+const rolePack = require('./role_pack');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -231,9 +232,12 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, ex
 }
 
 function cmdAssemble() {
-  const task = process.argv.slice(3).filter((a) => !a.startsWith('--')).join(' ').trim();
+  const args = process.argv.slice(3);
+  const profIdx = args.indexOf('--profile');
+  const roleName = profIdx >= 0 ? args[profIdx + 1] : '';
+  const task = args.filter((a, i) => !a.startsWith('--') && !(profIdx >= 0 && i === profIdx + 1)).join(' ').trim();
   if (!task) {
-    console.log('нужно: context.js assemble "<задача>"');
+    console.log('нужно: context.js assemble "<задача>" [--profile <роль>]');
     return 2;
   }
   const cls = classify(task);
@@ -247,7 +251,13 @@ function cmdAssemble() {
   const excluded = rules.filter((r) => losers.has(r.id));
   const dropped = [...droppedRules, ...droppedKnowledge];
 
-  const body = packMarkdown(task, cls, route, effective, knowledge, conflicts, dropped, excluded);
+  const profile = roleName ? rolePack.pack(roleName) : null;
+  let body = packMarkdown(task, cls, route, effective, knowledge, conflicts, dropped, excluded);
+  if (profile) {
+    body = body + '\nПрофиль: ' + profile.role + ' v' + profile.version + ' · хеш ' + profile.profile_hash
+      + ' · коэффициентов ' + profile.coefficients.length
+      + ' · поставщиков ' + profile.suppliers.length + '\n';
+  }
   const snapshot = {
     id: snapshotId(),
     at: new Date().toISOString(),
@@ -259,6 +269,14 @@ function cmdAssemble() {
     knowledge: knowledge.map((k) => ({ id: k.id, version: k.version, sha256: k.sha })),
     conflicts,
     dropped,
+    profile: profile ? {
+      id: profile.role,
+      version: profile.version,
+      profile_hash: profile.profile_hash,
+      coefficients: profile.coefficients.map((c) => ({ id: c.id, version: c.version })),
+      suppliers: profile.suppliers.length,
+      integrations: profile.integrations.length,
+    } : null,
     context_sha256: sha256(body),
   };
   // подпись: снимок нельзя переписать, не сломав подпись
@@ -293,6 +311,7 @@ function cmdAssemble() {
   console.log('---');
   console.log('снимок: ' + path.relative(ROOT, path.join(SNAP_DIR, snapshot.id + '.json')));
   console.log('хеш контекста: ' + snapshot.context_sha256.slice(0, 16) + '… · правил ' + rules.length + ' · знаний ' + knowledge.length + ' · конфликтов ' + conflicts.length);
+  if (profile) console.log('профиль: ' + profile.role + ' v' + profile.version + ' · хеш ' + profile.profile_hash);
   return 0;
 }
 
