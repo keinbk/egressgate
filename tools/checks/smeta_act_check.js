@@ -41,6 +41,7 @@ if (!positions.length) { console.log('❌ в смете нет позиций');
 
 let missing = 0;
 for (const [i, p] of positions.entries()) {
+  if (p.not_in_act) continue; // расходники и транспорт по определению не из акта
   const words = normalize(p.name).split(' ').filter((w) => w.length >= 4);
   const found = words.length
     ? words.some((w) => actText.includes(w))

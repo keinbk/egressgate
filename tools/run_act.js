@@ -152,6 +152,13 @@ function priceFor(name) {
         cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: 0 });
     }
   });
+  // расходники и транспорт из наших смет входят в себестоимость (как отдельные
+  // строки материалов), поэтому и в формуле K они в ΣL
+  const extra = Number((prices && prices.consumables) || 0) + Number((prices && prices.transport) || 0);
+  if (extra > 0) {
+    rows.push({ no: rows.length + 1, kind: 'materials', name: 'расходники и транспорт', unit: 'компл', qty: 1,
+      list_price: extra, our: extra, price: extra, cost: extra, cost_sum: extra, sum: 0, not_in_act: true });
+  }
   // J = 1,1 к материалам; K подбираем под наценку 1,4: K = 1,4 + 0,3 × ΣL / ΣN
   // работы обязательны: смета без работ — признак, что их забыли, а не повод
   // накрутить материал на 1,4. Честнее остановиться и сказать об этом.
@@ -184,7 +191,7 @@ function priceFor(name) {
   }
   const smeta = {
     title: 'Смета по акту', doc: 'estimate', profile: 'estimator',
-    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty, cost: p.cost, cost_sum: p.cost_sum, price: p.price, sum: p.sum })),
+    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty, cost: p.cost, cost_sum: p.cost_sum, price: p.price, sum: p.sum, ...(p.not_in_act ? { not_in_act: true } : {}) })),
     totals: { materials_raw: materialsRaw, labor, cost, contract, total },
   };
   if (consumables.length) {
