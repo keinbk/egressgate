@@ -95,6 +95,23 @@ async function main() {
   const roleOwn = run([tool('roles.js'), 'add', 'owner', '--rights', 'danger:approve,files,message'], hubEnv());
   expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0 && roleOwn.code === 0);
 
+  // 1b. реестр правил: агент увидит их в наборе, а снимок отметит использование
+  writeJson(path.join(HUB, 'rules.json'), [
+    { id: 'R-101', text: 'Смета уходит заказчику только после сертификата и подписи сметчика', mask: 32, tag: 'estimates' },
+    { id: 'R-102', text: 'Договор = себестоимость × 1,4; ИТОГО не меньше договора', mask: 24, tag: 'estimates' },
+    { id: 'R-103', text: 'Цена материала в смете — только с источником и датой', mask: 16, tag: 'estimates' },
+    { id: 'R-104', text: 'Справочно: региональный коэффициент — только при известном регионе', mask: 8, tag: 'estimates' },
+  ]);
+  const leasesInit = run([tool('rule_leases.js'), 'init'], hubEnv());
+  expect('правила получили аренды', leasesInit.code === 0 && /аренд/.test(leasesInit.out), firstLine(leasesInit.out));
+  // два правила «давно не спрашивали»: снимок должен снова отметить их использованными
+  const leasesAged = readJson(path.join(HUB, 'rule_leases.json')) || {};
+  const old = new Date(Date.now() - 2000 * 3600000).toISOString();
+  for (const id of ['R-102', 'R-103']) {
+    if (leasesAged[id]) { leasesAged[id].last_used = old; leasesAged[id].issued = old; }
+  }
+  writeJson(path.join(HUB, 'rule_leases.json'), leasesAged);
+
   const server = spawn(process.execPath, [path.join(ROOT, 'tools', 'control_server.js'), '--port', String(PORT)], {
     cwd: ROOT, env: { ...process.env, ...hubEnv() }, stdio: 'ignore',
   });
@@ -258,6 +275,11 @@ async function main() {
   const ctxId = (ctx.out.match(/ctx-[\w-]+/) || [])[0] || '';
   expect('снимок контекста собран', ctx.code === 0 && Boolean(ctxId), ctxId);
   const snap = readJson(path.join(HUB, 'context', ctxId + '.json')) || {};
+  expect('в снимке правила темы', (snap.rules || []).length >= 3, 'правил ' + (snap.rules || []).length);
+  // правило, попавшее в снимок, отмечается использованным — «простой» не врёт
+  const leasesAfter = readJson(path.join(HUB, 'rule_leases.json')) || {};
+  const marked = Object.values(leasesAfter).filter((l) => l.last_used && (Date.now() - Date.parse(l.last_used)) < 15000).length;
+  expect('использование правил отмечено в аренде', marked >= 2, 'отмечено ' + marked);
   expect('в снимке профиль сметчика и его хеш',
     snap.profile && snap.profile.id === 'estimator' && snap.profile.profile_hash === est.profile_hash,
     snap.profile ? snap.profile.profile_hash : 'нет профиля');
@@ -289,6 +311,8 @@ async function main() {
   const cert = readJson(path.join(CERTS, flow + '.json')) || {};
   expect('в сертификате профиль и его хеш', cert.context && cert.context.profile && cert.context.profile.profile_hash === est.profile_hash,
     cert.context && cert.context.profile ? cert.context.profile.profile_hash : 'нет профиля');
+  expect('в сертификате перечислены правила', ((cert.context && cert.context.rules) || []).length >= 3,
+    'правил ' + (((cert.context && cert.context.rules) || []).length));
   expect('снимок в сертификате подписан', cert.context && cert.context.signed === true);
   expect('в сертификате нет локальных путей', !JSON.stringify(cert).includes(SB), cert.file);
 
