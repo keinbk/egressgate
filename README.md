@@ -32,6 +32,7 @@ an agent behind the gate  "here is a pass for a file with this hash" → and onl
 ```
 routing   address server for rules, skills and knowledge (10.1 / 10.2 / 10.3, mask = importance)
           raw (prefilter) → mangle (labels) → route → port check → context snapshot
+          ARP registry: MAC identity, content hash, scope migration history
           model choice by complexity (anycast): small task — small model
 release   certificate-bound artefacts: hash, checks, signature, expiry, audit log
 ```
