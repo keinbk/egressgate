@@ -14,6 +14,7 @@ context_snapshot      снимок контекста, на котором го�
 required_capabilities price_lookup, stock_lookup, …
 status                pending → claimed → done
 lease_owner           кто держит аренду
+lease_gen             поколение аренды: растёт на каждом claim
 lease_expires_at      до какого времени
 attempts              сколько раз брали
 idem                  ключ идемпотентности задачи
@@ -25,8 +26,8 @@ idem                  ключ идемпотентности задачи
 node tools/task_lease.js add --task-id T1 --route procurement --profile buyer \
      --snapshot ctx-123 --capabilities "price_lookup,stock_lookup" [--idem key]
 node tools/task_lease.js claim T1 --owner buyer-a [--lease-ms 60000]
-node tools/task_lease.js release T1 --owner buyer-a
-node tools/task_lease.js done T1 --owner buyer-a
+node tools/task_lease.js release T1 --owner buyer-a --gen 2
+node tools/task_lease.js done T1 --owner buyer-a --gen 2
 node tools/task_lease.js reap        просроченные аренды → снова свободны
 node tools/task_lease.js show --json
 ```
@@ -39,7 +40,24 @@ node tools/task_lease.js show --json
 просрочка          reap возвращает задачу в pending
 повтор по idem     не создаёт дубль задачи
 done               выполненную задачу заново не захватить
+поколение          done/release без --gen отклоняются; чужое поколение — тоже
 ```
+
+## Поколение аренды (fencing)
+
+Каждый `claim` увеличивает `lease_gen`. Закрыть аренду может только её текущее
+поколение. Зачем: узел завис, аренда истекла, узел перезапустился и взял ту же
+задачу заново — это уже поколение 2. Старый процесс того же узла (тот же
+`lease_owner`) сохранил бы устаревший результат поверх нового, если бы хватало
+проверки одного владельца. Теперь он получает отказ «аренда перехвачена».
+
+```
+node tools/task_lease.js done T1 --owner buyer-a --gen 2   ✅
+node tools/task_lease.js done T1 --owner buyer-a --gen 1   ❌ устаревшее поколение
+```
+
+Проверено: `tests/task_lease.js` (16 проверок, включая зомби-процесс узла)
+и `tests/task_lease_race.js` (4 проверки, гонка восьми claim).
 
 ## Чего НЕ гарантируется
 

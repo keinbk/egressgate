@@ -3,13 +3,19 @@
 //   node tools/task_lease.js add --task-id T1 --route procurement --profile buyer \
 //        --snapshot ctx-123 --capabilities "price_lookup,stock_lookup" [--idem key]
 //   node tools/task_lease.js claim T1 --owner buyer-a [--lease-ms 30000]
-//   node tools/task_lease.js release T1 --owner buyer-a
-//   node tools/task_lease.js done T1 --owner buyer-a
+//   node tools/task_lease.js release T1 --owner buyer-a --gen 2
+//   node tools/task_lease.js done T1 --owner buyer-a --gen 2
 //   node tools/task_lease.js reap                 просроченные аренды → снова свободны
 //   node tools/task_lease.js show [--json]
 //
 // Lease не равно exactly-once: результат может быть потерян после внешнего вызова.
 // Поэтому у задачи есть idem, а необратимые действия — только после подтверждения.
+//
+// Поколение аренды (lease_gen). Каждый claim увеличивает поколение. Закрыть аренду
+// (done/release) может только её текущее поколение: узел, который завис, перезапустился
+// и взял ту же задачу заново, получает новое поколение, и старый процесс узла уже не
+// может записать устаревший результат поверх нового. Без --gen закрытие отклоняется:
+// «кто именно держит аренду» и «какого она поколения» — одно доказательство, не два.
 const fs = require('fs');
 const path = require('path');
 
@@ -77,6 +83,8 @@ function add(o) {
     status: 'pending',
     lease_owner: null,
     lease_expires_at: null,
+    // поколение аренды: ноль — задача ещё ни разу не бралась
+    lease_gen: 0,
     attempts: 0,
     idem: idem || null,
     created_at: iso(now()),
@@ -97,6 +105,7 @@ function claim(id, owner, leaseMs) {
   if (t.status === 'claimed' && !expired) return { ok: false, why: 'задача занята: ' + t.lease_owner, lease_owner: t.lease_owner };
   t.status = 'claimed';
   t.lease_owner = owner;
+  t.lease_gen = Number(t.lease_gen || 0) + 1;
   t.lease_expires_at = iso(now() + Number(leaseMs || DEFAULT_LEASE_MS));
   t.attempts = Number(t.attempts || 0) + 1;
   t.updated_at = iso(now());
@@ -104,11 +113,21 @@ function claim(id, owner, leaseMs) {
   return { ok: true, task: t };
 }
 
-function release(id, owner, status) {
+function release(id, owner, status, gen) {
   const rows = load();
   const t = rows.find((r) => r.task_id === id);
   if (!t) return { ok: false, why: 'нет задачи ' + id };
   if (t.lease_owner !== owner) return { ok: false, why: 'аренда принадлежит ' + (t.lease_owner || 'никому') + ', не ' + owner };
+  // закрытие называется поколением: иначе узел после перезапуска закроет задачу
+  // устаревшим результатом, а перехваченную аренду не отличить от своей
+  if (gen === undefined || gen === null || String(gen) === '') {
+    return { ok: false, why: 'нужен --gen: текущее поколение аренды ' + Number(t.lease_gen || 0) };
+  }
+  const g = Number(gen);
+  if (!Number.isFinite(g)) return { ok: false, why: 'поколение аренды должно быть числом, передано «' + gen + '»' };
+  if (Number(t.lease_gen || 0) !== g) {
+    return { ok: false, why: 'аренда перехвачена: у задачи поколение ' + Number(t.lease_gen || 0) + ', у исполнителя ' + g + ' — результат устарел' };
+  }
   t.status = status || 'pending';
   t.lease_owner = null;
   t.lease_expires_at = null;
@@ -144,11 +163,11 @@ if (require.main === module) {
   if (cmd === 'claim') {
     const r = locked(() => claim(process.argv[3], arg('--owner'), arg('--lease-ms')));
     if (!r) { console.log('не удалось взять замок задач'); process.exit(1); }
-    console.log(r.ok ? 'аренда: ' + r.task.task_id + ' · ' + r.task.lease_owner + ' до ' + r.task.lease_expires_at : r.why);
+    console.log(r.ok ? 'аренда: ' + r.task.task_id + ' · ' + r.task.lease_owner + ' до ' + r.task.lease_expires_at + ' · поколение ' + r.task.lease_gen : r.why);
     process.exit(r.ok ? 0 : 1);
   }
   if (cmd === 'release' || cmd === 'done') {
-    const r = locked(() => release(process.argv[3], arg('--owner'), cmd === 'done' ? 'done' : 'pending'));
+    const r = locked(() => release(process.argv[3], arg('--owner'), cmd === 'done' ? 'done' : 'pending', arg('--gen', '')));
     if (!r) { console.log('не удалось взять замок задач'); process.exit(1); }
     console.log(r.ok ? 'задача ' + r.task.task_id + ' → ' + r.task.status : r.why);
     process.exit(r.ok ? 0 : 1);
@@ -163,10 +182,10 @@ if (require.main === module) {
     const rows = load();
     if (flag('--json')) { console.log(JSON.stringify(rows)); process.exit(0); }
     console.log('задач: ' + rows.length);
-    for (const t of rows) console.log('  ' + t.task_id.padEnd(16) + String(t.status).padEnd(9) + (t.profile_id || '—').padEnd(12) + 'аренда: ' + (t.lease_owner || '—') + (t.lease_expires_at ? ' до ' + t.lease_expires_at : ''));
+    for (const t of rows) console.log('  ' + t.task_id.padEnd(16) + String(t.status).padEnd(9) + (t.profile_id || '—').padEnd(12) + 'аренда: ' + (t.lease_owner || '—') + (t.lease_expires_at ? ' до ' + t.lease_expires_at : '') + (t.lease_gen ? ' · поколение ' + t.lease_gen : ''));
     process.exit(0);
   }
-  console.log('команды: add | claim <id> --owner | release <id> --owner | done <id> --owner | reap | show');
+  console.log('команды: add | claim <id> --owner | release <id> --owner --gen | done <id> --owner --gen | reap | show');
   process.exit(2);
 }
 

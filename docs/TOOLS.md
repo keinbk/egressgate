@@ -50,6 +50,7 @@ tests/router.js tests/route_hygiene.js tests/firewall.js tests/policy.js tests/c
 tests/share.js tests/worker.js tests/scenario.js tests/docx_act.js tests/sandbox.js tests/sign.js tests/guarantees.js
 tests/approvals.js tests/execute.js tests/launch.js tests/setup.js tests/addressing.js tests/integrations.js
 tests/fuzz.js tests/privacy.js tests/memory.js tests/leases.js tests/tasks.js tests/dispatch.js tests/control.js
+tests/task_lease.js tests/task_lease_race.js tests/node_provenance.js tests/mode_b.js tests/rule_leases.js
 tests/profiles.js tests/rules.js tests/journal.js tests/arp.js tests/server.js tests/mcp_flow.js
 ```
 

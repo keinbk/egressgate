@@ -47,7 +47,9 @@ function runAsync(args) {
   // повторный claim владельцем после done невозможен
   const win = winners[0] ? winners[0].out.match(/аренда: RACE-1 · ([\w-]+)/) : null;
   const owner = win ? win[1] : 'w-0';
-  runSync(['done', 'RACE-1', '--owner', owner]);
+  const gen = JSON.parse(fs.readFileSync(path.join(TMP, 'tasks.json'), 'utf8')).tasks[0].lease_gen;
+  const close = runSync(['done', 'RACE-1', '--owner', owner, '--gen', String(gen)]);
+  check('победитель закрывает задачу своим поколением', close.code === 0, close.out.slice(0, 50));
   const again = runSync(['claim', 'RACE-1', '--owner', 'w-9']);
   check('выполненную задачу заново не взять', again.code !== 0 && /выполнена/.test(again.out), again.out.slice(0, 50));
 

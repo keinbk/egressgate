@@ -4,7 +4,7 @@
 //   node tools/firewall.js open "смета: объект А, корпус 1"   открыть соединение (вернёт id)
 //   node tools/firewall.js ask <id> "вопрос"                задать вопрос владельцу (TCP)
 //   node tools/firewall.js answer <id> "ответ"              получить ответ
-//   node tools/firewall.js certify <id> "файл.xlsx"        прогнать проверки и выдать сертификат
+//   node tools/firewall.js certify <id> "файл.xlsx" [--producer <узел> [--lease <задача> --gen N] [--input <файл>]]
 //   node tools/firewall.js send <id>                        попытка отдать результат
 //   node tools/firewall.js reject <id> "причина"            вернуть в работу
 //   node tools/firewall.js status                           таблица соединений
@@ -212,7 +212,74 @@ function verifyProof(rec, message, proof) {
   }
 }
 
-function certify(st, flow, target, ctxId) {
+// Происхождение артефакта: кто его произвёл и по какой аренде.
+//
+// Ключ узла подтверждает личность, но не правильность результата. Поэтому
+// производитель записывается в сертификат отдельным полем producer и входит в
+// подпись: по сертификату видно, что файл произвёл узел gen-1 по аренде задачи T1
+// поколения 2 от входа с хешем X. Проверка результата (checks) остаётся отдельным,
+// независимым доказательством — доверие и исполнение не смешиваются.
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
+}
+
+function resolveProducer(opts) {
+  const node = String((opts && opts.node) || '').trim();
+  if (!node) return { producer: null };
+
+  const w = readJson(path.join(DATA, 'workers.json'), { workers: [] });
+  const workers = Array.isArray(w) ? w : (Array.isArray(w.workers) ? w.workers : []);
+  const worker = workers.find((x) => x.id === node) || null;
+
+  let ident = readJson(path.join(DATA, 'identities', node + '.json'), null);
+  if (ident && (ident.revoked || new Date(ident.expires) < new Date())) ident = null;
+  if (!worker && !ident) {
+    return { refused: 'производитель «' + node + '» неизвестен: нет ни работника в workers.json, ни действующего удостоверения' };
+  }
+
+  const producer = { node, kind: worker ? 'worker' : 'identity', at: new Date().toISOString().replace('T', ' ').slice(0, 16) };
+  if (worker) {
+    producer.profile = worker.profile_id || '';
+    producer.capabilities = worker.capabilities || [];
+  }
+  if (ident) {
+    producer.role = ident.role || '';
+    producer.identity = ident.id;
+  }
+
+  // аренда: без живой аренды именно этого узла происхождение не подтверждается
+  const leaseId = String((opts && opts.lease) || '').trim();
+  if (leaseId) {
+    const t = readJson(path.join(DATA, 'tasks.json'), { tasks: [] });
+    const tasks = Array.isArray(t) ? t : (Array.isArray(t.tasks) ? t.tasks : []);
+    const task = tasks.find((x) => x.task_id === leaseId);
+    if (!task) return { refused: 'аренды «' + leaseId + '» нет — происхождение не подтверждается' };
+    if (task.status !== 'claimed') return { refused: 'задача «' + leaseId + '» не в аренде (' + task.status + ') — производитель её не держал' };
+    if (task.lease_owner !== node) return { refused: 'аренда «' + leaseId + '» у «' + task.lease_owner + '», а не у «' + node + '»' };
+    if (task.lease_expires_at && new Date(task.lease_expires_at).getTime() <= Date.now()) {
+      return { refused: 'аренда «' + leaseId + '» истекла — результат не принимаю, возьмите задачу заново' };
+    }
+    const gen = Number(opts.gen);
+    if (!Number.isFinite(gen)) return { refused: 'с --lease нужен --gen: поколение аренды (task_lease.js show)' };
+    if (gen !== Number(task.lease_gen || 0)) {
+      return { refused: 'поколение аренды не совпадает: у задачи ' + Number(task.lease_gen || 0) + ', передано ' + gen + ' — аренду перехватили' };
+    }
+    producer.lease = { task_id: task.task_id, gen, owner: task.lease_owner, expires: task.lease_expires_at };
+  } else if (opts && String(opts.gen || '') !== '') {
+    return { refused: '--gen без --lease ничего не доказывает: укажите задачу' };
+  }
+
+  // вход: чем задача была накормлена — хеш входа связывает артефакт с исходником
+  const inputFile = String((opts && opts.input) || '').trim();
+  if (inputFile) {
+    const h = sha256(inputFile);
+    if (!h) return { refused: 'входной файл не читается: ' + path.basename(inputFile) + ' — связь с исходником не доказать' };
+    producer.input = { file: path.basename(inputFile), sha256: h };
+  }
+  return { producer };
+}
+
+function certify(st, flow, target, ctxId, producer) {
   // одобрение обязательно и должно быть подписанным: флага approved недостаточно
   if (flow.policy && flow.policy.verdict === 'approval') {
     const ap = flow.approval || null;
@@ -300,6 +367,8 @@ function certify(st, flow, target, ctxId) {
     verdict: ok ? 'пройдено' : 'не пройдено',
     // снимок контекста входит в подпись: доказательство связано с сертификатом
     context: snap || null,
+    // производитель (если назван) входит в подпись тем же порядком: узел, аренда, вход
+    ...(producer ? { producer } : {}),
   };
   if (cert.context && cert.context.error) return { refused: cert.context.error };
   // подпись обязательна: сертификата без действительной подписи не существует
@@ -592,28 +661,43 @@ if (cmd === 'answer') {
 if (cmd === 'certify') {
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
-  // аргументы: <id> <файл> [--context ctx-…]
+  // аргументы: <id> <файл> [--context ctx-…] [--producer <узел> [--lease <задача> --gen N] [--input <файл>]]
   const args = rest.slice();
-  const ctxAt = args.indexOf('--context');
-  let ctxId = '';
-  if (ctxAt >= 0) {
-    ctxId = args[ctxAt + 1] || '';
-    if (!ctxId || ctxId.startsWith('--')) {
-      console.log('❌ после --context нужен id снимка (context.js list покажет)');
+  const take = (name) => {
+    const i = args.indexOf(name);
+    if (i < 0) return '';
+    const v = args[i + 1] || '';
+    if (!v || v.startsWith('--')) {
+      console.log('❌ после ' + name + ' нужно значение');
       process.exit(2);
     }
-    args.splice(ctxAt, 2);
+    args.splice(i, 2);
+    return v;
+  };
+  const ctxId = take('--context');
+  const prodNode = take('--producer');
+  const prodLease = take('--lease');
+  const prodGen = take('--gen');
+  const prodInput = take('--input');
+  if (prodLease && prodGen === '') {
+    console.log('❌ с --lease нужен --gen: поколение аренды (task_lease.js show)');
+    process.exit(2);
   }
   const target = args[1] || '';
   if (!target) {
-    console.log('❌ не указан файл: certify <id> "<файл>" [--context <id>]');
+    console.log('❌ не указан файл: certify <id> "<файл>" [--context <id>] [--producer <узел>]');
     process.exit(2);
   }
   if (flow.state === 'waiting-answer') {
     console.log('❌ нельзя: есть неотвеченный вопрос — сначала answer');
     process.exit(2);
   }
-  const cert = certify(st, flow, target, ctxId);
+  const prod = resolveProducer({ node: prodNode, lease: prodLease, gen: prodGen, input: prodInput });
+  if (prod.refused) {
+    console.log('❌ ' + prod.refused);
+    process.exit(3);
+  }
+  const cert = certify(st, flow, target, ctxId, prod.producer);
   if (cert.refused) {
     console.log('❌ ' + cert.refused);
     process.exit(cert.refused.includes('подтверждение') ? 7 : 3);
@@ -621,6 +705,12 @@ if (cmd === 'certify') {
   console.log('сертификат: ' + cert.verdict);
   cert.checks.forEach((c) => console.log('  ' + (c.pass === true ? '✅' : c.pass === false ? '❌' : '• ') + ' ' + c.check + ' — ' + c.note));
   console.log('файл: ' + flow.certificate);
+  if (cert.producer) {
+    const p = cert.producer;
+    console.log('производитель: ' + p.node + ' (' + p.kind + (p.profile ? ', профиль ' + p.profile : '') + (p.role ? ', роль ' + p.role : '') + ')'
+      + (p.lease ? ' · аренда ' + p.lease.task_id + ' поколение ' + p.lease.gen : ' · аренда не названа')
+      + (p.input ? ' · вход ' + p.input.file + ' sha ' + p.input.sha256.slice(0, 12) : ''));
+  }
   if (cert.context) {
     console.log('контекст: ' + cert.context.id + ' (' + (cert.context.exact ? 'выбран явно' : 'последний собранный') + ', подпись ' + (cert.context.signed ? 'сходится' : 'НЕТ') + ')');
   } else {

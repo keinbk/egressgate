@@ -47,7 +47,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check('A4: после смерти и просрочки задачу берёт buyer-b', r1.code === 0 && /освобождено: 1/.test(r1.out) && d3.code === 0 && /buyer-b/.test(d3.out) && tasks()[0].attempts === 2, d3.out);
 
   // A6: работник перезапустился — старую выполненную задачу не получает
-  run(LEASE, ['done', 'T1', '--owner', 'buyer-b']);
+  run(LEASE, ['done', 'T1', '--owner', 'buyer-b', '--gen', String(tasks().find((t) => t.task_id === 'T1').lease_gen)]);
   run(DISPATCH, ['worker', 'add', '--id', 'buyer-a', '--profile', 'buyer', '--capabilities', 'price_lookup']);
   const d4 = run(DISPATCH, ['dispatch', 'T1']);
   check('A6: после перезапуска старая задача не выдаётся', d4.code === 1 && /выполнена/.test(d4.out), d4.out);
@@ -56,7 +56,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check('A6: новый работник берёт только новые задачи', d5.code === 0 && /buyer-a/.test(d5.out), d5.out);
 
   // A7: профиль работника сменился — задача остаётся на своём снимке
-  run(LEASE, ['done', 'T2', '--owner', 'buyer-a']);
+  run(LEASE, ['done', 'T2', '--owner', 'buyer-a', '--gen', String(tasks().find((t) => t.task_id === 'T2').lease_gen)]);
   run(DISPATCH, ['worker', 'add', '--id', 'buyer-a', '--profile', 'estimator', '--capabilities', 'price_lookup']);
   run(DISPATCH, ['worker', 'add', '--id', 'buyer-b', '--profile', 'estimator', '--capabilities', 'price_lookup']);
   run(LEASE, ['add', '--task-id', 'T3', '--route', 'procurement', '--profile', 'buyer', '--snapshot', 'ctx-3', '--capabilities', 'price_lookup', '--idem', 'i3']);
