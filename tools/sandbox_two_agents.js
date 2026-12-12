@@ -233,15 +233,22 @@ async function main() {
   let actText = fallbackAct;
   let actPositions = [];
   const mk = runPy([path.join(ROOT, 'tools', 'pdf_act.py'), 'make', actPdf]);
-  if (mk.code === 0) {
+  // обмен файлами работает и без python: если PDF собрать нечем — в ящик идёт
+  // текстовый акт, разбор цехом будет невозможен, но шлюз и очередь проверяются
+  let actFile = actPdf;
+  if (mk.code !== 0) {
+    actFile = path.join(WORK, 'Акт 41.txt');
+    fs.writeFileSync(actFile, fallbackAct, 'utf8');
+  }
+  {
     // 1) владелец кладёт акт в ящик сметчика — общий шлюз обмена файлами
-    const putEst = run([tool('share.js'), 'put', '--to', 'est', '--kind', 'act', '--file', actPdf, '--from', 'owner'], hubEnv());
+    const putEst = run([tool('share.js'), 'put', '--to', 'est', '--kind', 'act', '--file', actFile, '--from', 'owner'], hubEnv());
     expect('акт лёг в ящик сметчика', putEst.code === 0 && /положено/.test(putEst.out), firstLine(putEst.out));
     // 2) сметчик забирает: смотрит, что это за документ
     const estTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
     let estFile = null;
     try { estFile = JSON.parse(estTake.out.split('\n').filter(Boolean).pop()); } catch (e) { estFile = null; }
-    expect('сметчик видит, что пришёл акт (PDF)', Boolean(estFile && estFile.kind === 'act'), estFile ? estFile.name : 'нет файла');
+    expect('сметчик видит, что пришёл акт', Boolean(estFile && estFile.kind === 'act'), estFile ? estFile.name : 'нет файла');
     if (estFile) {
       // 3) сметчик перекладывает акт в ящик цеха и ставит задание в anycast
       const toAsus = run([tool('share.js'), 'put', '--to', 'asus', '--kind', 'act', '--file', estFile.path, '--from', 'est'], hubEnv());
