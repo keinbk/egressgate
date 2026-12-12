@@ -263,8 +263,12 @@ async function main() {
       const workerLine = (re) => (worker.out.split('\n').find((l) => re.test(l)) || '').trim();
       expect('работник цеха взял задание в аренду', /взял задание:/.test(worker.out), workerLine(/взял задание/));
       expect('работник цеха забрал файл из своего ящика', /забрал файл:/.test(worker.out), workerLine(/забрал файл/));
-      expect('работник цеха вернул разбор в ящик сметчика', /вернул результат: в ящик est/.test(worker.out), workerLine(/вернул результат/));
-      expect('задание в очереди закрыто', /задание закрыто:/.test(worker.out), workerLine(/задание закрыто/));
+      if (actFile === actPdf) {
+        expect('работник цеха вернул разбор в ящик сметчика', /вернул результат: в ящик est/.test(worker.out), workerLine(/вернул результат/));
+        expect('задание в очереди закрыто', /задание закрыто:/.test(worker.out), workerLine(/задание закрыто/));
+      } else {
+        expect('без разбора работник честно пометил неудачу', /разбор не удался/.test(worker.out), workerLine(/разбор не удался/));
+      }
       if (/вернул результат/.test(worker.out)) {
         // 5) сметчик забирает разбор из своего ящика
         const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
