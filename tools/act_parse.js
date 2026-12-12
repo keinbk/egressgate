@@ -16,6 +16,39 @@ const { execFileSync } = require('child_process');
 const file = process.argv[2];
 const asJson = process.argv.includes('--json');
 
+// docx-акт: таблица дефектов и выводы разбираются python-docx (tools/docx_act.py)
+function readDocx(docxFile) {
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  const { spawnSync } = require('child_process');
+  const r = spawnSync(py, [path.join(__dirname, 'docx_act.py'), docxFile], { encoding: 'utf8', timeout: 120000 });
+  try { return JSON.parse(String(r.stdout || '').trim().split('\n').pop()); } catch (e) { return null; }
+}
+
+// склейка: позиции из таблицы + то, что требуется по выводам, без двойников
+function mergeDocx(data) {
+  const positions = [];
+  const brand = (s) => {
+    const m = String(s).match(/[A-ZА-ЯЁ0-9]{2,}[-–][A-ZА-ЯЁ0-9-]{2,}/i);
+    return m ? m[0].toLowerCase() : '';
+  };
+  const seen = new Set();
+  for (const p of (data.positions || [])) {
+    const key = brand(p.name) || p.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    positions.push({ no: positions.length + 1, name: p.name, qty: p.qty, unit: p.unit || 'шт' });
+  }
+  for (const it of (data.items || [])) {
+    const name = String(it.name || '').trim();
+    if (!name || /^для\s/i.test(name)) continue;
+    const key = brand(name) || name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    positions.push({ no: positions.length + 1, name, qty: it.qty > 0 ? it.qty : 1, unit: it.unit || 'шт' });
+  }
+  return positions;
+}
+
 function readPdfText(pdf) {
   // python пишет текст в файл сам: через консоль PowerShell ломает кодировку
   const out = path.join(os.tmpdir(), 'eg-act-' + process.pid + '-' + Date.now() + '.txt');
@@ -50,26 +83,37 @@ function parsePositions(text) {
   return { text: clean.trim(), positions: out };
 }
 
-if (!file) { console.log('нужно: act_parse.js "<акт.pdf>"'); process.exit(2); }
+if (!file) { console.log('нужно: act_parse.js "<акт.pdf|акт.docx>"'); process.exit(2); }
 if (!fs.existsSync(file)) { console.log('нет файла: ' + file); process.exit(2); }
 
 let text = '';
 let source = 'pdf';
-try {
-  text = readPdfText(file);
-} catch (e) {
-  console.log(JSON.stringify({ ok: false, why: 'разбор PDF недоступен: ' + String(e.message).slice(0, 120), source: 'none' }));
-  process.exit(3);
-}
+let result = null;
 
-const parsed = parsePositions(text);
-const result = { ok: parsed.positions.length > 0, text: parsed.text, positions: parsed.positions, source };
+if (/\.docx$/i.test(file)) {
+  const data = readDocx(file);
+  if (!data) {
+    console.log(JSON.stringify({ ok: false, why: 'docx не разобрался (нет python-docx?)', source: 'none' }));
+    process.exit(3);
+  }
+  const positions = mergeDocx(data);
+  result = { ok: positions.length > 0, text: data.text || '', positions, notes: data.notes || [], source: 'docx' };
+} else {
+  try {
+    text = readPdfText(file);
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, why: 'разбор PDF недоступен: ' + String(e.message).slice(0, 120), source: 'none' }));
+    process.exit(3);
+  }
+  const parsed = parsePositions(text);
+  result = { ok: parsed.positions.length > 0, text: parsed.text, positions: parsed.positions, source };
+}
 
 if (asJson) {
   console.log(JSON.stringify(result));
   process.exit(result.ok ? 0 : 1);
 }
 
-console.log('акт: ' + path.basename(file) + ' · разобран ' + source + ' · позиций ' + parsed.positions.length);
-for (const p of parsed.positions) console.log('  ' + p.no + '. ' + p.name + ' — ' + p.qty + ' ' + p.unit);
+console.log('акт: ' + path.basename(file) + ' · разобран ' + result.source + ' · позиций ' + result.positions.length);
+for (const p of result.positions) console.log('  ' + p.no + '. ' + p.name + ' — ' + p.qty + ' ' + p.unit);
 process.exit(result.ok ? 0 : 1);
