@@ -139,11 +139,27 @@ function certifyWithWaivers(owner, id, rel, extra) {
 }
 
 // --- P0-3: сертификат без подписи не создаётся и не проходит ---
+// смета в формате проб: проверки smeta_check и smeta_act_check бегут автоматически,
+// поэтому заглушка «текстовый файл» сертификат уже не получит
+function makeEstimate() {
+  const file = path.join(ROOT, 'tmp', 'guarantee_estimate.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({
+    positions: [
+      { kind: 'materials', name: 'Вентилятор 220 В', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+    ],
+    totals: { materials_raw: 5000, materials_with_index: 5500, labor: 5000, cost: 10500, contract: 14700, total: 15000 },
+  }, null, 1), 'utf8');
+  fs.writeFileSync(path.join(path.dirname(file), 'akt.txt'), 'Акт: вентилятор 220 В — 2 шт; монтаж вентилятора.', 'utf8');
+  return path.relative(ROOT, file).replace(/\\/g, '/');
+}
+
 {
   const owner = makeOwner();
   const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
   const id = (open.out.match(/соединение (f\d+)/) || [])[1];
-  const cert = certifyWithWaivers(owner, id, 'tmp/guarantee_target.txt', ['--context', assemble()]);
+  const cert = certifyWithWaivers(owner, id, makeEstimate(), ['--context', assemble()]);
   check('нормальный сертификат подписан', cert.code === 0 && /контекст|сертификат/.test(cert.out), 'код ' + cert.code);
 
   const file = path.join(TMP, 'certs', id + '.json');
@@ -177,14 +193,14 @@ function certifyWithWaivers(owner, id, rel, extra) {
   const open = run([path.join('tools', 'firewall.js'), 'open', 'сделай смету по акту']);
   const id = (open.out.match(/соединение (f\d+)/) || [])[1];
   const owner2 = makeOwner();
-  const cert = certifyWithWaivers(owner2, id, 'tmp/guarantee_target.txt', ['--context', snapId]);
+  const cert = certifyWithWaivers(owner2, id, makeEstimate(), ['--context', snapId]);
   check('certify принимает явный снимок', cert.code === 0 && /выбран явно/.test(cert.out), 'код ' + cert.code + ': ' + cert.out.split('\\n')[0]);
   const certPath = [path.join(TMP, 'certs', id + '.json'), path.join(ROOT, 'certs', id + '.json')].find((p) => fs.existsSync(p));
   const c = certPath ? JSON.parse(fs.readFileSync(certPath, 'utf8')) : {};
   check('снимок зафиксирован в сертификате', Boolean(c.context && c.context.id === snapId), c.context ? c.context.id : 'нет');
   check('снимок помечен как подписанный', Boolean(c.context && c.context.signed), String(c.context && c.context.signed));
 
-  const bogus = run([path.join('tools', 'firewall.js'), 'certify', id, 'tmp/guarantee_target.txt', '--context', 'ctx-нет']);
+  const bogus = run([path.join('tools', 'firewall.js'), 'certify', id, makeEstimate(), '--context', 'ctx-нет']);
   check('несуществующий снимок — отказ', bogus.code === 2 || bogus.code === 3, 'код ' + bogus.code);
 }
 

@@ -34,6 +34,7 @@ const LEASES = path.join(DATA, 'leases.jsonl');
 const TLS_KEY = path.join(DATA, 'tls.key');
 const TLS_CRT = path.join(DATA, 'tls.crt');
 const PRESENCE = path.join(DATA, 'presence.jsonl');
+const SIGS = path.join(DATA, 'signatures');
 
 const LEASE_HOURS = 72;
 const RULES_TTL_HOURS = 72;
@@ -199,8 +200,42 @@ async function handler(req, res) {
       return json(res, 200, { ok: true, bundle });
     }
 
-    if (p === '/api/presence' && req.method === 'POST') {
+    // публичный ключ системы: без него агент не проверит ни аренду, ни правила.
+    // Ключ, взятый по тому же каналу, что и подпись, сам по себе ничего не доказывает —
+    // поэтому агент сверяет отпечаток с тем, что владелец сказал ему отдельно.
+    if (p === '/api/pubkey' && req.method === 'GET') {
+      if (!fs.existsSync(signing.PUB)) return json(res, 409, { ok: false, error: 'у системы нет ключей (keys.js init)' });
+      return json(res, 200, { ok: true, pem: fs.readFileSync(signing.PUB, 'utf8'), fingerprint: signing.fingerprint() });
+    }
+
+    // подпись сотрудника на файл: сервер сам сверяет её публичным ключом из
+    // удостоверения, поэтому верить присланной записи на слово не нужно.
+    // Подпись ложится в data/signatures/<hash>.json — там её ищет шлюз при отправке.
+    if (p === '/api/signature' && req.method === 'POST') {
       let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
+      const rec = loadIdentity(String((body.payload && body.payload.by) || ''));
+      const v = validIdentity(rec);
+      if (!v.ok) return json(res, 403, { ok: false, error: v.why });
+      const rights = roles.rightsOf(rec.role) || rec.rights || [];
+      if (!rights.includes('sign:estimates')) {
+        return json(res, 403, { ok: false, error: 'у ' + rec.name + ' нет права sign:estimates' });
+      }
+      const payload = body.payload || {};
+      if (!payload.hash || !payload.at) return json(res, 400, { ok: false, error: 'в подписи нет hash или at' });
+      if (String(payload.by) !== rec.id) return json(res, 403, { ok: false, error: 'подпись не от того, кто её прислал' });
+      let ok = false;
+      try {
+        ok = crypto.verify(null, Buffer.from(JSON.stringify(payload), 'utf8'),
+          crypto.createPublicKey(rec.pubkey), Buffer.from(String(body.signature || ''), 'base64'));
+      } catch (e) { ok = false; }
+      if (!ok) return json(res, 403, { ok: false, error: 'подпись не сходится' });
+      fs.mkdirSync(SIGS, { recursive: true });
+      fs.writeFileSync(path.join(SIGS, String(payload.hash) + '.json'), JSON.stringify({ ...payload, signature: body.signature }, null, 1), 'utf8');
+      return json(res, 200, { ok: true, hash: payload.hash, by: rec.name });
+    }
+
+    if (p === '/api/presence' && req.method === 'POST') {      let body;
       try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
       const rec = loadIdentity(String(body.id || ''));
       const v = validIdentity(rec);

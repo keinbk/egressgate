@@ -106,8 +106,17 @@ async function waitHealth(url) {
 
   // 4. шлюз не выпускает смету без подписи
   fs.writeFileSync(file, 'смета, итого 25 309,20', 'utf8');
-  const noSign = path.join(DATA, 'sign_estimate_unsigned.xlsx');
-  fs.writeFileSync(noSign, 'смета без подписи', 'utf8');
+  // файл гейта: настоящая смета в формате проверки — smeta_check и smeta_act_check
+  // теперь бегут автоматически, поэтому заглушка «смета без подписи» не пройдёт проверки
+  const noSign = path.join(DATA, 'Смета проверка подписи.json');
+  fs.writeFileSync(noSign, JSON.stringify({
+    positions: [
+      { kind: 'materials', name: 'Вентилятор 220 В', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+    ],
+    totals: { materials_raw: 5000, materials_with_index: 5500, labor: 5000, cost: 10500, contract: 14700, total: 15000 },
+  }, null, 1), 'utf8');
+  fs.writeFileSync(path.join(DATA, 'akt.txt'), 'Акт: вентилятор 220 В — 2 шт; монтаж вентилятора.', 'utf8');
   const open = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента']);
   const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1];
   run([path.join('tools', 'firewall.js'), 'certify', flow, noSign]);

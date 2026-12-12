@@ -1,6 +1,7 @@
 // Подпись артефакта участником: кто именно проверил и подписал.
 //
-//   node tools/sign.js sign <файл> --as <id>        подписать своей ключом
+//   node tools/sign.js sign <файл> --as <id>        подписать и передать на шлюз (если адрес задан)
+//   node tools/sign.js sign <файл> --as <id> --no-submit   только локально
 //   node tools/sign.js verify <файл>                проверить подпись
 //   node tools/sign.js list                         что подписано
 //
@@ -49,7 +50,7 @@ function sigFile(hash) {
   return path.join(SIGS, hash + '.json');
 }
 
-function cmdSign() {
+async function cmdSign() {
   const file = process.argv[3];
   const id = arg('--as', '');
   if (!file || !id) {
@@ -96,7 +97,39 @@ function cmdSign() {
   console.log('  кем:    ' + rec.name + ' (' + rec.role + ')');
   console.log('  хеш:    ' + hash.slice(0, 16) + '…');
   console.log('  когда:  ' + at.slice(0, 16).replace('T', ' '));
+
+  // подпись сразу уходит на шлюз, если адрес сервиса известен: без этого файл
+  // приходилось бы передавать руками, и «подписал» не значило бы «шлюз знает»
+  const baseUrl = controlBase();
+  if (!baseUrl) return 0;
+  if (process.argv.includes('--no-submit')) {
+    console.log('  на шлюз не передаю (--no-submit)');
+    return 0;
+  }
+  try {
+    const r = await fetch(baseUrl + '/api/signature', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ payload, signature: sig }),
+    });
+    const d = await r.json();
+    if (d.ok) console.log('  передано на шлюз: ' + baseUrl + ' · принято ' + (d.by || ''));
+    else console.log('  шлюз подпись не принял: ' + (d.error || '?') + ' (локальная подпись осталась)');
+  } catch (e) {
+    console.log('  шлюз недоступен: ' + String(e.message).slice(0, 60) + ' (локальная подпись осталась)');
+  }
   return 0;
+}
+
+// адрес сервиса: переменная окружения или data/control.json (тот же, что у control.js)
+function controlBase() {
+  if (process.env.EGRESSGATE_CONTROL_URL) return String(process.env.EGRESSGATE_CONTROL_URL).replace(/\/$/, '');
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(DATA, 'control.json'), 'utf8'));
+    return String(c.url || '').replace(/\/$/, '');
+  } catch (e) {
+    return '';
+  }
 }
 
 function checkSignature(hash) {
@@ -152,10 +185,12 @@ module.exports = { checkSignature, sha256 };
 
 if (require.main === module) {
   const cmd = (process.argv[2] || '').toLowerCase();
-  let code = 2;
-  if (cmd === 'sign') code = cmdSign();
-  else if (cmd === 'verify') code = cmdVerify();
-  else if (cmd === 'list') code = cmdList();
-  else console.log('команды: sign <файл> --as <id> | verify <файл> | list');
-  process.exit(code);
+  (async () => {
+    let code = 2;
+    if (cmd === 'sign') code = await cmdSign();
+    else if (cmd === 'verify') code = cmdVerify();
+    else if (cmd === 'list') code = cmdList();
+    else console.log('команды: sign <файл> --as <id> [--no-submit] | verify <файл> | list');
+    process.exit(code);
+  })();
 }
