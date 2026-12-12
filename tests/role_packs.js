@@ -42,13 +42,13 @@ function run(args, env) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'role-pack-'));
   fs.mkdirSync(path.join(dir, 'role_packs'), { recursive: true });
   for (const f of ['common.json', 'estimator.json', 'buyer.json']) {
-    fs.copyFileSync(path.join(ROOT, 'data', 'role_packs', f), path.join(dir, 'role_packs', f));
+    fs.copyFileSync(path.join(ROOT, 'role_packs', f), path.join(dir, 'role_packs', f));
   }
   const bad = JSON.parse(fs.readFileSync(path.join(dir, 'role_packs', 'buyer.json'), 'utf8'));
   bad.rights.push('magic:admin');
   bad.rules.push({ id: 'B-X', mask: 7, tag: 'prices', text: 'Плохая маска.' });
   fs.writeFileSync(path.join(dir, 'role_packs', 'buyer.json'), JSON.stringify(bad, null, 1), 'utf8');
-  const badRes = run(['validate'], { EGRESSGATE_DATA: dir });
+  const badRes = run(['validate'], { ROLE_PACKS_DIR: path.join(dir, 'role_packs') });
   check('валидатор ловит неизвестное право и маску', badRes.code === 1 && /magic:admin/.test(badRes.out) && /маска 7/.test(badRes.out), badRes.out.split('\n')[1] || '');
   fs.rmSync(dir, { recursive: true, force: true });
 

@@ -13,7 +13,7 @@ const roles = require('./roles');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
-const DIR = path.join(DATA, 'role_packs');
+const DIR = process.env.ROLE_PACKS_DIR || path.join(ROOT, 'role_packs');
 const MASKS = [32, 24, 16, 8];
 
 function load(name) {
