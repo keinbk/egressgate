@@ -481,13 +481,163 @@ async function runSub(sub, rest) {
   return 2;
 }
 
-module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows, lockAcquire, lockRelease, lockOwner, LOCK_DIR, OWNER, idemKey };
+// -------- задания с файлом: очередь как транспорт между машинами ----------
+// Модельное задание спрашивает модель; файловое (например, разбор акта) несёт файл
+// и возвращает результат. Задание берётся в аренду worker'ом (на ASUS это его
+// рабочий), поэтому два узла не разбирают один и тот же акт.
+function fileSha(file) {
+  try { return require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch (e) { return ''; }
+}
+
+function withLock(fn) {
+  const waitMs = Number(process.env.ANYCAST_QUEUE_WAIT_MS || 30000);
+  const deadline = Date.now() + waitMs;
+  let locked = lockAcquire();
+  while (!locked && Date.now() < deadline) { sleepSync(50); locked = lockAcquire(); }
+  if (!locked) return { error: 'очередь занята другим узлом' };
+  try { return fn(); } finally { lockRelease(); }
+}
+
+function jobAdd(opts) {
+  const file = String(opts.file || '');
+  if (!file) return { error: 'нужен --file' };
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  if (!fs.existsSync(abs)) return { error: 'файла нет: ' + file };
+  const sha = fileSha(abs);
+  const idem = String(opts.idem || sha.slice(0, 16));
+  return withLock(() => {
+    const rows = queueRows();
+    const dup = rows.find((r) => r.kind && !r.done && !r.failed && r.idem === idem);
+    if (dup) return { duplicate: true, job: dup };
+    const row = {
+      id: 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      at: new Date().toISOString(),
+      kind: String(opts.kind || 'act_parse'),
+      task: String(opts.task || 'разбери акт'),
+      file: path.relative(ROOT, abs).replace(/\\/g, '/'),
+      sha256: sha,
+      idem,
+      status: 'pending',
+      claim: null,
+      attempts: 0,
+    };
+    rows.push(row);
+    queueReplace(rows);
+    return { job: row };
+  });
+}
+
+function jobTake(worker, leaseMs) {
+  if (!worker) return { error: 'нужен --worker' };
+  return withLock(() => {
+    const rows = queueRows();
+    const now = Date.now();
+    const job = rows.find((r) => r.kind && !r.done && !r.failed
+      && (!r.claim || !r.claim.until || Date.parse(r.claim.until) < now));
+    if (!job) return { job: null };
+    job.claim = { owner: String(worker), until: new Date(now + Number(leaseMs || 60000)).toISOString() };
+    job.attempts = Number(job.attempts || 0) + 1;
+    queueReplace(rows);
+    return { job };
+  });
+}
+
+function jobComplete(id, result) {
+  return withLock(() => {
+    const rows = queueRows();
+    const job = rows.find((r) => r.id === id);
+    if (!job) return { error: 'нет задания ' + id };
+    job.result = result;
+    job.done = true;
+    job.status = 'done';
+    job.done_at = new Date().toISOString();
+    queueReplace(rows);
+    busPublish('anycast.выполнено', { id: job.id, kind: job.kind, task: job.task, by: 'job' });
+    return { job };
+  });
+}
+
+function jobFail(id, why) {
+  return withLock(() => {
+    const rows = queueRows();
+    const job = rows.find((r) => r.id === id);
+    if (!job) return { error: 'нет задания ' + id };
+    job.failed = true;
+    job.status = 'failed';
+    job.error = String(why || '').slice(0, 200);
+    queueReplace(rows);
+    return { job };
+  });
+}
+
+function jobGet(id) { return queueRows().find((r) => r.id === id) || null; }
+function jobList() { return queueRows().filter((r) => r.kind); }
+
+function runJob(rest) {
+  const sub = (rest[0] || '').toLowerCase();
+  const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : ''; };
+  if (sub === 'add') {
+    const r = jobAdd({ kind: flag('--kind') || 'act_parse', file: flag('--file'), task: flag('--task'), idem: flag('--idem') });
+    if (r.error) { console.log('ОТКАЗ: ' + r.error); return 2; }
+    if (r.duplicate) { console.log('уже в очереди: ' + r.job.id + ' · ' + r.job.file); return 0; }
+    console.log('задание в очереди: ' + r.job.id + ' · ' + r.job.kind + ' · ' + r.job.file.slice(-40) + ' · sha ' + r.job.sha256.slice(0, 12));
+    return 0;
+  }
+  if (sub === 'take') {
+    const r = jobTake(flag('--worker'), flag('--lease-ms'));
+    if (r.error) { console.log('ОТКАЗ: ' + r.error); return 2; }
+    if (!r.job) { console.log('нет заданий'); return 0; }
+    console.log(JSON.stringify({ id: r.job.id, kind: r.job.kind, file: r.job.file, sha256: r.job.sha256, task: r.job.task }));
+    return 0;
+  }
+  if (sub === 'complete') {
+    const id = rest[1] || '';
+    const file = flag('--result');
+    if (!id || !file) { console.log('нужно: anycast.js job complete <id> --result <файл.json>'); return 2; }
+    const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+    let result;
+    try { result = JSON.parse(fs.readFileSync(abs, 'utf8')); } catch (e) { console.log('результат не читается: ' + e.message); return 2; }
+    const r = jobComplete(id, result);
+    if (r.error) { console.log('ОТКАЗ: ' + r.error); return 1; }
+    console.log('задание выполнено: ' + r.job.id + ' · позиций ' + ((r.job.result && r.job.result.positions || []).length));
+    return 0;
+  }
+  if (sub === 'fail') {
+    const id = rest[1] || '';
+    const why = flag('--why') || 'ошибка разбора';
+    const r = jobFail(id, why);
+    if (r.error) { console.log('ОТКАЗ: ' + r.error); return 1; }
+    console.log('задание помечено как неудачное: ' + r.job.id + ' · ' + why);
+    return 0;
+  }
+  if (sub === 'get') {
+    const id = rest[1] || '';
+    const job = jobGet(id);
+    if (!job) { console.log('нет задания ' + id); return 1; }
+    console.log(JSON.stringify(job));
+    return 0;
+  }
+  if (sub === 'list' || !sub) {
+    const jobs = jobList();
+    console.log('заданий: ' + jobs.length);
+    for (const j of jobs) {
+      console.log('  ' + j.id.padEnd(14) + String(j.status).padEnd(9) + (j.file || '').slice(-30) + (j.claim ? ' · владелец ' + j.claim.owner : ''));
+    }
+    return 0;
+  }
+  console.log('команды: job add|take|complete|fail|get|list');
+  return 2;
+}
+
+module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows, lockAcquire, lockRelease, lockOwner, LOCK_DIR, OWNER, idemKey, jobAdd, jobTake, jobComplete, jobFail, jobGet, jobList };
 
 if (require.main === module) {
   const rest = process.argv.slice(2);
   const sub = (rest[0] || '').toLowerCase();
   if (sub === 'dispatch' || sub === 'drain' || sub === 'status') {
     runSub(sub, rest.slice(1)).then((c) => process.exit(c)).catch((e) => { console.log('ошибка: ' + e.message); process.exit(1); });
+  } else if (sub === 'job') {
+    process.exit(runJob(rest.slice(1)));
   } else {
     process.exit(main());
   }
