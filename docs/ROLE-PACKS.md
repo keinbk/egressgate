@@ -5,10 +5,10 @@
 Пакет выдаётся сервисом управления вместе с арендой и подписывается.
 
 ```
-data/role_packs/common.json      общие правила: выпуск только с сертификатом,
+role_packs/common.json      общие правила: выпуск только с сертификатом,
                                  опасное — с подтверждением, ключи не передавать
-data/role_packs/estimator.json   сметчик
-data/role_packs/buyer.json       закупщик
+role_packs/estimator.json   сметчик
+role_packs/buyer.json       закупщик
 ```
 
 ## Сметчик
