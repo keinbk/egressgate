@@ -1,5 +1,9 @@
 # EgressGate
 
+**Release gate for AI agents — шлюз выпуска артефактов ИИ-агента.** Nothing leaves unless it
+carries a valid certificate: what it is, who checked it, until when. Quarantine, approvals,
+signed output, audit log. Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
+
 [![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

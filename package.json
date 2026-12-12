@@ -22,6 +22,19 @@
     "certificates",
     "firewall",
     "llm",
-    "safety"
+    "safety",
+    "egressgate",
+    "egress-gate",
+    "release-gate",
+    "agent-security",
+    "ai-agents",
+    "ai-safety",
+    "audit-log",
+    "quarantine",
+    "approvals",
+    "certificate",
+    "mcp",
+    "multi-agent",
+    "anycast"
   ]
 }
