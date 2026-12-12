@@ -145,11 +145,12 @@ function makeEstimate() {
   const file = path.join(ROOT, 'tmp', 'guarantee_estimate.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({
+    doc: 'estimate',
     positions: [
-      { kind: 'materials', name: 'Вентилятор 220 В', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
-      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { kind: 'materials', name: 'Вентилятор 220 В', unit: 'шт', qty: 2, cost: 2500, cost_sum: 5000, price: 3500, sum: 7000 },
+      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, cost: 2500, cost_sum: 5000, price: 3500, sum: 7000 },
     ],
-    totals: { materials_raw: 5000, materials_with_index: 5500, labor: 5000, cost: 10500, contract: 14700, total: 15000 },
+    totals: { materials_raw: 5000, labor: 5000, cost: 10000, contract: 14000, total: 14000 },
   }, null, 1), 'utf8');
   fs.writeFileSync(path.join(path.dirname(file), 'akt.txt'), 'Акт: вентилятор 220 В — 2 шт; монтаж вентилятора.', 'utf8');
   return path.relative(ROOT, file).replace(/\\/g, '/');

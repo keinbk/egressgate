@@ -61,7 +61,16 @@ function objects() {
       hash: sha(String(r.id) + '|' + String(r.tag || '') + '|' + String(r.text || '')), file: 'rules.json',
     });
   }
-  const routes = router.loadRoutes();
+  // файл маршрутов дополняет встроенные: если шаблон повторяется, в реестре
+  // должен быть один объект — иначе один и тот же id дважды меняет хеш и дрейф
+  // считается на каждом sync (свой маршрут идёт первым, как и при выборе)
+  const seenPatterns = new Set();
+  const routes = router.loadRoutes().filter((r) => {
+    const key = String(r.pattern);
+    if (seenPatterns.has(key)) return false;
+    seenPatterns.add(key);
+    return true;
+  });
   const bySkill = new Map();
   for (const r of routes) {
     const tag = String(r.tag || '');

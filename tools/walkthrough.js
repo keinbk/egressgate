@@ -92,10 +92,10 @@ if (REAL_SMETA) {
 } else {
   fs.writeFileSync(smetaPath, JSON.stringify({
     positions: [
-      { kind: 'materials', name: 'Вентилятор канальный', unit: 'шт', qty: 2, price: 10000, sum: 20000 },
-      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { kind: 'materials', name: 'Вентилятор канальный', unit: 'шт', qty: 2, cost: 10000, cost_sum: 20000, price: 14000, sum: 28000 },
+      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, cost: 2500, cost_sum: 5000, price: 3500, sum: 7000 },
     ],
-    totals: { materials_raw: 20000, materials_with_index: 22000, labor: 5000, cost: 27000, contract: 37800, total: 38000 },
+    totals: { materials_raw: 20000, labor: 5000, cost: 25000, contract: 35000, total: 35000 },
   }, null, 1), 'utf8');
   console.log('\nдокумент: заглушка — ' + path.basename(smetaPath) + ' (JSON-смета)');
 }

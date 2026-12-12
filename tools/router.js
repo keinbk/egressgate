@@ -28,7 +28,8 @@ const VERSION = 1;
 
 // Значения по умолчанию: тот же набор, что раньше лежал в firewall.js.
 const BUILTIN = [
-  { id: 'estimate', pattern: 'смет|кп|коммерческое', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
+  { id: 'estimate', pattern: 'смет', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
+  { id: 'kp', pattern: 'кп|коммерческое предложение', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['kp_check'], snapshot: true },
   { id: 'montage', pattern: 'монтаж|проклад|гофр|кабел|шкаф', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
   { id: 'acts', pattern: 'акт|дефектац|замер', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'], snapshot: true },
   { id: 'tasks', pattern: 'задач|срок|напомн', stream: 'tcp', skill: 'zhurnal-zadach', tag: 'tasks', checks: ['tasks_digest'] },
@@ -71,7 +72,7 @@ function classifyFull(text) {
     cls = 'udp';
     why.push('обычный текст без действия');
   }
-  if (/деньг|₽|руб|смет|счёт|оплат|money|price|cost|invoice|payment|estimate/i.test(t)) {
+  if (/деньг|₽|руб|смет|кп|коммерческ|счёт|оплат|money|price|cost|invoice|payment|estimate/i.test(t)) {
     why.push('внутри деньги — подтверждение обязательно');
     if (cls !== 'tcp') { cls = 'tcp'; why.push('деньги всегда TCP'); }
   }
