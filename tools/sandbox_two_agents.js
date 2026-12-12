@@ -1,4 +1,4 @@
-// Живая песочница двух агентов: регистрация, профили, задача и выпуск.
+// Живая песочница трёх агентов: регистрация, профили, задача и выпуск.
 //
 //   node tools/sandbox_two_agents.js            прогон во временном каталоге
 //   node tools/sandbox_two_agents.js --keep     оставить файлы прогона
@@ -29,6 +29,7 @@ const KEEP = process.argv.includes('--keep');
 const HUB = path.join(SB, 'hub');
 const EST = path.join(SB, 'est');
 const BUY = path.join(SB, 'buy');
+const PAR = path.join(SB, 'par');
 const WORK = path.join(SB, 'work');
 const CERTS = path.join(SB, 'certs');
 const PORT = Number(process.env.SANDBOX_PORT || 8129);
@@ -60,7 +61,7 @@ function agentEnv(dir) { return { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: CERTS,
 
 function reset() {
   if (fs.existsSync(SB)) fs.rmSync(SB, { recursive: true, force: true });
-  for (const d of [HUB, EST, BUY, WORK, CERTS]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [HUB, EST, BUY, PAR, WORK, CERTS]) fs.mkdirSync(d, { recursive: true });
 }
 function writeJson(file, obj) { fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', 'utf8'); }
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } }
@@ -87,7 +88,8 @@ async function main() {
   expect('ключи системы созданы', keys.code === 0, firstLine(keys.out));
   const roleEst = run([tool('roles.js'), 'add', 'estimator', '--rights', 'sandbox,message,files,estimates:read,estimates:write,acts:read,acts:parse,sign:estimates'], hubEnv());
   const roleBuy = run([tool('roles.js'), 'add', 'buyer', '--rights', 'sandbox,message,files,suppliers:read,mail:own'], hubEnv());
-  expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0);
+  const rolePar = run([tool('roles.js'), 'add', 'parser', '--rights', 'sandbox,message,files,acts:read,acts:parse'], hubEnv());
+  expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0 && rolePar.code === 0);
   const systemFingerprint = (run([tool('keys.js'), 'info'], hubEnv()).out.match(/отпечаток:\s+([0-9a-f]+)/) || [])[1] || '';
   expect('у системы есть отпечаток ключа', /^[0-9a-f]{16}$/.test(systemFingerprint), systemFingerprint);
 
@@ -115,11 +117,12 @@ async function main() {
   expect('сервис отвечает', up, URL);
   if (!up) { server.kill(); return finish(); }
 
-  // 2. регистрация двух агентов по коду
+  // 2. регистрация трёх агентов по коду
   step(2, 'регистрация: код с публичными ключами → id');
   const agents = [
     { dir: EST, name: 'Сметчик (пример)', role: 'estimator' },
     { dir: BUY, name: 'Закупщик (пример)', role: 'buyer' },
+    { dir: PAR, name: 'Распознаватель (пример)', role: 'parser' },
   ];
   for (const a of agents) {
     const kg = run([tool('identity.js'), 'keygen'], { EGRESSGATE_DATA: a.dir });
@@ -154,6 +157,7 @@ async function main() {
   }
   const est = bundles.estimator || {};
   const buy = bundles.buyer || {};
+  const par = bundles.parser || {};
   expect('профили не смешались: у сметчика коэффициенты, у закупщика поставщики',
     (est.coefficients || []).length > 0 && (est.suppliers || []).length === 0
     && (buy.suppliers || []).length > 0 && (buy.coefficients || []).length === 0,
@@ -162,23 +166,34 @@ async function main() {
     !(buy.rights || []).some((r) => /estimates|sign:estimates/.test(r)), (buy.rights || []).join(','));
   expect('у сметчика есть право подписи смет',
     (est.rights || []).includes('sign:estimates'), (est.rights || []).join(','));
-  expect('хеши профилей разные', est.profile_hash && buy.profile_hash && est.profile_hash !== buy.profile_hash,
-    est.profile_hash + ' ≠ ' + buy.profile_hash);
+  expect('у распознавателя свои права и ни одной сметной',
+    (par.rights || []).includes('acts:parse') && !(par.rights || []).some((r) => /estimates|sign/.test(r)),
+    (par.rights || []).join(','));
+  const hashes = [est.profile_hash, buy.profile_hash, par.profile_hash].filter(Boolean);
+  expect('профили не смешались у трёх ролей: хеши разные',
+    new Set(hashes).size === 3, hashes.join(' / '));
 
   // 4. задача и диспетчер: профиль выбирается до выдачи
-  step(4, 'задача: сметная — сметчику, закупочная — закупщику');
+  step(4, 'задача: сметная — сметчику, закупочная — закупщику, распознавание — распознавателю');
   const lease = (args) => run([tool('task_lease.js')].concat(args), hubEnv());
   const disp = (args) => run([tool('dispatch.js')].concat(args), hubEnv());
   lease(['add', '--task-id', 'SM-1', '--route', 'estimates', '--profile', 'estimator',
     '--text', 'сделай смету по акту дефектации', '--capabilities', 'estimate_build,estimate_sign', '--idem', 'sm-1']);
   lease(['add', '--task-id', 'PR-1', '--route', 'procurement', '--profile', 'buyer',
     '--text', 'найди цены у поставщиков на вентилятор и кабель', '--capabilities', 'price_lookup', '--idem', 'pr-1']);
+  lease(['add', '--task-id', 'PARS-1', '--route', 'acts', '--profile', 'parser',
+    '--text', 'распознай скан акта дефектации', '--capabilities', 'ocr', '--idem', 'pars-1']);
   disp(['worker', 'add', '--id', 'est-a', '--profile', 'estimator', '--capabilities', 'estimate_build,estimate_sign']);
   disp(['worker', 'add', '--id', 'buy-a', '--profile', 'buyer', '--capabilities', 'price_lookup,stock_lookup']);
+  disp(['worker', 'add', '--id', 'par-a', '--profile', 'parser', '--capabilities', 'ocr']);
   const d1 = disp(['dispatch', 'SM-1']);
   const d2 = disp(['dispatch', 'PR-1']);
+  const d3 = disp(['dispatch', 'PARS-1']);
   expect('сметная задача ушла сметчику', d1.code === 0 && /est-a/.test(d1.out), firstLine(d1.out));
   expect('закупочная задача ушла закупщику', d2.code === 0 && /buy-a/.test(d2.out), firstLine(d2.out));
+  expect('задача на распознавание ушла распознавателю', d3.code === 0 && /par-a/.test(d3.out), firstLine(d3.out));
+  const estTakes = lease(['claim', 'PARS-1', '--owner', 'est-a']);
+  expect('сметчик чужую задачу не берёт', estTakes.code !== 0, firstLine(estTakes.out));
   const stolen = lease(['claim', 'SM-1', '--owner', 'buy-a']);
   expect('чужую задачу взять нельзя', stolen.code !== 0 || /занята/.test(stolen.out), firstLine(stolen.out));
   lease(['add', '--task-id', 'BAD-1', '--route', 'estimates', '--profile', 'buyer',

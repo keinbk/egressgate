@@ -1,0 +1,9 @@
+{
+  "role": "parser",
+  "version": 1,
+  "note": "распознавание актов: скан → текст → реестр; без смет и без подписи",
+  "rights": ["sandbox", "message", "files", "acts:read", "acts:parse"],
+  "rules": ["rules/acts.json"],
+  "routes": ["скан", "распозна"],
+  "checks": ["источник и номер акта"]
+}
