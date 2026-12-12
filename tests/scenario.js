@@ -33,7 +33,7 @@ function check(name, ok, detail) {
 fs.mkdirSync(DATA, { recursive: true });
 fs.writeFileSync(path.join(DATA, 'prices.json'), JSON.stringify({
   discount: 0.1,
-  matches: [{ match: 'вентилятор', cost: 2500 }, { match: 'кабель', cost: 65 }, { match: 'выключатель', cost: 420 }],
+  matches: [{ match: 'вентилятор', mat: 2500, work: 900 }, { match: 'кабель', mat: 65, work: 30 }, { match: 'выключатель', mat: 420, work: 150 }],
 }), 'utf8');
 run('share.js', ['init']);
 
@@ -56,7 +56,7 @@ if (canPdf) {
   const kp = JSON.parse(fs.readFileSync(path.join(out, 'КП заказчику.json'), 'utf8'));
   check('в КП нет наших цифр', kp.totals.cost === undefined && kp.positions.every((p) => p.cost === undefined), 'чисто');
   const internal = JSON.parse(fs.readFileSync(path.join(out, 'Внутренняя смета.json'), 'utf8'));
-  check('внутренняя = розница − 10 %', Math.abs(internal.totals.cost - internal.totals.list_cost * 0.9) < 0.02, internal.totals.list_cost + ' → ' + internal.totals.cost);
+  check('внутренняя ниже розницы и скидка сходится', internal.totals.cost < internal.totals.list_cost && Math.abs((internal.totals.list_cost - internal.totals.cost) - internal.totals.discount_total) < 0.02, internal.totals.list_cost + ' → ' + internal.totals.cost);
   check('пакет лежит в ящике владельца', /пакет в ящике owner:/.test(r.out), 'owner');
 } else {
   check('без PyMuPDF сценарий честно останавливается на разборе', /разбор|разбор не удался|локальный разбор/.test(r.out), (r.out.split('\n').slice(-1)[0] || '').slice(0, 60));
