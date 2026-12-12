@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://keinbk.github.io/egressgate/sitemap.xml
