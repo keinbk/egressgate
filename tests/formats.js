@@ -7,21 +7,29 @@
 // Если формат поедет — этот набор покраснеет и напомнит про v2 и мажорный релиз.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const signing = require(path.join(__dirname, '..', 'tools', 'lib', 'signing'));
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// Свой каталог: заморозка форматов не должна чистить настоящие данные.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-formats-'));
 const DIR = path.join(DATA, 'identities');
-const CERTS = path.join(ROOT, 'certs');
+const CERTS = path.join(DATA, 'certs');
 const SIGS = path.join(DATA, 'signatures');
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
+// signing читает каталог данных при импорте: подключаем после подмены
+const signing = require(path.join(ROOT, 'tools', 'lib', 'signing'));
 const results = [];
 
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, env: process.env });
+    const out = execFileSync(process.execPath, args, {
+      cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS },
+    });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -39,16 +47,14 @@ function hasFields(obj, fields, types) {
   return { ok: missing.length === 0 && wrong.length === 0, missing, wrong: wrong.map((w) => w[0]) };
 }
 
-// чистое состояние
+// чистое состояние + маршрут с настоящей проверкой: сертификат без проверок не выдаётся
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(DIR, { recursive: true });
 fs.mkdirSync(CERTS, { recursive: true });
-for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
-for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-try { fs.rmSync(SIGS, { recursive: true, force: true }); } catch (e) {}
-for (const f of ['roles.json', 'conntrack.json', 'firewall_log.jsonl', 'registry.jsonl', 'presence.jsonl']) {
-  try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
-}
+fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'fmt', pattern: 'проверк|формат', stream: 'udp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 run([path.join('tools', 'keys.js'), 'init']);
 
 // 1. роль
@@ -148,9 +154,10 @@ let cert = {};
 // 8. запись реестра и журнала шлюза
 {
   const flow = cert.id;
-  run([path.join('tools', 'registry.js'), 'add', doc, '--cert', path.join('certs', flow + '.json')]);
-  const regLine = fs.readFileSync(path.join(DATA, 'registry.jsonl'), 'utf8').split('\n').filter(Boolean)[0];
-  const rec = JSON.parse(regLine);
+  run([path.join('tools', 'registry.js'), 'add', doc, '--cert', path.join(CERTS, flow + '.json')]);
+  const regFile = path.join(DATA, 'registry.jsonl');
+  const regLine = fs.existsSync(regFile) ? fs.readFileSync(regFile, 'utf8').split('\n').filter(Boolean)[0] : '';
+  const rec = regLine ? JSON.parse(regLine) : {};
   const f = hasFields(rec, ['at', 'file', 'path', 'hash', 'cert', 'meta'], [['hash', 'string'], ['meta', 'object']]);
   check('реестр: обязательные поля', f.ok, f.missing.concat(f.wrong).join(', ') || 'все на месте');
 

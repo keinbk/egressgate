@@ -3,12 +3,14 @@
 //   node tests/mcp.js
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
-const CERTS = path.join(ROOT, 'certs');
+// Свой каталог: MCP-тест проверяет инструменты и не должен чистить настоящие data/ и certs/.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-mcp-'));
+const CERTS = path.join(DATA, 'certs');
 const results = [];
 
 function check(name, ok, detail) {
@@ -16,15 +18,20 @@ function check(name, ok, detail) {
   console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
 }
 
-// чистое состояние
+// чистый старт + маршрут с настоящей проверкой: сертификат без проверок не выдаётся
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(CERTS, { recursive: true });
-for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-for (const f of ['conntrack.json', 'firewall_log.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
-for (const f of ['mcp_doc.txt', 'mcp_doc.txt.sealed']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [
+    { id: 'mcpdoc', pattern: 'документ|проверк', stream: 'udp', checks: ['command:node -e process.exit(0)'] },
+    { id: 'mcpest', pattern: 'смет', stream: 'tcp', checks: ['command:node -e process.exit(0)'] },
+  ],
+}, null, 1), 'utf8');
 
 const child = spawn(process.execPath, [path.join(ROOT, 'tools', 'mcp.js')], {
   cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+  env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS },
 });
 
 let buffer = '';
@@ -109,7 +116,7 @@ function callTool(name, args) {
       'код ' + gateChanged.code + ' · ' + gateChanged.reason);
 
     // пломба
-    const people = require('child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'identity.js'), 'issue', 'Тест Получатель', '--rights', 'files', '--days', '1'], { cwd: ROOT, encoding: 'utf8' });
+    const people = require('child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'identity.js'), 'issue', 'Тест Получатель', '--rights', 'files', '--days', '1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS } });
     const pid = (people.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
     const sealed = await callTool('seal', { file: doc, to: pid });
     check('seal создаёт конверт', sealed.ok && fs.existsSync(path.join(DATA, 'mcp_doc.txt.sealed')), path.basename(sealed.envelope || ''));

@@ -105,7 +105,10 @@ async function handler(req, res) {
 
     if (p === '/api/health') {
       const people = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).length : 0;
-      return json(res, 200, { ok: true, service: 'egressgate-control', version: '0.12.0', participants: people, lease_hours: LEASE_HOURS });
+      // версия — из package.json: раньше в ответе жило захардкоженное «0.12.0»
+      let version = '0.0.0';
+      try { version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || version; } catch (e) { /* без версии */ }
+      return json(res, 200, { ok: true, service: 'egressgate-control', version, participants: people, lease_hours: LEASE_HOURS });
     }
 
     // выдача nonce: клиент подписывает его и просит аренду
@@ -223,6 +226,11 @@ async function handler(req, res) {
       }
       const payload = body.payload || {};
       if (!payload.hash || !payload.at) return json(res, 400, { ok: false, error: 'в подписи нет hash или at' });
+      // hash — это sha256 файла, а не путь. Без проверки «../../x» уводил запись
+      // из data/signatures наружу (аудит: файл можно было положить куда угодно).
+      if (!/^[0-9a-f]{64}$/.test(String(payload.hash))) {
+        return json(res, 400, { ok: false, error: 'hash должен быть sha256 в hex (64 символа)' });
+      }
       if (String(payload.by) !== rec.id) return json(res, 403, { ok: false, error: 'подпись не от того, кто её прислал' });
       let ok = false;
       try {
@@ -231,7 +239,11 @@ async function handler(req, res) {
       } catch (e) { ok = false; }
       if (!ok) return json(res, 403, { ok: false, error: 'подпись не сходится' });
       fs.mkdirSync(SIGS, { recursive: true });
-      fs.writeFileSync(path.join(SIGS, String(payload.hash) + '.json'), JSON.stringify({ ...payload, signature: body.signature }, null, 1), 'utf8');
+      const sigPath = path.resolve(SIGS, String(payload.hash) + '.json');
+      if (path.dirname(sigPath) !== path.resolve(SIGS)) {
+        return json(res, 400, { ok: false, error: 'путь подписи вне каталога signatures' });
+      }
+      fs.writeFileSync(sigPath, JSON.stringify({ ...payload, signature: body.signature }, null, 1), 'utf8');
       return json(res, 200, { ok: true, hash: payload.hash, by: rec.name });
     }
 

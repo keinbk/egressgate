@@ -6,23 +6,33 @@
 // а со связью — работает. Это осознанный выбор в пользу безопасности.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
-const signing = require(path.join(__dirname, '..', 'tools', 'lib', 'signing'));
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// Свой каталог данных: тест не должен чистить настоящие удостоверения и настройки.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-control-'));
+const CERTS = path.join(DATA, 'certs');
 const DIR = path.join(DATA, 'identities');
-const CERTS = path.join(ROOT, 'certs');
 const CONFIG = path.join(DATA, 'control.json');
 const ROLES = path.join(DATA, 'roles.json');
 const MODE = path.join(DATA, 'mode.json');
+fs.mkdirSync(DIR, { recursive: true });
+fs.mkdirSync(CERTS, { recursive: true });
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
+// signing читает каталог данных при импорте: подключаем после подмены
+const signing = require(path.join(ROOT, 'tools', 'lib', 'signing'));
 const results = [];
 
 function run(args, env) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, env: { ...process.env, ...(env || {}) } });
+    const out = execFileSync(process.execPath, args, {
+      cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS, ...(env || {}) },
+    });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -46,18 +56,19 @@ async function waitHealth(url, tries = 40) {
 }
 
 (async () => {
-  // чистое состояние
   fs.mkdirSync(DATA, { recursive: true });
   fs.mkdirSync(DIR, { recursive: true });
-  for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
-  for (const f of ['control.json', 'mode.json', 'lease.json', 'rules.bundle.json', 'roles.json']) {
-    try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
-  }
-  for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-  for (const f of ['conntrack.json', 'firewall_log.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+  fs.mkdirSync(CERTS, { recursive: true });
+
+  // маршрут с настоящей проверкой: сертификат без проверок не выдаётся
+  fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+    version: 1,
+    routes: [{ id: 'ctrl', pattern: 'проверк', stream: 'udp', checks: ['command:node -e process.exit(0)'] }],
+  }, null, 1), 'utf8');
 
   run([path.join('tools', 'keys.js'), 'init']);
   run([path.join('tools', 'roles.js'), 'add', 'engineer', '--rights', 'acts:read,files,message']);
+  run([path.join('tools', 'roles.js'), 'add', 'estimator', '--rights', 'sign:estimates,files']);
 
   // 1. автономный режим: сервис не настроен — шлюз работает как раньше
   {
@@ -70,6 +81,7 @@ async function waitHealth(url, tries = 40) {
   const url = 'http://127.0.0.1:' + port;
   const srv = spawn(process.execPath, [path.join(ROOT, 'tools', 'control_server.js'), '--port', String(port)], {
     cwd: ROOT, stdio: 'ignore', windowsHide: true,
+    env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS },
   });
   const alive = await waitHealth(url);
   check('сервис управления поднимается', alive, url);
@@ -105,6 +117,28 @@ async function waitHealth(url, tries = 40) {
     })).json();
     check('чужая подпись не получает аренду', bad.ok === false, bad.error);
 
+    // 4б. подпись на файл: hash — это sha256, а не путь (аудит: «../../pwn»)
+    {
+      const est = run([path.join('tools', 'identity.js'), 'issue', 'Сметчик', '--role', 'estimator', '--days', '3']);
+      const estId = (est.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+      const key = crypto.createPrivateKey(fs.readFileSync(path.join(DIR, estId + '.key'), 'utf8'));
+      const signPayload = (payload) => crypto.sign(null, Buffer.from(JSON.stringify(payload), 'utf8'), key).toString('base64');
+      const post = (payload) => fetch(url + '/api/signature', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ payload, signature: signPayload(payload) }),
+      });
+
+      const evilPayload = { hash: '../../pwn', at: new Date().toISOString(), by: estId };
+      const evil = await post(evilPayload);
+      const evilBody = await evil.json();
+      const escaped = fs.existsSync(path.join(DATA, '..', 'pwn.json')) || fs.existsSync(path.join(DATA, 'pwn.json'));
+      check('hash не уводит запись из signatures', evil.status === 400 && evilBody.ok === false && !escaped, 'код ' + evil.status + ', ' + (evilBody.error || ''));
+
+      const goodHash = 'a'.repeat(64);
+      const good = await post({ hash: goodHash, at: new Date().toISOString(), by: estId });
+      check('правильный sha256 принимается', good.status === 200 && fs.existsSync(path.join(DATA, 'signatures', goodHash + '.json')), 'код ' + good.status);
+    }
+
     // 5. правила со сроком и подписью
     const rules = run([path.join('tools', 'control.js'), 'rules']);
     check('правила забираются и проверяются', rules.code === 0 && /подпись проверена/.test(rules.out), rules.out.split('\n')[0].slice(0, 40));
@@ -137,11 +171,8 @@ async function waitHealth(url, tries = 40) {
     try { srv.kill(); } catch (e) {}
   }
 
-  // уборка
-  for (const f of ['control.json', 'mode.json', 'lease.json', 'rules.bundle.json', 'roles.json', 'ctrl_doc.txt']) {
-    try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
-  }
-  for (const f of fs.readdirSync(DIR)) { try { fs.unlinkSync(path.join(DIR, f)); } catch (e) {} }
+  // уборка: каталог теста свой, настоящие data/ и certs/ не тронуты
+  try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) {}
 
   const okAll = results.every(Boolean);
   console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);

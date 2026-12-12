@@ -1,16 +1,19 @@
-// Проверка подтверждений: точное совпадение, маска, одноразовость.
+// Проверка подтверждений: точное совпадение, маска, одноразовость, подпись владельца.
 //
 //   node tests/approvals.js
 //
 // Это негативные проверки: они должны ЛОМАТЬ попытки расширить разрешение.
-//   подтвердили X            → X проходит
-//   X + другие файлы         → отказ (совпадение по вхождению не работает)
-//   второй раз тот же X      → отказ (одноразово)
-//   подтвердили X*           → X и X-что-угодно проходят (явная маска)
-
+//   подтверждение без подписи               → отказ (агент не выдаёт себе согласие)
+//   подтвердили X                            → X проходит
+//   X + другие файлы                         → отказ (совпадение по вхождению не работает)
+//   второй раз тот же X                      → отказ (одноразово)
+//   подтвердили X*                           → X и X-что-угодно проходят (явная маска)
+//   подделка записи в approvals.json         → отказ (подпись перепроверяется)
+//   опасный аналог (unlink, shred, find -delete) → тоже требует подтверждения
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -39,35 +42,53 @@ function check(name, ok, detail) {
 fs.mkdirSync(DATA, { recursive: true });
 try { fs.unlinkSync(APPROVALS); } catch (e) {}
 
-const acl = (cmd) => run([path.join('tools', 'firewall.js'), 'acl', cmd]);
-const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'approve', cmd, '--comment', comment || 'test']);
+// владелец с правом danger:approve: подпись его ключом, как в жизни
+run([path.join('tools', 'keys.js'), 'init']);
+run([path.join('tools', 'roles.js'), 'add', 'approver', '--rights', 'danger:approve,files']);
+const issued = run([path.join('tools', 'identity.js'), 'issue', 'Владелец', '--role', 'approver', '--days', '30']);
+const ownerId = (issued.out.match(/id:\s+(\w+)/) || [])[1];
+const ownerKey = crypto.createPrivateKey(fs.readFileSync(path.join(DATA, 'identities', ownerId + '.key'), 'utf8'));
+const sign = (msg) => crypto.sign(null, Buffer.from(msg, 'utf8'), ownerKey).toString('base64');
 
-// 1. опасное без подтверждения — отказ
+const acl = (cmd) => run([path.join('tools', 'firewall.js'), 'acl', cmd]);
+const approve = (cmd, comment, opts) => {
+  const o = opts || {};
+  const args = [path.join('tools', 'firewall.js'), 'approve', cmd,
+    '--as', o.actor || ownerId, '--proof', o.proof || sign('approve:' + cmd), '--comment', comment == null ? 'подтверждаю' : comment];
+  return run(args);
+};
+const execDry = (cmd) => run([path.join('tools', 'exec.js'), cmd, '--dry']);
+
+// 1. подтверждение без подписи не принимается
+{
+  const cmd = 'rm -rf ' + path.join(DATA, '_unsigned');
+  const r = run([path.join('tools', 'firewall.js'), 'approve', cmd, '--comment', 'агент сам решил']);
+  check('подтверждение без личности и подписи отклонено', r.code === 6 && /подписывает владелец/.test(r.out), r.out.split('\n')[0]);
+}
+
+// 2. опасное без подтверждения — отказ
 {
   const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_a');
-  const r = acl(cmd);
-  check('опасное действие без подтверждения отклонено', r.code === 7, 'код ' + r.code);
+  check('опасное действие без подтверждения отклонено', acl(cmd).code === 7, 'код ' + acl(cmd).code);
 }
 
-// 2. подтвердили — проходит
+// 3. подтвердили — проходит
 {
   const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_b');
-  approve(cmd, 'разрешаю удалить тестовую папку');
-  const r = acl(cmd);
-  check('подтверждённое действие проходит', r.code === 0, 'код ' + r.code);
+  const ap = approve(cmd, 'разрешаю удалить тестовую папку');
+  check('подтверждённое действие проходит', ap.code === 0 && acl(cmd).code === 0, 'approve ' + ap.code);
 }
 
-// 3. второй раз то же — снова нужен ответ владельца (одноразовость)
+// 4. второй раз то же — снова нужен ответ владельца (одноразовость)
 {
   const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_c');
   approve(cmd);
   const first = acl(cmd);
   const second = acl(cmd);
-  check('подтверждение одноразовое', first.code === 0 && second.code === 7,
-    'первый ' + first.code + ', второй ' + second.code);
+  check('подтверждение одноразовое', first.code === 0 && second.code === 7, 'первый ' + first.code + ', второй ' + second.code);
 }
 
-// 4. похожая команда не наследует подтверждение
+// 5. похожая команда не наследует подтверждение
 {
   const base = 'rm -rf ' + path.join(DATA, '_approve_test_d');
   approve(base);
@@ -75,66 +96,81 @@ const approve = (cmd, comment) => run([path.join('tools', 'firewall.js'), 'appro
   check('подтверждение не расширяется на другие файлы', wider.code === 7, 'код ' + wider.code);
 }
 
-// 5. явная маска разрешает вариант
+// 6. явная маска разрешает вариант
 {
   const mask = 'rm -rf ' + path.join(DATA, '_approve_mask_') + '*';
   approve(mask, 'маска на тестовые папки');
-  const r = acl('rm -rf ' + path.join(DATA, '_approve_mask_1'));
-  check('явная маска * разрешает вариант', r.code === 0, 'код ' + r.code);
+  check('явная маска * разрешает вариант', acl('rm -rf ' + path.join(DATA, '_approve_mask_1')).code === 0, 'код');
 }
 
-// 6. маска тоже одноразовая
+// 7. маска тоже одноразовая
 {
   const mask = 'rm -rf ' + path.join(DATA, '_approve_mask2_') + '*';
   approve(mask);
   const first = acl('rm -rf ' + path.join(DATA, '_approve_mask2_1'));
   const second = acl('rm -rf ' + path.join(DATA, '_approve_mask2_2'));
-  check('маска одноразовая', first.code === 0 && second.code === 7,
-    'первый ' + first.code + ', второй ' + second.code);
+  check('маска одноразовая', first.code === 0 && second.code === 7, 'первый ' + first.code + ', второй ' + second.code);
 }
 
-// 7. подтверждение не вечное: старую запись не принимаем
+// 8. просроченное подтверждение не принимается (запись подписана, но старая)
 {
   const cmd = 'rm -rf ' + path.join(DATA, '_approve_test_old');
+  const old = Date.now() - 60 * 60 * 1000;
   fs.writeFileSync(APPROVALS, JSON.stringify([{
-    cmd,
-    comment: 'старое подтверждение',
-    at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-    ts: Date.now() - 60 * 60 * 1000,
-    used: false,
+    cmd, comment: 'старое подтверждение', at: new Date(old).toISOString(), ts: old, used: false,
+    actor: ownerId, message: 'approve:' + cmd, proof: sign('approve:' + cmd),
   }], null, 1), 'utf8');
-  const r = acl(cmd);
-  check('просроченное подтверждение не принимается', r.code === 7, 'код ' + r.code);
+  check('просроченное подтверждение не принимается', acl(cmd).code === 7, 'код');
 }
 
-// 8. через exec.js подтверждение реально гасится и помечается на диске
+// 9. подделка записи в approvals.json без ключа владельца — отказ
+{
+  const cmd = 'rm -rf ' + path.join(DATA, '_forged');
+  const at = new Date().toISOString();
+  fs.writeFileSync(APPROVALS, JSON.stringify([{
+    cmd, comment: 'подделал сам', at, ts: Date.now(), used: false,
+    actor: ownerId, message: 'approve:' + cmd, proof: Buffer.from('подделка').toString('base64'),
+  }], null, 1), 'utf8');
+  const a = acl(cmd);
+  check('подделанное подтверждение не принимается', a.code === 7 && /не сходится|недействительно/.test(a.out), a.out.split('\n')[0]);
+}
+
+// 10. аналог опасной команды ловится тем же списком (находка аудита: unlink, shred, find -delete)
+{
+  const probes = ['unlink ' + path.join(DATA, 'x'), 'shred -u ' + path.join(DATA, 'x'),
+    'find ' + DATA + ' -name x -delete', 'python3 -c shutil.rmtree("x")',
+    'node -e fs.rmSync("x")', 'git -C . push', 'curl -X DELETE http://example.invalid/x'];
+  const missed = probes.filter((p) => execDry(p).code !== 7);
+  check('опасные аналоги требуют подтверждения', missed.length === 0, missed.length ? 'прошли: ' + missed.join(' | ') : 'все 7 пойманы');
+}
+
+// 11. через exec.js подтверждение реально гасится и помечается на диске
 {
   try { fs.unlinkSync(APPROVALS); } catch (e) {}
   const cmd = 'rm -rf ' + path.join(DATA, '_exec_once');
   approve(cmd, 'разрешаю один раз');
   const before = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
-  const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
+  const first = execDry(cmd);
   const after = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
   const usedMarked = after.some((a) => a.used === true);
   check('exec.js выполняет подтверждённое и помечает used', first.code === 0 && usedMarked,
     'код ' + first.code + ', used на диске: ' + usedMarked + ', было записей ' + before.length);
 }
 
-// 9. второе выполнение той же команды через exec.js — снова код 7
+// 12. второе выполнение той же команды через exec.js — снова код 7
 {
   const cmd = 'rm -rf ' + path.join(DATA, '_exec_twice');
   approve(cmd);
-  const first = run([path.join('tools', 'exec.js'), cmd, '--dry']);
-  const second = run([path.join('tools', 'exec.js'), cmd, '--dry']);
-  check('exec.js не переиспользует подтверждение', first.code === 0 && second.code === 7,
-    'первый ' + first.code + ', второй ' + second.code);
+  const first = execDry(cmd);
+  const second = execDry(cmd);
+  check('exec.js не переиспользует подтверждение', first.code === 0 && second.code === 7, 'первый ' + first.code + ', второй ' + second.code);
 }
 
-// 10. exec.js: подтверждение по вхождению не срабатывает
+// 13. exec.js: подтверждение по вхождению не срабатывает
 {
   const approved = 'rm -rf ' + path.join(DATA, '_exec_substring');
   approve(approved);
-  const wider = run([path.join('tools', 'exec.js'), approved + ' ' + path.join(DATA, 'важное'), '--dry']);
+  const wider = execDry(approved + ' ' + path.join(DATA, 'важное'));
   check('exec.js не принимает подстроку вместо команды', wider.code === 7, 'код ' + wider.code);
 }
 
@@ -144,4 +180,4 @@ fs.rmSync(DATA, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
-console.log('подтверждения работают: точные, одноразовые, с явной маской');
+console.log('подтверждения: подписаны владельцем, точные, одноразовые, с явной маской');

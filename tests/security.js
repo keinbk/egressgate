@@ -7,20 +7,28 @@
 //   просроченный сертификат, подмена записи в реестре, повтор конверта.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const signing = require(path.join(__dirname, '..', 'tools', 'lib', 'signing'));
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
-const CERTS = path.join(ROOT, 'certs');
+// Свой каталог: негативные проверки не должны чистить настоящие data/ и certs/.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-security-'));
+const CERTS = path.join(DATA, 'certs');
 const KEYS = path.join(DATA, 'keys');
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
+// signing читает каталог данных при импорте: подключаем после подмены
+const signing = require(path.join(ROOT, 'tools', 'lib', 'signing'));
 const results = [];
 
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execFileSync(process.execPath, args, {
+      cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS },
+    });
     return { code: 0, out: String(out || '').trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -32,10 +40,12 @@ function check(name, ok, detail) {
   console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
 }
 
-// чистое состояние + ключи
+// чистое состояние + маршрут с настоящей проверкой: сертификат без проверок не выдаётся
 for (const d of [DATA, CERTS]) fs.mkdirSync(d, { recursive: true });
-for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-for (const f of ['conntrack.json', 'firewall_log.jsonl', 'registry.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'sec', pattern: 'проверк|документ|сертификат|реестр', stream: 'udp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 run([path.join('tools', 'keys.js'), 'init']);
 const realPub = fs.readFileSync(path.join(KEYS, 'public.pem'), 'utf8');
 
@@ -127,7 +137,7 @@ function certified(task, file) {
 {
   const doc = newFile('sec_doc7.txt', 'документ для реестра');
   const id = certified('реестровая проверка', doc);
-  run([path.join('tools', 'registry.js'), 'add', doc, '--cert', path.join('certs', id + '.json')]);
+  run([path.join('tools', 'registry.js'), 'add', doc, '--cert', path.join(CERTS, id + '.json')]);
   const before = run([path.join('tools', 'registry.js'), 'verify']);
   const regFile = path.join(DATA, 'registry.jsonl');
   if (fs.existsSync(regFile)) {

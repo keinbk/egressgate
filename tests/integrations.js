@@ -3,12 +3,16 @@
 //   node tests/integrations.js
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
-const CERTS = path.join(ROOT, 'certs');
+// Свой каталог: адаптеры проверяются без вмешательства в настоящие data/ и certs/.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-integrations-'));
+const CERTS = path.join(DATA, 'certs');
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
 const results = [];
 
 function check(name, ok, detail) {
@@ -16,11 +20,13 @@ function check(name, ok, detail) {
   console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
 }
 
-// чистое состояние
+// чистое состояние + маршрут с настоящей проверкой: сертификат без проверок не выдаётся
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(CERTS, { recursive: true });
-for (const f of fs.readdirSync(CERTS)) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-for (const f of ['conntrack.json', 'firewall_log.jsonl']) { try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {} }
+fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'integ', pattern: 'проверк|txt', stream: 'udp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 
 const eg = require(path.join(ROOT, 'integrations', 'langchain', 'egressgate'));
 

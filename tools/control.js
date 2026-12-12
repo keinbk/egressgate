@@ -100,15 +100,34 @@ function mode() {
   });
 }
 
+// Был ли сервис настроен раньше. Нужен, чтобы пропажа настройки не выглядела
+// как «сервиса тут никогда не было»: удалить control.json и выпускать — так
+// код 9 (локальный режим) обходился.
+function wasConfigured() {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(DATA, 'mode.json'), 'utf8'));
+    if (m && m.url) return 'mode.json помнит ' + m.url;
+  } catch (e) { /* отметки нет */ }
+  if (fs.existsSync(path.join(DATA, 'control.json'))) return 'есть data/control.json';
+  return '';
+}
+
 // синхронная проверка режима — для шлюза, который вызывается как CLI
 function modeSync(maxAgeMs) {
   const base = baseUrl();
-  if (!base) return { mode: 'standalone', why: 'адрес сервиса не задан' };
+  if (!base) {
+    const before = wasConfigured();
+    // Сервис когда-то был настроен, а теперь настройки нет — это локальный режим,
+    // а не разрешение выпускать. Standalone остаётся только для узла, который
+    // сервиса никогда не настраивал.
+    if (before) return { mode: 'local-only', why: 'настройка сервиса пропала: ' + before };
+    return { mode: 'standalone', why: 'адрес сервиса не задан' };
+  }
   try {
     const m = JSON.parse(fs.readFileSync(path.join(DATA, 'mode.json'), 'utf8'));
     const age = Date.now() - new Date(m.at).getTime();
     if (age <= (maxAgeMs || 120000)) return { mode: m.mode, age };
-    return { mode: 'local-only', why: 'нет свежей проверки связu (' + Math.round(age / 1000) + ' с)' };
+    return { mode: 'local-only', why: 'нет свежей проверки связи (' + Math.round(age / 1000) + ' с)' };
   } catch (e) {
     return { mode: 'local-only', why: 'нет отметки о связи с сервисом' };
   }

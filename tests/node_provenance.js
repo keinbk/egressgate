@@ -36,6 +36,13 @@ function run(tool, args) {
 function sha(file) { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
 
 (async () => {
+  // маршрут с настоящей проверкой: сертификат без проверок больше не выдаётся,
+  // поэтому проверяем происхождение на маршруте, где проверка есть и проходит
+  fs.writeFileSync(path.join(dir, 'routes.json'), JSON.stringify({
+    version: 1,
+    routes: [{ id: 'prov', pattern: 'происхождени', stream: 'udp', checks: ['command:node -e process.exit(0)'] }],
+  }, null, 1), 'utf8');
+
   const input = path.join(dir, 'акт 1.txt');
   fs.writeFileSync(input, 'акт 1: кабель 10 м', 'utf8');
   const outFile = path.join(dir, 'result.json');
@@ -46,8 +53,8 @@ function sha(file) { return crypto.createHash('sha256').update(fs.readFileSync(f
   const claim = run('task_lease.js', ['claim', 'T1', '--owner', 'gen-1']);
   check('узел взял задачу в аренду (поколение 1)', claim.code === 0 && /поколение 1/.test(claim.out), firstLine(claim.out));
 
-  // поток без обязательных проверок: проверяем именно происхождение, а не смету
-  const open = () => (run('firewall.js', ['open', 'ау']).out.match(/соединение (f\d+)/) || [])[1];
+  // поток на маршруте с настоящей проверкой: проверяем происхождение, а не смету
+  const open = () => (run('firewall.js', ['open', 'проверка происхождения файла']).out.match(/соединение (f\d+)/) || [])[1];
   const f1 = open();
 
   const unknown = run('firewall.js', ['certify', f1, outFile, '--producer', 'ghost', '--lease', 'T1', '--gen', '1']);

@@ -15,6 +15,12 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-guar-'));
 // ключи и сертификаты — во временном каталоге; in-process проверка подписи должна
 // смотреть туда же, иначе signing.js возьмёт ключи из рабочего data/
 process.env.EGRESSGATE_DATA = TMP;
+// маршрут с настоящей проверкой: сертификат без проверок больше не выдаётся,
+// а этот набор проверяет подтверждение владельца, а не смету
+fs.writeFileSync(path.join(TMP, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'backups', pattern: 'удали|бэкап', stream: 'tcp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 const results = [];
 
 function run(args) {

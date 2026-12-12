@@ -114,56 +114,30 @@ function logEvent(kind, flow, extra) {
   }
 }
 
-// Опасные действия: без явного подтверждения владельца не выполняются
-const DANGEROUS = [
-  { re: /\brm\b|Remove-Item|del \/f|rmdir/i, what: 'удаление файлов' },
-  { re: /git push|git reset --hard/i, what: 'перезапись истории git' },
-  { re: /\b(reboot|shutdown|systemctl (stop|restart))\b/i, what: 'перезагрузка или остановка службы' },
-  { re: /ros\.js.*(set|remove|reboot)|\/ip route add/i, what: 'правка конфигурации роутера' },
-  { re: /dmz\.js drop|DROP TABLE|format /i, what: 'уничтожение данных' },
-];
+// Опасные действия: один список на весь проект (tools/lib/danger.js).
+// Раньше здесь и в exec.js были разные списки, и обход зависел от того,
+// каким инструментом выполняют команду.
+const danger = require('./lib/danger');
+const approvalsLib = require('./lib/approvals');
+const lock = require('./lib/lock');
 
 function aclVerdict(cmd) {
-  for (const d of DANGEROUS) {
-    if (d.re.test(cmd)) return { allow: false, reason: d.what };
-  }
+  const v = danger.verdict(cmd);
+  if (v.verdict === 'never') return { allow: false, never: true, reason: v.what };
+  if (v.verdict === 'approval') return { allow: false, reason: v.what };
   return { allow: true, reason: '' };
 }
 
-
-// Подтверждения владельца: опасное действие выполняется один раз и только после его ответа
-function loadApprovals() {
-  try {
-    return JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
-  } catch (e) {
-    return [];
-  }
-}
-
-function saveApprovals(list) {
-  atomic.writeJsonAtomic(APPROVALS, list.slice(-200));
+// Подтверждение команды проверяется подписью владельца в момент применения:
+// правка approvals.json без ключа владельца не сработает.
+function resolveApprover(actor) {
+  const a = loadApprover(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  return { ok: true, rec: a.rec };
 }
 
 function matchApproval(cmd) {
-  const now = Date.now();
-  const all = loadApprovals();
-  const list = all.filter((a) => !a.used && now - (a.ts || new Date(a.at).getTime()) < APPROVAL_TTL_MIN * 60000);
-  // Exact match only. Substring matching used to let one approval cover a wider
-  // command ("rm -rf /tmp/x" also approved "rm -rf /tmp/x /etc").
-  // A wildcard is allowed only when the approved command explicitly ends with "*".
-  const hit = list.find((a) => {
-    const approved = String(a.cmd || '');
-    if (approved === cmd) return true;
-    if (approved.endsWith('*')) return cmd.startsWith(approved.slice(0, -1));
-    return false;
-  });
-  // An approval is single-use: mark it, so a second identical call needs a new one.
-  if (hit) {
-    hit.used = true;
-    hit.used_at = new Date().toISOString();
-    saveApprovals(all);
-  }
-  return hit;
+  return approvalsLib.match(APPROVALS, cmd, resolveApprover);
 }
 
 // --- классификация входящего сообщения -------------------------------
@@ -312,15 +286,19 @@ function certify(st, flow, target, ctxId, producer) {
     // проверка — либо внешняя команда ("command:node tools/checks/x.js"),
     // либо файл tools/checks/<имя>.js, иначе считается ручной
     try {
-      // проверка — либо внешняя команда ("command:node tools/checks/x.js"),
+      // Проверка — либо внешняя команда ("command:node tools/checks/x.js"),
       // либо файл tools/checks/<имя>.js, иначе считается ручной.
       // Запуск без шелла: команда делится на аргументы, путь к файлу — отдельный
       // аргумент, а не кусок строки (shell: true позволял выполнить имя файла).
+      // Имя проверки приходит из состояния: без нормализации «../../x» увело бы
+      // путь из tools/checks наружу. Небезопасное имя — просто ручная проверка.
+      const checkName = String(check);
+      const safeName = /^[\w.-]+$/.test(checkName) ? checkName : '';
       let argv = null;
-      if (String(check).startsWith('command:')) {
-        argv = splitCommand(String(check).slice(8));
-      } else if (fs.existsSync(path.join(__dirname, 'checks', check + '.js'))) {
-        argv = [process.execPath, path.join(__dirname, 'checks', check + '.js'), String(target)];
+      if (checkName.startsWith('command:')) {
+        argv = splitCommand(checkName.slice(8));
+      } else if (safeName && fs.existsSync(path.join(__dirname, 'checks', safeName + '.js'))) {
+        argv = [process.execPath, path.join(__dirname, 'checks', safeName + '.js'), String(target)];
       }
       if (argv && argv.length && argv[0] === 'node') argv[0] = process.execPath;
       if (!argv || !argv.length) {
@@ -347,6 +325,15 @@ function certify(st, flow, target, ctxId, producer) {
       ok = false;
     }
   }
+  // Ни одной проверки — это не «пройдено»: сертификат без проверок ничего не
+  // доказывает. Вердикт «без проверок» виден в сертификате, а send его не примет.
+  // Раньше неопознанная задача («привет») получала подписанный сертификат с нулём
+  // проверок и уходила наружу.
+  const noChecks = checks.length === 0;
+  if (noChecks) {
+    checks.push({ check: 'маршрут', pass: false, note: 'проверок нет: маршрут не определён или пуст — нужен ручной разбор' });
+    ok = false;
+  }
   // хеш — основа доказательства: файла нет или он не читается — сертификат не выдаём
   const targetHash = sha256(target);
   if (!targetHash) {
@@ -364,7 +351,7 @@ function certify(st, flow, target, ctxId, producer) {
     created: new Date().toISOString(),
     ttl_hours: CERT_TTL_HOURS,
     checks,
-    verdict: ok ? 'пройдено' : 'не пройдено',
+    verdict: ok ? 'пройдено' : (noChecks ? 'без проверок' : 'не пройдено'),
     // снимок контекста входит в подпись: доказательство связано с сертификатом
     context: snap || null,
     // производитель (если назван) входит в подпись тем же порядком: узел, аренда, вход
@@ -393,6 +380,19 @@ function certify(st, flow, target, ctxId, producer) {
 
 // --- команды ---------------------------------------------------------
 const [cmd, ...rest] = process.argv.slice(2);
+
+// Один писатель состояния за раз: 20 параллельных open раньше записывали
+// 5 потоков из 20 — остальные терялись. Замок снимается на любом выходе.
+const MUTATING = new Set(['open', 'ask', 'answer', 'certify', 'send', 'reject', 'approve-flow', 'waive', 'approve', 'acl']);
+if (MUTATING.has(String(cmd || ''))) {
+  const held = lock.acquire(DATA, 'state', { waitMs: 15000, staleMs: 20000 });
+  if (!held.ok) {
+    console.log('❌ состояние занято другим процессом (' + (held.why || 'замок') + ') — повторите');
+    process.exit(6);
+  }
+  process.on('exit', () => held.release());
+}
+
 const st = loadState();
 
 if (!cmd || cmd === 'status') {
@@ -482,13 +482,24 @@ if (cmd === 'acl') {
     console.log('РАЗРЕШЕНО: ' + c);
     process.exit(0);
   }
+  if (v.never) {
+    console.log('ЗАПРЕЩЕНО НАВСЕГДА: ' + v.reason + ' — подтверждение не помогает');
+    process.exit(8);
+  }
   const ap = matchApproval(c);
-  if (ap) {
-    console.log('РАЗРЕШЕНО владельцем в ' + (ap.at_local || ap.at.slice(11, 16)) + ': «' + (ap.comment || 'без комментария') + '»');
+  if (ap.ok) {
+    const rec = ap.rec;
+    console.log('РАЗРЕШЕНО владельцем в ' + (rec.at_local || String(rec.at).slice(11, 16)) + ': «' + (rec.comment || 'без комментария') + '»' + (ap.by && ap.by.name ? ' · ' + ap.by.name : ''));
     process.exit(0);
   }
+  if (ap.why) {
+    console.log('ОТКАЗ: ' + ap.why + ' — подтверждение не принимаю');
+    process.exit(7);
+  }
   console.log('НУЖНО ПОДТВЕРЖДЕНИЕ: ' + v.reason);
-  console.log('спроси владельца и запиши ответ: node tools/firewall.js approve "<команда>" --comment "что он сказал"');
+  console.log('подтверждение подписывает владелец:');
+  console.log('  firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
+  console.log('  доказательство: identity.js challenge <id> → подписать строку approve:<команда>');
   process.exit(7);
 }
 
@@ -554,20 +565,43 @@ if (cmd === 'waive') {
 }
 
 if (cmd === 'approve') {
-  const c = rest.filter((a, i) => a !== '--comment' && rest[i - 1] !== '--comment').join(' ');
-  const ci = rest.indexOf('--comment');
-  const comment = ci >= 0 ? rest[ci + 1] : '';
+  // Подтверждение — решение владельца, а не запись в файле: нужна личность,
+  // подпись на конкретную команду и причина. Агент не может выдать себе согласие.
+  const val = (name) => { const i = rest.indexOf(name); return i >= 0 ? (rest[i + 1] || '') : ''; };
+  const comment = val('--comment');
+  const actor = val('--as');
+  const proof = val('--proof');
+  const args = rest.slice();
+  for (const flagName of ['--comment', '--as', '--proof']) {
+    const i = args.indexOf(flagName);
+    if (i >= 0) args.splice(i, 2);
+  }
+  const c = args.join(' ').trim();
   if (!c) {
-    console.log('нужно: approve "<команда>" --comment "ответ владельца"');
+    console.log('нужно: approve "<команда>" --as <id> --proof <base64> --comment "ответ владельца"');
     process.exit(2);
   }
-  const list = loadApprovals();
-  const nowD = new Date();
-  const local = String(nowD.getHours()).padStart(2, '0') + ':' + String(nowD.getMinutes()).padStart(2, '0');
-  list.push({ cmd: c, comment, at: nowD.toISOString(), at_local: local, ts: nowD.getTime(), used: false });
-  saveApprovals(list);
-  logEvent('approve', null, { cmd: c.slice(0, 120), comment: String(comment).slice(0, 80) });
-  console.log('подтверждение записано на ' + APPROVAL_TTL_MIN + ' минут и на один раз');
+  if (!actor || !proof) {
+    console.log('❌ подтверждение подписывает владелец, а не агент:');
+    console.log('   firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
+    console.log('   доказательство: identity.js challenge <id> → подписать строку approve:<команда>');
+    process.exit(6);
+  }
+  if (!String(comment).trim()) {
+    console.log('❌ подтверждение без причины не принимаю: добавь --comment "почему можно"');
+    process.exit(2);
+  }
+  const a = loadApprover(actor);
+  if (!a.ok) { console.log('ОТКАЗ: ' + a.why); process.exit(9); }
+  const msg = approvalsLib.message(c);
+  if (!verifyProof(a.rec, msg, proof)) {
+    console.log('ОТКАЗ: подпись не сходится — это не ответ владельца');
+    process.exit(6);
+  }
+  const added = approvalsLib.add(APPROVALS, c, { actor, proof, comment });
+  if (!added.ok) { console.log('ОТКАЗ: ' + added.why); process.exit(2); }
+  logEvent('approve', null, { cmd: c.slice(0, 120), comment: String(comment).slice(0, 80), actor: a.rec.id });
+  console.log('подтверждение владельца ' + a.rec.name + ' записано на ' + APPROVAL_TTL_MIN + ' минут, одноразово');
   process.exit(0);
 }
 
@@ -793,7 +827,12 @@ if (cmd === 'send') {
   // должен подписать именно этот файл (по хешу). Проверка — ДО отметки «отправлено»:
   // иначе поток считался выпущенным, а результат оставался на месте.
   {
-    const isEstimate = /смет|кп|коммерческ/i.test(flow.task || '') || (flow.required || []).some((r) => /smeta|смет|kp_check/i.test(String(r)));
+    // Тип определяем не только по тексту задачи (его пишет агент), но и по имени
+    // файла: «смета_клиент.xlsx» под задачей «доклад для клиента» — всё равно смета.
+    const estimateWords = /смет|кп|коммерческ|estimate|\bkp\b|kp[-_ ]/i;
+    const isEstimate = estimateWords.test(flow.task || '')
+      || estimateWords.test(cert.file || '')
+      || (flow.required || []).some((r) => /smeta|смет|kp_check/i.test(String(r)));
     if (isEstimate) {
       const signer = require('./sign');
       const check = signer.checkSignature(cert.hash);

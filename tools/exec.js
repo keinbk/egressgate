@@ -1,4 +1,5 @@
-// Единственный путь для опасных команд: проверка ACL -> подтверждение владельца -> выполнение -> журнал.
+// Единственный путь для опасных команд: проверка ACL -> подписанное подтверждение
+// владельца -> выполнение -> журнал.
 //
 //   node tools/exec.js "rm -rf /tmp/work/мусор"
 //   node tools/exec.js --dry "git push"
@@ -9,35 +10,27 @@
 //   8  команда в чёрном списке (не выполняется никогда)
 //   1  команда упала
 //
-// Чёрный список — то, что не делаем даже с разрешения: форматирование диска,
-// удаление системных каталогов, DROP DATABASE на живой базе.
-
+// Что изменилось после аудита:
+//   список опасных команд один на проект (tools/lib/danger.js) — раньше здесь и
+//   в firewall.js они разошлись, и обход зависел от инструмента;
+//   подтверждение проверяется подписью владельца (tools/lib/approvals.js) —
+//   запись без ключа владельца не сработает;
+//   команда запускается без шелла (splitCommand + execFileSync): пайпы и
+//   перенаправления не поддерживаются сознательно — нужен скрипт, а не строка.
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const dangerLib = require('./lib/danger');
+const approvalsLib = require('./lib/approvals');
+const signing = require('./lib/signing');
+const { splitCommand } = require('./lib/argv');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const LOG = path.join(DATA, 'firewall_log.jsonl');
 const APPROVALS = path.join(DATA, 'approvals.json');
-const TTL_MIN = 15;
-
-const NEVER = [
-  { re: /format\s+[a-z]:/i, what: 'форматирование диска' },
-  { re: /rm\s+-rf\s+[/\\]\s*$/i, what: 'удаление корня' },
-  { re: /rm\s+-rf\s+[A-Za-z]:[\\/]\s*$/i, what: 'удаление корня диска' },
-  { re: /DROP\s+DATABASE/i, what: 'удаление базы целиком' },
-  { re: /Remove-Item\s+-Recurse\s+-Force\s+[A-Za-z]:\\?\s*$/i, what: 'удаление корня диска' },
-];
-
-const DANGEROUS = [
-  { re: /\brm\b|Remove-Item|del\s+\/f|rmdir/i, what: 'удаление файлов' },
-  { re: /git\s+push|git\s+reset\s+--hard/i, what: 'перезапись истории git' },
-  { re: /\b(reboot|shutdown|systemctl\s+(stop|restart))\b/i, what: 'перезагрузка или остановка службы' },
-  { re: /ros\.js.*\b(set|remove|reboot)\b|\/ip\s+route\s+add/i, what: 'правка конфигурации роутера' },
-  { re: /DROP\s+TABLE|TRUNCATE/i, what: 'уничтожение данных' },
-];
+const IDENTITIES = path.join(DATA, 'identities');
 
 function log(kind, cmd, extra) {
   try {
@@ -46,34 +39,21 @@ function log(kind, cmd, extra) {
       at: new Date().toISOString().replace('T', ' ').slice(0, 19),
       kind, cmd: String(cmd).slice(0, 160), ...(extra || {}),
     }) + '\n', 'utf8');
-  } catch (e) {}
+  } catch (e) { /* журнал не пишется — не повод выполнять команду молча */ }
 }
 
-function approvals() {
-  try {
-    return JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
-  } catch (e) {
-    return [];
-  }
-}
-
-// Согласие владельца — точное совпадение команды; маска допустима только
-// звёздочкой в конце и осознанно. Подстроки нельзя: «rm -rf данные» не должно
-// разрешать «rm».
-function matches(approvedCmd, cmd) {
-  const a = String(approvedCmd || '').trim();
-  if (!a) return false;
-  if (a.endsWith('*')) return cmd.startsWith(a.slice(0, -1));
-  return a === cmd;
-}
-
-function approvedIn(list, cmd) {
-  const now = Date.now();
-  return list.find((a) => !a.used && now - (a.ts || 0) < TTL_MIN * 60000 && matches(a.cmd, cmd));
-}
-
-function approved(cmd) {
-  return approvedIn(approvals(), cmd);
+function resolveApprover(actor) {
+  let rec = null;
+  try { rec = JSON.parse(fs.readFileSync(path.join(IDENTITIES, actor + '.json'), 'utf8')); } catch (e) {}
+  if (!rec) return { ok: false, why: 'нет удостоверения ' + actor };
+  const copy = { ...rec };
+  const sig = copy.signature;
+  delete copy.signature;
+  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
+  if (rec.revoked) return { ok: false, why: 'удостоверение отозвано' };
+  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
+  if (!(rec.rights || []).includes('danger:approve')) return { ok: false, why: 'нет права danger:approve' };
+  return { ok: true, rec };
 }
 
 function main() {
@@ -85,36 +65,25 @@ function main() {
     return 2;
   }
 
-  for (const n of NEVER) {
-    if (n.re.test(cmd)) {
-      log('blocked', cmd, { reason: n.what });
-      console.log('⛔ НИКОГДА: ' + n.what);
-      return 8;
-    }
+  const v = dangerLib.verdict(cmd);
+  if (v.verdict === 'never') {
+    log('blocked', cmd, { reason: v.what });
+    console.log('⛔ НИКОГДА: ' + v.what + ' — подтверждение не помогает');
+    return 8;
   }
-
-  const danger = DANGEROUS.find((d) => d.re.test(cmd));
-  if (danger) {
-    const list = approvals();
-    const ap = approvedIn(list, cmd);
-    if (!ap) {
-      log('need-approval', cmd, { reason: danger.what });
-      console.log('✋ НУЖНО ПОДТВЕРЖДЕНИЕ: ' + danger.what);
-      console.log('   спроси владельца, потом: node tools/firewall.js approve "<команда>" --comment "что он сказал"');
+  if (v.verdict === 'approval') {
+    const ap = approvalsLib.match(APPROVALS, cmd, resolveApprover);
+    if (!ap.ok) {
+      log('need-approval', cmd, { reason: v.what, why: ap.why || '' });
+      if (ap.why) {
+        console.log('⛔ подтверждение недействительно: ' + ap.why);
+      } else {
+        console.log('✋ НУЖНО ПОДТВЕРЖДЕНИЕ: ' + v.what);
+      }
+      console.log('   подписывает владелец: node tools/firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
       return 7;
     }
-    console.log('разрешено владельцем в ' + (ap.at_local || '') + ': «' + (ap.comment || '') + '»');
-    // согласие одноразовое: помечаем в том же массиве, который пишем на диск,
-    // и без записи команду не выполняем — иначе согласие можно переиспользовать
-    ap.used = true;
-    ap.used_at = new Date().toISOString();
-    try {
-      fs.writeFileSync(APPROVALS, JSON.stringify(list, null, 1), 'utf8');
-    } catch (e) {
-      log('approval-unused', cmd, { error: String(e.message).slice(0, 120) });
-      console.log('⛔ согласие не удалось погасить (' + String(e.message).slice(0, 80) + ') — команду не выполняю');
-      return 7;
-    }
+    console.log('разрешено владельцем ' + ((ap.by && ap.by.name) || '') + ' в ' + ((ap.rec && ap.rec.at_local) || '') + ': «' + ((ap.rec && ap.rec.comment) || '') + '»');
   }
 
   if (dry) {
@@ -122,8 +91,13 @@ function main() {
     return 0;
   }
 
+  const argv = splitCommand(cmd);
+  if (!argv.length) {
+    console.log('пустая команда после разбора');
+    return 2;
+  }
   try {
-    const out = execSync(cmd, { cwd: ROOT, encoding: 'utf8', timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
+    const out = execFileSync(argv[0], argv.slice(1), { cwd: ROOT, encoding: 'utf8', timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
     log('exec', cmd, { ok: true });
     process.stdout.write(out || '');
     return 0;

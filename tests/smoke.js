@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -19,6 +20,13 @@ const CERTS = path.join(TMP, 'certs');
 process.env.EGRESSGATE_DATA = TMP;
 process.env.EGRESSGATE_CERTS = CERTS;
 fs.mkdirSync(CERTS, { recursive: true });
+
+// Маршрут с настоящей проверкой: сертификат без проверок больше не выдаётся,
+// поэтому smoke проверяет выпуск на маршруте, где проверка есть и проходит.
+fs.writeFileSync(path.join(TMP, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'smoke', pattern: 'smoke', stream: 'tcp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 
 
 function run(args, input) {
@@ -74,14 +82,37 @@ if (fid) {
   clean(target);
 }
 
-// 3. подтверждение владельца
+// 3. подтверждение владельца: подписанное, иначе агент выдаёт согласие сам
 const danger = 'rm -rf ' + path.join(TMP, '_smoke_dir');
 const a1 = run([path.join('tools', 'firewall.js'), 'acl', danger]);
 check('dangerous action needs approval', a1.code === 7, 'code ' + a1.code);
 
-run([path.join('tools', 'firewall.js'), 'approve', danger, '--comment', 'smoke test']);
+run([path.join('tools', 'keys.js'), 'init']);
+run([path.join('tools', 'roles.js'), 'add', 'approver', '--rights', 'danger:approve']);
+const issuer = run([path.join('tools', 'identity.js'), 'issue', 'Smoke owner', '--role', 'approver', '--days', '3']);
+const ownerId = (issuer.out.match(/id:\s+(\w+)/) || [])[1];
+const ownerKey = crypto.createPrivateKey(fs.readFileSync(path.join(TMP, 'identities', ownerId + '.key'), 'utf8'));
+const proof = crypto.sign(null, Buffer.from('approve:' + danger, 'utf8'), ownerKey).toString('base64');
+const unsigned = run([path.join('tools', 'firewall.js'), 'approve', danger, '--comment', 'агент сам разрешил']);
+check('unsigned approval refused', unsigned.code === 6, 'code ' + unsigned.code);
+
+run([path.join('tools', 'firewall.js'), 'approve', danger, '--as', ownerId, '--proof', proof, '--comment', 'smoke test']);
 const a2 = run([path.join('tools', 'firewall.js'), 'acl', danger]);
 check('after approval allowed', a2.code === 0, (a2.out.split('\n')[0] || '').slice(0, 40));
+
+// 3б. неопознанная задача: сертификат без проверок не выдаётся (fail-closed)
+{
+  const openUnknown = run([path.join('tools', 'firewall.js'), 'open', 'qwerty zxcv']);
+  const unknownFlow = (openUnknown.out.match(/соединение (f\d+)/) || [])[1];
+  const anyFile = path.join(TMP, '_unknown.txt');
+  fs.writeFileSync(anyFile, 'что угодно', 'utf8');
+  const c = run([path.join('tools', 'firewall.js'), 'certify', unknownFlow, anyFile]);
+  const certFile = path.join(CERTS, unknownFlow + '.json');
+  const cert = fs.existsSync(certFile) ? JSON.parse(fs.readFileSync(certFile, 'utf8')) : {};
+  check('certificate without checks refused', c.code === 3 && cert.verdict === 'без проверок', 'code ' + c.code + ', verdict ' + cert.verdict);
+  const sendUnknown = run([path.join('tools', 'firewall.js'), 'send', unknownFlow]);
+  check('certificate without checks cannot be sent', sendUnknown.code === 4, 'code ' + sendUnknown.code);
+}
 
 // 4. lock on deletion
 const guard = require(path.join(ROOT, 'tools', 'lib', 'guard.js'));

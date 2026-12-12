@@ -3,17 +3,22 @@
 //   node tests/signing.js
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
-const CERTS = path.join(ROOT, 'certs');
+// Свой каталог: тест проверяет подпись и не должен чистить настоящие data/ и certs/.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-signing-'));
+const CERTS = path.join(DATA, 'certs');
 const results = [];
 
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execFileSync(process.execPath, args, {
+      cwd: ROOT, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS },
+    });
     return { code: 0, out: out.trim() };
   } catch (e) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
@@ -25,14 +30,13 @@ function check(name, ok, detail) {
   console.log((ok ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
 }
 
-// чистый старт: ключи, состояние, сертификаты
+// чистый старт во временном каталоге + маршрут с настоящей проверкой:
+// сертификат без проверок больше не выдаётся
 for (const d of [DATA, CERTS]) fs.mkdirSync(d, { recursive: true });
-for (const f of ['conntrack.json', 'approvals.json', 'firewall_log.jsonl']) {
-  try { fs.unlinkSync(path.join(DATA, f)); } catch (e) {}
-}
-for (const f of fs.readdirSync(CERTS)) {
-  if (f.endsWith('.json')) { try { fs.unlinkSync(path.join(CERTS, f)); } catch (e) {} }
-}
+fs.writeFileSync(path.join(DATA, 'routes.json'), JSON.stringify({
+  version: 1,
+  routes: [{ id: 'signed', pattern: 'подписанный|попытка|документ', stream: 'tcp', checks: ['command:node -e process.exit(0)'] }],
+}, null, 1), 'utf8');
 
 // ключи
 const k1 = run([path.join('tools', 'keys.js'), 'init']);

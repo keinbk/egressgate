@@ -461,9 +461,14 @@ node tools/start_agent.js -- dsh                      # отметки став�
 
 ```bash
 node tools/firewall.js acl "rm -rf out/tmp"          # код 7: спроси владельца
-node tools/firewall.js approve "rm -rf out/tmp" --comment "чищу сборочную папку"
+node tools/identity.js challenge <id владельца>      # строку подписывает владелец
+node tools/firewall.js approve "rm -rf out/tmp" --as <id> --proof <base64> --comment "чищу сборочную папку"
 node tools/firewall.js acl "rm -rf out/tmp"          # код 0: разрешено, один раз, 15 минут
 ```
+
+Подтверждение — подписанная запись: подпись перепроверяется при применении, поэтому
+правка `approvals.json` без ключа владельца не работает, а агент не может выдать
+себе согласие.
 
 ```
 точное совпадение   подтверждение не расширяется на более широкую команду

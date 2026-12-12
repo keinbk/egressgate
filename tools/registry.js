@@ -16,7 +16,10 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
-const REG = path.join(ROOT, 'data', 'registry.jsonl');
+// каталоги можно переопределить: тесты работают во временном каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
+const CERTS_DIR = process.env.EGRESSGATE_CERTS ? String(process.env.EGRESSGATE_CERTS) : path.join(ROOT, 'certs');
+const REG = path.join(DATA, 'registry.jsonl');
 
 function sha256(file) {
   try {
@@ -126,7 +129,7 @@ function cmdVerify() {
   let ok = 0;
   let broken = 0;
   const signing = require('./lib/signing');
-  const CERTS = path.join(ROOT, 'certs');
+  const CERTS = CERTS_DIR;
   for (const r of all) {
     const p = path.join(ROOT, r.path || '');
     const now = sha256(p);
