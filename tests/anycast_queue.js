@@ -250,6 +250,28 @@ check('status видит очередь', /ждут 1/.test(st.out) || /ждут
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// 6. задание с файлом: очередь как транспорт между агентом и цехом
+{
+  const pdf = path.join(TMP, 'act.pdf');
+  fs.writeFileSync(pdf, '%PDF-1.4 тестовый акт\n', 'utf8');
+  const add = run(['job', 'add', '--kind', 'act_parse', '--file', pdf, '--idem', 'job-1']);
+  const id = (add.out.match(/задание в очереди: (\S+)/) || [])[1] || '';
+  check('задание с файлом встало в очередь', add.code === 0 && Boolean(id), add.out.trim().slice(0, 70));
+  const dup = run(['job', 'add', '--kind', 'act_parse', '--file', pdf, '--idem', 'job-1']);
+  check('повтор по тому же файлу не дублируется', /уже в очереди/.test(dup.out), dup.out.trim().slice(0, 50));
+  const t1 = run(['job', 'take', '--worker', 'asus-1']);
+  const t2 = run(['job', 'take', '--worker', 'asus-2']);
+  check('второй узел не берёт задание с живой арендой', /нет заданий/.test(t2.out), t2.out.trim().slice(0, 40));
+  const res = path.join(TMP, 'res.json');
+  fs.writeFileSync(res, JSON.stringify({ ok: true, positions: [{ no: 1, name: 'Вентилятор', qty: 2, unit: 'шт' }] }), 'utf8');
+  const done = run(['job', 'complete', id, '--result', res]);
+  check('цех вернул результат в очередь', done.code === 0 && /задание выполнено/.test(done.out), done.out.trim().slice(0, 60));
+  let got = null;
+  try { got = JSON.parse(run(['job', 'get', id]).out.split('\n').filter(Boolean).pop()); } catch (e) { got = null; }
+  check('агент видит готовый результат', Boolean(got && got.done && got.result && got.result.positions.length === 1), got ? got.status : 'нет');
+  check('аренда: взяло задание именно asus-1', Boolean(t1.out.includes('"id"') && t1.code === 0), t1.out.trim().slice(0, 40));
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);

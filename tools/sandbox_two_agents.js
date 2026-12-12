@@ -216,10 +216,10 @@ async function main() {
   // 5. работа: сметчик — смета с розничными ценами; закупщик — проверка позиций,
   //    внутренняя смета с нашими ценами и скидками и КП для заказчика без наших расчётов
   step(5, 'работа: письмо с актом (PDF) → разбор → смета с розницей → внутренняя смета → КП');
-  // Акт приходит письмом как PDF. Сметчик отправляет его на разбор (в рабочем
-  // контуре — на ASUS через anycast) и получает текст и позиции. Здесь разбор
-  // выполняется теми же инструментами локально; если python/PyMuPDF нет — честно
-  // берём текстовый акт и говорим об этом.
+  // Акт приходит письмом как PDF. Сметчик отправляет его на разбор в цех (ASUS)
+  // через anycast: задание с файлом ложится в общую очередь, цех берёт его в
+  // аренду, разбирает и возвращает позиции. Если python/PyMuPDF нет — цех честно
+  // помечает задание неудачным, и сметчик берёт текстовый акт.
   const actPdf = path.join(WORK, 'Акт 41.pdf');
   const fallbackAct = [
     'Акт дефектации № 41 (учебный, песочница EgressGate)',
@@ -234,19 +234,42 @@ async function main() {
   let actPositions = [];
   const mk = runPy([path.join(ROOT, 'tools', 'pdf_act.py'), 'make', actPdf]);
   if (mk.code === 0) {
-    const pr = run([tool('act_parse.js'), actPdf, '--json']);
-    let parsed = null;
-    try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
-    if (parsed && parsed.ok) {
-      actText = parsed.text + '\n';
-      actPositions = parsed.positions;
+    // 1) сметчик ставит задание в очередь anycast
+    const queued = run([tool('anycast.js'), 'job', 'add', '--kind', 'act_parse', '--file', actPdf, '--idem', 'act-41'], hubEnv());
+    const jobId = (queued.out.match(/задание в очереди: (\w+)/) || [])[1] || '';
+    expect('задание на разбор легло в очередь anycast', queued.code === 0 && Boolean(jobId), firstLine(queued.out));
+    // 2) цех берёт задание в аренду (на ASUS это его рабочий)
+    const taken = run([tool('anycast.js'), 'job', 'take', '--worker', 'asus-1'], hubEnv());
+    let job = null;
+    try { job = JSON.parse(taken.out.split('\n').filter(Boolean).pop()); } catch (e) { job = null; }
+    expect('цех взял задание в аренду', taken.code === 0 && job && job.id === jobId, job ? job.id : 'нет задания');
+    if (job && job.id) {
+      const fileAbs = path.isAbsolute(job.file) ? job.file : path.join(ROOT, job.file);
+      const pr = run([tool('act_parse.js'), fileAbs, '--json']);
+      let parsed = null;
+      try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
+      if (parsed && parsed.ok) {
+        const resultPath = path.join(WORK, 'разбор-акта.json');
+        writeJson(resultPath, parsed);
+        const done = run([tool('anycast.js'), 'job', 'complete', jobId, '--result', resultPath], hubEnv());
+        expect('цех вернул разбор в очередь', done.code === 0 && /задание выполнено/.test(done.out), firstLine(done.out));
+        const got = run([tool('anycast.js'), 'job', 'get', jobId], hubEnv());
+        let final = null;
+        try { final = JSON.parse(got.out.split('\n').filter(Boolean).pop()); } catch (e) { final = null; }
+        if (final && final.done && final.result && final.result.ok) {
+          actText = (final.result.text || '') + '\n';
+          actPositions = final.result.positions || [];
+        }
+      } else {
+        run([tool('anycast.js'), 'job', 'fail', jobId, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
+      }
     }
   }
   if (actPositions.length) {
-    expect('акт разобран из PDF: позиции дефектации', actPositions.length === 3,
+    expect('сметчик получил разбор из цеха: позиции дефектации', actPositions.length === 3,
       actPositions.map((p) => p.name + ' × ' + p.qty + ' ' + p.unit).join('; ').slice(0, 90));
   } else {
-    expect('разбор PDF недоступен — беру текстовый акт', true, 'нет python/PyMuPDF');
+    expect('разбор из цеха недоступен — беру текстовый акт', true, 'нет python/PyMuPDF');
   }
   fs.writeFileSync(path.join(WORK, 'akt.txt'), actText, 'utf8');
 
