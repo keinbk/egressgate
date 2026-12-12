@@ -1,7 +1,11 @@
 // Работник цеха: берёт файловые задания из anycast, забирает файл из шлюза обмена,
 // разбирает и возвращает результат. Это то, что крутится на ASUS.
 //
-//   node tools/worker.js [--id asus-1] [--box asus] [--once] [--interval 5000]
+//   node tools/worker.js [--id asus-1] [--box asus] [--once] [--interval 5000] [--share-only]
+//
+// --share-only: не трогать общую очередь anycast, брать задания прямо из ящика
+// шлюза (файл в inbox/<box> и есть задание). Так работает ASUS, у которого шара
+// смонтирована локально, а очередь живёт на другой машине.
 //
 // Как цикл:
 //   node tools/worker.js --id asus-1 --interval 5000      работать постоянно
@@ -57,14 +61,47 @@ const BOX = String(arg('--box', 'asus'));
 const ONCE = flag('--once');
 const INTERVAL = Number(arg('--interval', 5000));
 const REPLY_BOX = String(arg('--reply-to', 'est'));
+// режим без общей очереди: ящик шлюза сам служит очередью (ASUS смотрит папку)
+const SHARE_ONLY = flag('--share-only');
 
 // один проход: возвращает true, если было задание
 function pass() {
   const take = run('anycast.js', ['job', 'take', '--worker', ID]);
   if (take.code !== 0) { console.log('очередь недоступна: ' + take.out.slice(0, 120)); return false; }
-  if (/нет заданий/.test(take.out)) return false;
-  const job = lastJson(take.out);
-  if (!job || !job.id) { console.log('задание не прочиталось: ' + take.out.slice(0, 120)); return false; }
+  if (!/нет заданий/.test(take.out)) {
+    const job = lastJson(take.out);
+    if (job && job.id) return handleJob(job);
+  }
+  // очереди нет — в режиме --share-only ящик сам работает очередью:
+  // файл в inbox/<box> и есть задание (kind хранится в манифесте шлюза)
+  if (!SHARE_ONLY) return false;
+  return handleShareOnly();
+}
+
+function handleShareOnly() {
+  const file = run('share.js', ['take', '--box', BOX, '--worker', ID]);
+  const shared = lastJson(file.out);
+  if (!shared || !shared.path) return false;
+  console.log('взял файл из ящика: ' + shared.name + ' · ' + shared.kind);
+  const abs = path.isAbsolute(shared.path) ? shared.path : path.join(ROOT, shared.path);
+  const resultPath = path.join(DATA, 'worker', 'share-' + shared.id + '.json');
+  fs.mkdirSync(path.dirname(resultPath), { recursive: true });
+  let parsed = null;
+  if (shared.kind === 'act') parsed = lastJson(run('act_parse.js', [abs, '--json']).out);
+  else parsed = { ok: false, why: 'неизвестный тип файла: ' + shared.kind };
+  if (parsed && parsed.ok) {
+    fs.writeFileSync(resultPath, JSON.stringify(parsed, null, 1), 'utf8');
+    const done = run('share.js', ['done', shared.id, '--to', REPLY_BOX, '--result', resultPath]);
+    console.log('вернул результат: ' + (done.code === 0 ? 'в ящик ' + REPLY_BOX : 'не удалось: ' + done.out.slice(0, 80)));
+  } else {
+    const why = (parsed && (parsed.why || 'разбор не удался')) || 'разбор не удался';
+    run('share.js', ['fail', shared.id, '--why', why]);
+    console.log('разбор не удался: ' + String(why).slice(0, 120));
+  }
+  return true;
+}
+
+function handleJob(job) {
   console.log('взял задание: ' + job.id + ' · ' + job.kind);
 
   const file = run('share.js', ['take', '--box', BOX, '--worker', ID]);
