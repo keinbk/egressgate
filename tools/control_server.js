@@ -25,7 +25,8 @@ const roles = require('./roles');
 const rolePack = require('./role_pack');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных переопределяется: песочница и тесты работают в своём каталоге
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const DIR = path.join(DATA, 'identities');
 const RULES = path.join(DATA, 'rules.json');
 const RELAY = path.join(DATA, 'relay.jsonl');
@@ -150,7 +151,10 @@ async function handler(req, res) {
       };
       lease.signature = signing.sign(lease);
       append(LEASES, { at: lease.issued, id: rec.id, role: rec.role, hours: LEASE_HOURS });
-      return json(res, 200, { ok: true, lease });
+      // удостоверение отдаём владельцу ключа: оно подписано системой и содержит
+      // только публичные данные (имя, роль, права, публичные ключи). Без него
+      // на машине сотрудника нельзя ни подписать документ, ни показать удостоверение.
+      return json(res, 200, { ok: true, lease, identity: rec });
     }
 
     if (p === '/api/rules' && req.method === 'GET') {

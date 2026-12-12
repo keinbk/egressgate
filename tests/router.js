@@ -33,6 +33,12 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   check('поток и навык на месте', d.stream === 'tcp' && d.skill === 'smeta-po-aktu', d.stream + ' · ' + d.skill);
   check('проверки переданы', (d.checks || []).includes('smeta_check'), (d.checks || []).join(', '));
   check('есть версия маршрута', Number.isInteger(d.version) && d.version >= 1, 'v' + d.version);
+
+  // «сметы», «смета», «смету» — одна и та же тема: узкий шаблон ловил только две формы
+  for (const text of ['выпуск сметы по объекту', 'смета на объект', 'смету проверить']) {
+    const f = router.decide(text);
+    check('форма «' + text.split(' ')[0] + '» — сметный маршрут', f.id === 'estimate', f.id || 'не найден');
+  }
 }
 
 // 2. последствия важнее формы

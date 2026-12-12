@@ -1,0 +1,355 @@
+// Живая песочница двух агентов: регистрация, профили, задача и выпуск.
+//
+//   node tools/sandbox_two_agents.js            прогон во временном каталоге
+//   node tools/sandbox_two_agents.js --keep     оставить файлы прогона
+//
+// Что показывает (всё на настоящих процессах и файлах, без заглушек):
+//   1. ключи сервиса и роли estimator / buyer / owner
+//   2. два агента: каждый создаёт ключи у себя и присылает код с публичными ключами
+//   3. владелец регистрирует код и выдаёт id; агент привязывает ключи, берёт аренду 72 ч
+//   4. GET /api/rules?id=<id> — пакет профиля: права, правила, коэффициенты,
+//      поставщики, интеграции, маршруты, проверки и profile_hash
+//   5. задача: диспетчер отдаёт сметную задачу только сметчику, закупочную — только
+//      закупщику; подмена профиля и чужую задачу взять нельзя
+//   6. сметчик делает ведомость, закупщик приносит цены, сметчик собирает смету
+//   7. выпуск: снимок контекста с profile_hash → сертификат (ручные проверки
+//      снимает владелец подписью) → подпись сметчика → отправка
+//   8. отказы: без сертификата (4), без подписи (10), подмена файла (5),
+//      подпись без права sign:estimates (6)
+//
+// Каталог прогона — tmp/sandbox (в git не попадает), наружу ничего не уходит.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const SB = process.env.EGRESSGATE_SANDBOX ? String(process.env.EGRESSGATE_SANDBOX) : path.join(ROOT, 'tmp', 'sandbox');
+const KEEP = process.argv.includes('--keep');
+const HUB = path.join(SB, 'hub');
+const EST = path.join(SB, 'est');
+const BUY = path.join(SB, 'buy');
+const WORK = path.join(SB, 'work');
+const CERTS = path.join(SB, 'certs');
+const PORT = Number(process.env.SANDBOX_PORT || 8129);
+const URL = 'http://127.0.0.1:' + PORT;
+
+let failures = 0;
+function step(n, title) { console.log('\n' + n + '. ' + title); }
+function say(text) { console.log('   ' + text); }
+function expect(name, ok, detail) {
+  if (!ok) failures += 1;
+  console.log('   ' + (ok ? '✓' : '✗') + ' ' + name + (detail ? ' — ' + detail : ''));
+}
+function firstLine(out) { return (String(out).split('\n')[0] || '').trim(); }
+
+function run(argv, env) {
+  try {
+    const out = execFileSync(process.execPath, argv, {
+      cwd: ROOT, encoding: 'utf8', timeout: 120000,
+      env: { ...process.env, ...(env || {}) },
+    });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
+function tool(name) { return path.join('tools', name); }
+function hubEnv() { return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS }; }
+function agentEnv(dir) { return { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: CERTS, EGRESSGATE_CONTROL_URL: URL }; }
+
+function reset() {
+  if (fs.existsSync(SB)) fs.rmSync(SB, { recursive: true, force: true });
+  for (const d of [HUB, EST, BUY, WORK, CERTS]) fs.mkdirSync(d, { recursive: true });
+}
+function writeJson(file, obj) { fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', 'utf8'); }
+function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } }
+function signProof(keyFile, msg) {
+  const key = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
+  return crypto.sign(null, Buffer.from(msg, 'utf8'), key).toString('base64');
+}
+async function waitHealth(tries) {
+  for (let i = 0; i < (tries || 60); i += 1) {
+    try {
+      const r = await fetch(URL + '/api/health');
+      const d = await r.json();
+      if (d && d.ok) return true;
+    } catch (e) { /* сервис ещё поднимается */ }
+    await new Promise((res) => setTimeout(res, 150));
+  }
+  return false;
+}
+
+async function main() {
+  console.log('Песочница двух агентов: сметчик и закупщик');
+  reset();
+  console.log('каталог прогона: ' + SB);
+
+  // 1. сервис: ключи системы и роли
+  step(1, 'сервис управления: ключи и роли');
+  const keys = run([tool('keys.js'), 'init'], hubEnv());
+  expect('ключи системы созданы', keys.code === 0, firstLine(keys.out));
+  const roleEst = run([tool('roles.js'), 'add', 'estimator', '--rights', 'sandbox,message,files,estimates:read,estimates:write,acts:read,acts:parse,sign:estimates'], hubEnv());
+  const roleBuy = run([tool('roles.js'), 'add', 'buyer', '--rights', 'sandbox,message,files,suppliers:read,mail:own'], hubEnv());
+  const roleOwn = run([tool('roles.js'), 'add', 'owner', '--rights', 'danger:approve,files,message'], hubEnv());
+  expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0 && roleOwn.code === 0);
+
+  const server = spawn(process.execPath, [path.join(ROOT, 'tools', 'control_server.js'), '--port', String(PORT)], {
+    cwd: ROOT, env: { ...process.env, ...hubEnv() }, stdio: 'ignore',
+  });
+  const up = await waitHealth();
+  expect('сервис отвечает', up, URL);
+  if (!up) { server.kill(); return finish(); }
+
+  // 2. регистрация двух агентов по коду
+  step(2, 'регистрация: код с публичными ключами → id');
+  const agents = [
+    { dir: EST, name: 'Сметчик (пример)', role: 'estimator' },
+    { dir: BUY, name: 'Закупщик (пример)', role: 'buyer' },
+  ];
+  for (const a of agents) {
+    const kg = run([tool('identity.js'), 'keygen'], { EGRESSGATE_DATA: a.dir });
+    const code = (kg.out.split('\n').filter((l) => /^[A-Za-z0-9+/=]{100,}$/.test(l.trim()))[0] || '').trim();
+    expect(a.role + ': ключи созданы, код получен', kg.code === 0 && code.length > 100, code.length + ' симв');
+    const reg = run([tool('identity.js'), 'register', code, '--name', a.name, '--role', a.role, '--days', '90'], hubEnv());
+    const id = (reg.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1] || '';
+    expect(a.role + ': владелец зарегистрировал код', reg.code === 0 && Boolean(id), id);
+    a.id = id;
+    // публичный ключ системы агент получает от владельца вместе с id
+    fs.mkdirSync(path.join(a.dir, 'keys'), { recursive: true });
+    fs.copyFileSync(path.join(HUB, 'keys', 'public.pem'), path.join(a.dir, 'keys', 'public.pem'));
+    const adopt = run([tool('identity.js'), 'adopt', id], { EGRESSGATE_DATA: a.dir });
+    expect(a.role + ': ключи привязаны к id', adopt.code === 0, firstLine(adopt.out));
+  }
+
+  // 3. аренда 72 ч и выдача профиля
+  step(3, 'аренда 72 ч и пакет профиля');
+  const bundles = {};
+  for (const a of agents) {
+    const url = run([tool('control.js'), 'url', URL], agentEnv(a.dir));
+    expect(a.role + ': адрес сервиса записан', url.code === 0 && /online/.test(url.out), firstLine(url.out));
+    const leaseRes = run([tool('control.js'), 'lease', a.id], agentEnv(a.dir));
+    expect(a.role + ': аренда выдана и подпись проверена', leaseRes.code === 0, firstLine(leaseRes.out));
+    const hours = (leaseRes.out.match(/\((\d+) ч\)/) || [])[1];
+    expect(a.role + ': срок аренды 72 ч', hours === '72', hours + ' ч');
+    const show = run([tool('identity.js'), 'show', a.id], { EGRESSGATE_DATA: a.dir });
+    expect(a.role + ': удостоверение есть на машине агента', show.code === 0 && /действует/.test(show.out), firstLine(show.out));
+    const rules = run([tool('control.js'), 'rules', a.id], agentEnv(a.dir));
+    expect(a.role + ': пакет профиля получен', rules.code === 0 && /профиль:/.test(rules.out), firstLine(rules.out));
+    bundles[a.role] = readJson(path.join(a.dir, 'rules.bundle.json'));
+  }
+  const est = bundles.estimator || {};
+  const buy = bundles.buyer || {};
+  expect('профили не смешались: у сметчика коэффициенты, у закупщика поставщики',
+    (est.coefficients || []).length > 0 && (est.suppliers || []).length === 0
+    && (buy.suppliers || []).length > 0 && (buy.coefficients || []).length === 0,
+    'коэф ' + (est.coefficients || []).length + ' / поставщиков ' + (buy.suppliers || []).length);
+  expect('права не перетекают: у закупщика нет смет и подписи',
+    !(buy.rights || []).some((r) => /estimates|sign:estimates/.test(r)), (buy.rights || []).join(','));
+  expect('у сметчика есть право подписи смет',
+    (est.rights || []).includes('sign:estimates'), (est.rights || []).join(','));
+  expect('хеши профилей разные', est.profile_hash && buy.profile_hash && est.profile_hash !== buy.profile_hash,
+    est.profile_hash + ' ≠ ' + buy.profile_hash);
+
+  // 4. задача и диспетчер: профиль выбирается до выдачи
+  step(4, 'задача: сметная — сметчику, закупочная — закупщику');
+  const lease = (args) => run([tool('task_lease.js')].concat(args), hubEnv());
+  const disp = (args) => run([tool('dispatch.js')].concat(args), hubEnv());
+  lease(['add', '--task-id', 'SM-1', '--route', 'estimates', '--profile', 'estimator',
+    '--text', 'сделай смету по акту дефектации', '--capabilities', 'estimate_build,estimate_sign', '--idem', 'sm-1']);
+  lease(['add', '--task-id', 'PR-1', '--route', 'procurement', '--profile', 'buyer',
+    '--text', 'найди цены у поставщиков на вентилятор и кабель', '--capabilities', 'price_lookup', '--idem', 'pr-1']);
+  disp(['worker', 'add', '--id', 'est-a', '--profile', 'estimator', '--capabilities', 'estimate_build,estimate_sign']);
+  disp(['worker', 'add', '--id', 'buy-a', '--profile', 'buyer', '--capabilities', 'price_lookup,stock_lookup']);
+  const d1 = disp(['dispatch', 'SM-1']);
+  const d2 = disp(['dispatch', 'PR-1']);
+  expect('сметная задача ушла сметчику', d1.code === 0 && /est-a/.test(d1.out), firstLine(d1.out));
+  expect('закупочная задача ушла закупщику', d2.code === 0 && /buy-a/.test(d2.out), firstLine(d2.out));
+  const stolen = lease(['claim', 'SM-1', '--owner', 'buy-a']);
+  expect('чужую задачу взять нельзя', stolen.code !== 0 || /занята/.test(stolen.out), firstLine(stolen.out));
+  lease(['add', '--task-id', 'BAD-1', '--route', 'estimates', '--profile', 'buyer',
+    '--text', 'сделай смету по акту', '--capabilities', 'price_lookup']);
+  const bad = disp(['dispatch', 'BAD-1']);
+  expect('подмена профиля запрещена', bad.code !== 0 && /не совпадает/.test(bad.out), firstLine(bad.out));
+  const idem = lease(['add', '--task-id', 'SM-1', '--profile', 'estimator', '--idem', 'sm-1']);
+  expect('повтор по idem не создаёт дубль', idem.code === 0 && /уже есть/.test(idem.out), firstLine(idem.out));
+
+  // 5. работа: ведомость сметчика и цены закупщика
+  step(5, 'работа: ведомость → цены → смета');
+  fs.writeFileSync(path.join(WORK, 'akt.txt'),
+    'Акт дефектации № 41 (учебный, песочница EgressGate)\n\n'
+    + 'Объект: узел связи, пример.\n'
+    + '1. Вентилятор охлаждения 220 В не вращается — 2 шт.\n'
+    + '2. Кабель ВВГнг-LS 3х2,5 повреждён — 40 м.\n'
+    + '3. Автоматический выключатель C16 неисправен — 1 шт.\n'
+    + 'Требуется: демонтаж и монтаж, прокладка кабеля, ПНР.\nРегион не указан.\n', 'utf8');
+
+  const vedomost = {
+    task: 'SM-1', profile: 'estimator',
+    note: 'Ведомость без цен: цены приносит закупщик (PR-1).',
+    positions: [
+      { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, price: null },
+      { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, price: null },
+      { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, price: null },
+      { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, price: 2500 },
+      { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, price: 200 },
+      { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, price: 6000 },
+    ],
+  };
+  writeJson(path.join(WORK, 'smeta-vedomost.json'), vedomost);
+  expect('сметчик сделал ведомость без цен', vedomost.positions.every((p) => p.kind !== 'materials' || p.price === null));
+
+  const prices = {
+    task: 'PR-1', profile: 'buyer',
+    note: 'У каждой цены источник и дата (правило B-1).',
+    prices: [
+      { no: 1, name: 'Вентилятор охлаждения 220 В', price: 2500, supplier: 'SUP-EX-1', source: 'прайс поставщика (example.invalid), поз. 12', checked_at: '2026-12-12', stock: 'есть' },
+      { no: 2, name: 'Кабель ВВГнг-LS 3х2,5', price: 65, supplier: 'SUP-EX-1', source: 'прайс поставщика (example.invalid), поз. 41', checked_at: '2026-12-12', stock: 'есть' },
+      { no: 3, name: 'Автоматический выключатель C16', price: 420, supplier: 'SUP-EX-2', source: 'прайс-лист CSV поставщика-2 (example.invalid)', checked_at: '2026-12-12', stock: 'есть' },
+    ],
+  };
+  writeJson(path.join(WORK, 'ceny-pr1.json'), prices);
+  expect('у закупщика каждая цена с источником и датой', prices.prices.every((p) => p.source && p.checked_at));
+  expect('поставщики взяты из профиля закупщика',
+    prices.prices.every((p) => (buy.suppliers || []).some((s) => s.id === p.supplier)));
+
+  const materialsRaw = 2 * 2500 + 40 * 65 + 1 * 420;
+  const materials = materialsRaw * 1.1;
+  const labor = 2 * 2500 + 40 * 200 + 6000;
+  const cost = materials + labor;
+  const contract = cost * 1.4;
+  const total = 39000;
+  const smeta = {
+    title: 'Смета SM-1 (учебная, песочница EgressGate)',
+    act: 'Акт дефектации № 41 (учебный)',
+    profile: 'estimator',
+    prices_from: 'ceny-pr1.json (профиль buyer)',
+    positions: [
+      { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, price: 65, sum: 2600 },
+      { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, price: 420, sum: 420 },
+      { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+      { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, price: 200, sum: 8000 },
+      { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, price: 6000, sum: 6000 },
+    ],
+    totals: { materials_raw: materialsRaw, materials_with_index: materials, labor, cost, contract, total },
+    notes: [
+      'Индекс материалов 1,1 (material_index_01, версия 1).',
+      'Региональный коэффициент 1,15 не применён: регион в акте не указан (правило E-6).',
+      'Договор = себестоимость × 1,4 (правило E-1).',
+    ],
+  };
+  const smetaPath = path.join(WORK, 'Смета SM-1.json');
+  writeJson(smetaPath, smeta);
+  const sumMaterials = smeta.positions.filter((p) => p.kind === 'materials').reduce((s, p) => s + p.sum, 0);
+  const sumLabor = smeta.positions.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.sum, 0);
+  expect('суммы позиций сходятся с итогами',
+    sumMaterials === materialsRaw && sumLabor === labor && Math.abs(cost - (materials + labor)) < 0.01,
+    'материалы ' + sumMaterials + ' · работы ' + sumLabor + ' · себестоимость ' + cost);
+  expect('правило E-1: договор = себестоимость × 1,4, ИТОГО не меньше',
+    Math.abs(contract - cost * 1.4) < 0.01 && total >= contract, Math.round(contract) + ' → ' + total);
+  expect('правило E-2: индекс материалов 1,1 применён',
+    Math.abs(materials - materialsRaw * 1.1) < 0.01, materialsRaw + ' × 1,1 = ' + materials);
+
+  // 6. выпуск: снимок с профилем, сертификат, подпись, отправка
+  step(6, 'выпуск: снимок с profile_hash → сертификат → подпись → отправка');
+  const ctx = run([tool('context.js'), 'assemble', 'выпуск сметы SM-1 по акту дефектации', '--profile', 'estimator'], hubEnv());
+  const ctxId = (ctx.out.match(/ctx-[\w-]+/) || [])[0] || '';
+  expect('снимок контекста собран', ctx.code === 0 && Boolean(ctxId), ctxId);
+  const snap = readJson(path.join(HUB, 'context', ctxId + '.json')) || {};
+  expect('в снимке профиль сметчика и его хеш',
+    snap.profile && snap.profile.id === 'estimator' && snap.profile.profile_hash === est.profile_hash,
+    snap.profile ? snap.profile.profile_hash : 'нет профиля');
+  expect('снимок подписан', Boolean(snap.signature));
+
+  const fw = (args) => run([tool('firewall.js')].concat(args), hubEnv());
+  const open = fw(['open', 'выпуск сметы SM-1 по акту дефектации']);
+  const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  expect('шлюз открыл поток и знает маршрут', open.code === 0 && /smeta-po-aktu/.test(open.out), firstLine(open.out));
+
+  const early = fw(['send', flow]);
+  expect('без сертификата не выпущено (код 4)', early.code === 4, 'код ' + early.code);
+
+  const cert1 = fw(['certify', flow, smetaPath, '--context', ctxId]);
+  expect('сертификат без ручных проверок не выдан', cert1.code !== 0 && /не пройдено/.test(cert1.out), firstLine(cert1.out));
+
+  // владелец снимает ручные проверки подписью — флага «approved» недостаточно
+  const own = run([tool('identity.js'), 'issue', 'Владелец (пример)', '--role', 'owner', '--days', '7'], hubEnv());
+  const ownerId = (own.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1] || '';
+  expect('удостоверение владельца выдано', Boolean(ownerId), ownerId);
+  const ownerKey = path.join(HUB, 'identities', ownerId + '.key');
+  const pending = [...cert1.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
+  for (const ch of pending) {
+    const r = fw(['waive', flow, ch, '--as', ownerId, '--proof', signProof(ownerKey, 'waive:' + flow + ':' + ch)]);
+    expect('ручная проверка снята владельцем: ' + ch, r.code === 0, firstLine(r.out));
+  }
+  const cert2 = fw(['certify', flow, smetaPath, '--context', ctxId]);
+  expect('сертификат выдан и проверки закрыты', cert2.code === 0 && /пройдено/.test(cert2.out), firstLine(cert2.out));
+  const cert = readJson(path.join(CERTS, flow + '.json')) || {};
+  expect('в сертификате профиль и его хеш', cert.context && cert.context.profile && cert.context.profile.profile_hash === est.profile_hash,
+    cert.context && cert.context.profile ? cert.context.profile.profile_hash : 'нет профиля');
+  expect('снимок в сертификате подписан', cert.context && cert.context.signed === true);
+  expect('в сертификате нет локальных путей', !JSON.stringify(cert).includes(SB), cert.file);
+
+  const noSign = fw(['send', flow]);
+  expect('смета без подписи не выпущена (код 10)', noSign.code === 10, 'код ' + noSign.code);
+
+  const sign = run([tool('sign.js'), 'sign', smetaPath, '--as', agents[0].id], agentEnv(EST));
+  expect('сметчик подписал своей ключом', sign.code === 0, firstLine(sign.out));
+  const sigDir = path.join(EST, 'signatures');
+  const sigFiles = fs.existsSync(sigDir) ? fs.readdirSync(sigDir).filter((f) => f.endsWith('.json')) : [];
+  fs.mkdirSync(path.join(HUB, 'signatures'), { recursive: true });
+  for (const f of sigFiles) fs.copyFileSync(path.join(sigDir, f), path.join(HUB, 'signatures', f));
+  expect('подпись доставлена на шлюз с пакетом выпуска', sigFiles.length > 0, sigFiles.length + ' файл(ов)');
+
+  const sent = fw(['send', flow]);
+  expect('подписанная смета выпущена', sent.code === 0 && /отправлено/.test(sent.out), firstLine(sent.out));
+  const verify = run([tool('sign.js'), 'verify', smetaPath], hubEnv());
+  expect('подпись проверяется по удостоверению сметчика', verify.code === 0, firstLine(verify.out));
+
+  // 7. отказы, которые нельзя обойти
+  step(7, 'отказы: не тот подписант и подмена файла');
+  const buySign = run([tool('sign.js'), 'sign', smetaPath, '--as', agents[1].id], agentEnv(BUY));
+  expect('закупщик не может подписать смету (код 6)', buySign.code === 6, 'код ' + buySign.code);
+
+  const open2 = fw(['open', 'повторная отправка сметы SM-1']);
+  const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  const smetaAgain = path.join(WORK, 'Смета SM-1 (копия).json');
+  fs.copyFileSync(smetaPath, smetaAgain);
+  const c2 = fw(['certify', flow2, smetaAgain, '--context', ctxId]);
+  for (const m of [...c2.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)]) {
+    fw(['waive', flow2, m[1], '--as', ownerId, '--proof', signProof(ownerKey, 'waive:' + flow2 + ':' + m[1])]);
+  }
+  const c2b = fw(['certify', flow2, smetaAgain, '--context', ctxId]);
+  expect('копия сметы сертифицирована', c2b.code === 0 && /пройдено/.test(c2b.out), firstLine(c2b.out));
+  fs.appendFileSync(smetaAgain, ' ', 'utf8');
+  const tampered = fw(['send', flow2]);
+  expect('подмена файла после проверки поймана (код 5)', tampered.code === 5, 'код ' + tampered.code);
+
+  // журнал шлюза: отказы не теряются, их видно в аудите
+  const logPath = path.join(HUB, 'firewall_log.jsonl');
+  const log = fs.existsSync(logPath)
+    ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean)
+    : [];
+  const codes = new Set(log.filter((r) => r.kind === 'reject' && r.code).map((r) => r.code));
+  expect('в журнале шлюза есть отказы 4, 10 и 5',
+    codes.has(4) && codes.has(10) && codes.has(5), [...codes].sort().join(','));
+  expect('в журнале есть успешный выпуск', log.some((r) => r.kind === 'send'));
+
+  server.kill();
+  return finish();
+}
+
+function finish() {
+  console.log('');
+  console.log('Итог: ' + (failures ? failures + ' проверок не прошли' : 'все проверки прошли') + '.');
+  console.log('Файлы прогона: ' + SB + (KEEP ? '' : ' (удалить: удалите каталог tmp/sandbox)'));
+  console.log('Наружу ничего не ушло: отправка — локальная проверка и запись в журнал шлюза.');
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.log('ошибка прогона: ' + (e && e.message ? e.message : e));
+  process.exit(1);
+});

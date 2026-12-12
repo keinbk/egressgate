@@ -78,6 +78,9 @@ function loadContext(ctxId) {
     at: snap.at,
     rules: (snap.rules || []).map((r) => r.id),
     knowledge: (snap.knowledge || []).map((k) => k.id + ' v' + k.version),
+    // профиль, под которым готовили задачу: сертификат должен показывать,
+    // чьи коэффициенты и поставщики участвовали в расчёте
+    profile: snap.profile || null,
     signed: sigOk,
   };
 }
@@ -623,7 +626,7 @@ if (cmd === 'send') {
     const control = require('./control');
     const m = control.modeSync(120000);
     if (m.mode === 'local-only') {
-      logEvent('reject', { id: rest[0] }, { reason: 'локальный режим' });
+      logEvent('reject', { id: rest[0] }, { reason: 'локальный режим', code: 9 });
       console.log('❌ ОТКАЗ: локальный режим — связи с сервисом управления нет (' + (m.why || 'нет ответа') + ').');
       console.log('   Работать со своими файлами можно. Выпуск наружу откроется, когда вернётся связь.');
       process.exit(9);
@@ -641,7 +644,7 @@ if (cmd === 'send') {
     process.exit(4);
   }
   if (flow.policy && flow.policy.verdict === 'approval' && !flow.approved) {
-    logEvent('reject', flow, { reason: 'нет подтверждения владельца' });
+    logEvent('reject', flow, { reason: 'нет подтверждения владельца', code: 7 });
     console.log('❌ ОТКАЗ: политика требует подтверждения владельца (код 7)');
     console.log('   подтвердить: firewall.js approve-flow ' + flow.id + ' --comment "почему можно"');
     process.exit(7);
@@ -652,12 +655,12 @@ if (cmd === 'send') {
   // подпись: сертификат должен быть выдан нами, а не подделан руками
   // подпись обязательна всегда: нет подписи — нет сертификата
   if (!cert.signature) {
-    logEvent('reject', flow, { reason: 'сертификат без подписи' });
+    logEvent('reject', flow, { reason: 'сертификат без подписи', code: 6 });
     console.log('❌ ОТКАЗ: у сертификата нет подписи — такой сертификат недействителен');
     process.exit(6);
   }
   if (!signing.verify(cert, cert.signature)) {
-    logEvent('reject', flow, { reason: 'подпись не сходится' });
+    logEvent('reject', flow, { reason: 'подпись не сходится', code: 6 });
     console.log('❌ ОТКАЗ: подпись сертификата не сходится — файл сертификата подделан');
     process.exit(6);
   }
@@ -665,7 +668,7 @@ if (cmd === 'send') {
   // срок годности сертификата
   const ageH = (Date.now() - new Date(cert.created || 0).getTime()) / 3600000;
   if (cert.created && ageH > (cert.ttl_hours || CERT_TTL_HOURS)) {
-    logEvent('reject', flow, { reason: 'сертификат просрочен' });
+    logEvent('reject', flow, { reason: 'сертификат просрочен', code: 5 });
     console.log('❌ ОТКАЗ: сертификат просрочен (' + Math.round(ageH) + ' ч назад выдан, срок ' + (cert.ttl_hours || CERT_TTL_HOURS) + ' ч)');
     console.log('   прогони certify заново на актуальной версии файла');
     process.exit(5);
@@ -675,12 +678,12 @@ if (cmd === 'send') {
     const target = flow.file || cert.file;
     const now = sha256(target);
     if (!now) {
-      logEvent('reject', flow, { reason: 'файла нет' });
+      logEvent('reject', flow, { reason: 'файла нет', code: 5 });
       console.log('❌ ОТКАЗ: файла нет: ' + target);
       process.exit(5);
     }
     if (now !== cert.hash) {
-      logEvent('reject', flow, { reason: 'хеш не совпал' });
+      logEvent('reject', flow, { reason: 'хеш не совпал', code: 5 });
       console.log('❌ ОТКАЗ: файл изменился после проверки (хеш не совпал)');
       console.log('   проверялся один файл, отправляется другой — прогони certify заново');
       process.exit(5);
@@ -695,7 +698,7 @@ if (cmd === 'send') {
       const signer = require('./sign');
       const check = signer.checkSignature(cert.hash);
       if (!check.ok) {
-        logEvent('reject', flow, { reason: 'смета без подписи: ' + check.why });
+        logEvent('reject', flow, { reason: 'смета без подписи: ' + check.why, code: 10 });
         console.log('❌ ОТКАЗ: смета без подписи сметчика (' + check.why + ')');
         console.log('   подписать: node tools/sign.js sign <файл> --as <id с правом sign:estimates>');
         process.exit(10);
@@ -706,7 +709,7 @@ if (cmd === 'send') {
   // вердикт проверяем последним: сначала честно говорим, что смета без подписи (код 10),
   // а не прячем это за общим «сертификат не пройден»
   if (cert.verdict !== 'пройдено') {
-    logEvent('reject', flow, { reason: 'сертификат не пройден' });
+    logEvent('reject', flow, { reason: 'сертификат не пройден', code: 4 });
     console.log('❌ ОТКАЗ: сертификат не пройден (' + cert.verdict + ')');
     process.exit(4);
   }
