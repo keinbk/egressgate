@@ -150,10 +150,17 @@ function priceFor(name) {
   if (consumables.length) {
     smeta.notes = ['расходники учтены в цене работ: ' + consumables.join(', ')];
   }
+  // внутренняя смета: наша цена = розница − 10 % (учебная скидка закупщика).
+  // Метка internal: true держит её вне клиентского пакета.
+  const ourTotal = Number(rows.reduce((s, p) => s + p.price * (1 - discount) * p.qty, 0).toFixed(2));
   const internal = {
     title: 'Внутренняя смета', doc: 'internal_estimate', internal: true,
-    positions: rows.map((p) => ({ no: p.no, kind: 'materials', name: p.name, unit: p.unit, qty: p.qty, list_price: p.cost, discount, cost: Number((p.cost * (1 - discount)).toFixed(2)), cost_sum: Number((p.qty * p.cost * (1 - discount)).toFixed(2)) })),
-    totals: { list_cost: cost, cost: Number((cost * (1 - discount)).toFixed(2)), discount_total: Number((cost * discount).toFixed(2)) },
+    positions: rows.map((p) => {
+      const our = Number((p.price * (1 - discount)).toFixed(4));
+      return { no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty,
+        list_price: p.price, discount, cost: our, cost_sum: Number((our * p.qty).toFixed(2)) };
+    }),
+    totals: { list_cost: total, cost: ourTotal, discount_total: Number((total - ourTotal).toFixed(2)) },
   };
   const kp = {
     title: 'КП заказчику', doc: 'kp',
