@@ -80,6 +80,24 @@ function sleep(ms) {
   const st = run(['status'], env);
   check('status показывает ошибку', /с ошибками [1-9]/.test(st.out), st.out.split('\n')[0]);
 
+  // 7. подтверждение — точное, как в шлюзе: короткое не покрывает широкое
+  const appr = (cmd) => ({ cmd, comment: 'проверка', at: new Date().toISOString(), at_local: '00:00', ts: Date.now(), used: false });
+  fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify([appr('broadcast привет')], null, 1), 'utf8');
+  const wide = run(['broadcast', 'привет', 'мир'], env);
+  check('короткое подтверждение не покрывает широкое действие', wide.code === 7, 'код ' + wide.code);
+  const exact = run(['broadcast', 'привет'], env);
+  check('точное подтверждение срабатывает', exact.code === 0, 'код ' + exact.code);
+  fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify([appr('broadcast *')], null, 1), 'utf8');
+  const masked = run(['broadcast', 'любой текст'], env);
+  check('явная маска «broadcast *» разрешает класс', masked.code === 0, 'код ' + masked.code);
+
+  // 8. команда подписчика не идёт в шелл: «;» и «>» остаются аргументами
+  const canary = path.join(dir, 'canary.txt');
+  run(['subscribe', 'шест.тест', 'шестерня', 'node -e "process.exit(0)" ; echo > "canary.txt"'], env);
+  run(['publish', 'шест.тест', '--json', '{"z":3}'], env);
+  run(['deliver'], env);
+  check('доставка не выполняет «;» и «>» через шелл', !fs.existsSync(canary), 'canary: ' + (fs.existsSync(canary) ? 'ЕСТЬ' : 'нет'));
+
   fs.rmSync(dir, { recursive: true, force: true });
   const okAll = results.every(Boolean);
   console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);

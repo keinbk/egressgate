@@ -1,6 +1,6 @@
 // Сборка контекста задачи: правила, знания и навык под конкретный маршрут.
 //
-//   node tools/context.js assemble "сделай смету по акту"
+//   node tools/context.js assemble "сделай смету по акту" [--profile <роль>]
 //   node tools/context.js show <snapshot-id>
 //   node tools/context.js list
 //
@@ -9,7 +9,8 @@
 //   2. собирает правила по теме маршрута, отбрасывает отменённые и просроченные;
 //   3. собирает знания (документы) с проверенным сроком и версией;
 //   4. разрешает конфликты по фиксированной иерархии и пишет, кто победил;
-//   5. сохраняет неизменяемый снимок: что именно попало в контекст, с хешами.
+//   5. сохраняет неизменяемый снимок: что именно попало в контекст, с хешами;
+//   6. отмечает правила из снимка как использованные (rule_leases.last_used).
 //
 // Иерархия (младший уровень не отменяет запрет старшего):
 //   1  глобальные запреты безопасности   маска /32
@@ -26,6 +27,8 @@ const crypto = require('crypto');
 const signing = require('./lib/signing');
 const snapshotLog = require('./snapshot_log');
 const rolePack = require('./role_pack');
+const ruleLeases = require('./rule_leases');
+const atomic = require('./lib/atomic');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -294,8 +297,12 @@ function cmdAssemble() {
     process.exit(3);
   }
   fs.mkdirSync(SNAP_DIR, { recursive: true });
-  fs.writeFileSync(path.join(SNAP_DIR, snapshot.id + '.json'), JSON.stringify(snapshot, null, 1), 'utf8');
-  fs.writeFileSync(path.join(SNAP_DIR, 'latest.json'), JSON.stringify(snapshot, null, 1), 'utf8');
+  atomic.writeJsonAtomic(path.join(SNAP_DIR, snapshot.id + '.json'), snapshot);
+  atomic.writeJsonAtomic(path.join(SNAP_DIR, 'latest.json'), snapshot);
+  // правило, попавшее в снимок, считается использованным: иначе «простой» означает
+  // «никто не продлевал руками», а не «правило не понадобилось»
+  let usedRules = 0;
+  try { usedRules = ruleLeases.touchUsed(effective.map((r) => r.id)); } catch (e) { usedRules = 0; }
   // append-only журнал: видно, что ни один снимок не выпал
   try {
     const entry = snapshotLog.append(snapshot);
@@ -312,6 +319,7 @@ function cmdAssemble() {
   console.log('снимок: ' + path.relative(ROOT, path.join(SNAP_DIR, snapshot.id + '.json')));
   console.log('хеш контекста: ' + snapshot.context_sha256.slice(0, 16) + '… · правил ' + rules.length + ' · знаний ' + knowledge.length + ' · конфликтов ' + conflicts.length);
   if (profile) console.log('профиль: ' + profile.role + ' v' + profile.version + ' · хеш ' + profile.profile_hash);
+  if (usedRules) console.log('использование отмечено: ' + usedRules + ' правил(а)');
   return 0;
 }
 

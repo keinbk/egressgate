@@ -126,11 +126,18 @@ ones — `check` refuses such routes instead of letting them be discovered by co
 Every rule has a lifetime. Renewal is a check, not a click:
 
 ```
-used within a week     72 hours
-rare                   +24 hours per idle week, at most 720 h
-idle 1000+ hours       review: is the rule needed at all
 /32                    permanent — never expires
+P1 / P2 / P3           720 / 336 / 168 hours (urgent, money, ordinary)
+idle 1000+ hours       72 hours and a line in the review list
 ```
+
+The lease follows **importance, not popularity**. A rule that nobody used for a while is not
+less important: an urgent rule may sit unused for months and still be the one that matters.
+So silence never kills a rule — it gets a short lease and a review line, "is this rule needed
+at all?", and the human answers. **Expiry deletes nothing.**
+
+A rule counts as used when it enters a context snapshot (`context.js` updates `last_used`),
+so "idle" means "nobody asked for it", not "nobody renewed it by hand".
 
 Renewal verifies the rule text is not empty and the files it references exist. It does not
 pass — the rule goes to a report instead of being renewed silently.

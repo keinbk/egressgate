@@ -101,6 +101,23 @@ check('новое /32 → бессрочное, без срока',
   afterAdd['R-007'] ? 'permanent ' + afterAdd['R-007'].permanent : 'нет аренды');
 check('шапка add объясняет приоритет', /приоритет P/i.test(addOwner.out) || /бессрочное/i.test(addPerm.out), (addOwner.out.split('\\n').pop() || '').slice(0, 60));
 
+// отметка использования: её ставит сборка контекста, а не продление
+{
+  process.env.EGRESSGATE_DATA = TMP;
+  const rl = require(path.join(ROOT, 'tools', 'rule_leases.js'));
+  const ls = rl.loadLeases();
+  ls['R-003'].last_used = new Date(Date.now() - 2000 * 3600000).toISOString();
+  ls['R-003'].issued = ls['R-003'].last_used;
+  rl.saveLeases(ls);
+  const idleBefore = rl.idleHours(rl.loadLeases()['R-003']);
+  const n = rl.touchUsed(['R-003', 'нет-такого']);
+  const afterTouch = rl.loadLeases()['R-003'];
+  check('использование отмечается отдельно от продления', n === 1 && (Date.now() - Date.parse(afterTouch.last_used)) < 5000,
+    'отмечено ' + n + ' правил');
+  check('отметка сбрасывает простой', idleBefore > 1000 && rl.idleHours(afterTouch) < 1,
+    'было ' + Math.round(idleBefore) + ' ч, стало ' + Math.round(rl.idleHours(afterTouch)) + ' ч');
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
