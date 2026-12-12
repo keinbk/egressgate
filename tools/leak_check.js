@@ -17,17 +17,20 @@ const FORBIDDEN = [
   { name: 'адрес домашней сети', re: /192\.168\.77\.\d+/ },
   { name: 'путь машины', re: /C:[\\/]+agent/i },
   { name: 'путь пользователя', re: /Users[\\/]keinb|\/home\/keinb/i },
-  { name: 'заказчик: объект А', re: /объект-а/i },
-  { name: 'заказчик: объект В', re: /объект-в/i },
-  { name: 'заказчик: объект Г', re: /объект-г/i },
-  { name: 'заказчик: объект Б', re: /объект-б/i },
-  { name: 'рабочая почта', re: /@example-domain\.ru|example-domain\.ru/i },
-  { name: 'фамилии коллег', re: /фамилия-1|фамилия-2|фамилия-3|фамилия-4|фамилия-5|фамилия-6|фамилия-7/i },
+  // личные данные и заказчики в коде публичного проекта не хранятся: список
+  // подгружается из data/leak_patterns.json (gitignore), а без него проверка
+  // работает только по техническим шаблонам
   { name: 'телефон', re: /\+7[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/ },
   { name: 'приватный ключ', re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
   { name: 'токен GitHub', re: /ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/ },
   { name: 'ключ API', re: /sk-[A-Za-z0-9]{20,}/ },
 ];
+
+// локальные шаблоны (личные данные, заказчики) — только в data/, не в git
+const LOCAL = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'leak_patterns.json'), 'utf8')); } catch (e) { return []; }
+})();
+for (const p of LOCAL) { try { FORBIDDEN.push({ name: p.name, re: new RegExp(p.re, 'i') }); } catch (e) {} }
 
 // что не считаем утечкой: сам чек-лист и его тест содержат образцы регулярок
 const SKIP = new Set(['tools/leak_check.js', 'tests/privacy.js']);

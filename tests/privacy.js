@@ -64,7 +64,7 @@ results.push(check('в проекте нет внутренних данных',
     const text = fs.readFileSync(p, 'utf8');
     if (/192\.168\.77\./.test(text)) bad.push(rel + ': адрес домашней сети');
     if (/C:[\\/]+agent/i.test(text)) bad.push(rel + ': путь машины');
-    if (/example-domain\.ru|example-domain\.ru/i.test(text)) bad.push(rel + ': рабочая почта');
+    if (/example\\.invalid|example-domain\\.ru|example-domain\\.ru/i.test(text)) bad.push(rel + ': рабочая почта');
   }
   results.push(check('в документации нет внутренних данных', bad.length === 0, bad.join('; ') || 'чисто'));
 }
