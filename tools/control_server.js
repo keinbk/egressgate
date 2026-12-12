@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const url = require('url');
 const signing = require('./lib/signing');
 const roles = require('./roles');
+const rolePack = require('./role_pack');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
@@ -153,15 +154,38 @@ async function handler(req, res) {
     }
 
     if (p === '/api/rules' && req.method === 'GET') {
+      const q = url.parse(req.url, true).query || {};
       let rules = [];
       try { rules = JSON.parse(fs.readFileSync(RULES, 'utf8')); } catch (e) { rules = []; }
-      const bundle = {
+
+      const base = {
         version: 1,
         issued: new Date().toISOString(),
         expires: new Date(Date.now() + RULES_TTL_HOURS * 3600000).toISOString(),
         ttl_hours: RULES_TTL_HOURS,
-        rules,
       };
+
+      // с id — пакет роли сотрудника: правила, знания, маршруты, проверки, права
+      if (q.id) {
+        const rec = loadIdentity(String(q.id));
+        if (!rec) return json(res, 404, { ok: false, why: 'нет удостоверения' });
+        const p2 = rolePack.pack(rec.role);
+        if (p2) {
+          const bundle = Object.assign({}, base, {
+            role: p2.role,
+            rights: rec.rights || p2.rights,
+            rules: p2.rules,
+            knowledge: p2.knowledge,
+            routes: p2.routes,
+            checks: p2.checks,
+          });
+          bundle.signature = signing.sign(bundle);
+          return json(res, 200, { ok: true, bundle });
+        }
+        // роль без пакета: отдаём общий набор, чтобы агент не остался без правил
+      }
+
+      const bundle = Object.assign({}, base, { rules });
       bundle.signature = signing.sign(bundle);
       return json(res, 200, { ok: true, bundle });
     }

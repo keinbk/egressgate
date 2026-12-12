@@ -144,7 +144,7 @@ function rightsOf(roleName) {
   return (roles[roleName] && roles[roleName].rights) || null;
 }
 
-module.exports = { load, save, rightsOf };
+module.exports = { KNOWN,  load, save, rightsOf };
 
 if (require.main === module) {
   const cmd = (process.argv[2] || 'list').toLowerCase();
