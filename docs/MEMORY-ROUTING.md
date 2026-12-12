@@ -138,6 +138,10 @@ node tools/context.js assemble "сделай смету по акту"
 **5.4. Мультикаст.** Шина (`tools/bus.js`) раздаёт один разбор нескольким получателям:
 реестр, смета, контроль — без повторных вызовов модели.
 
+Проверить самому: `node tools/token_report.js "сделай смету по акту" [--out TOKEN_REPORT.md]`.
+Отчёт считает полную память, выбранный контекст, экономию и метод (3 символа на токен),
+пишет `data/token-report.json` и по желанию markdown-файл.
+
 Оговорка: экономия зависит от темы и от того, насколько честно заполнены теги правил.
 Снимок контекста всегда показывает, что именно ушло, — можно проверить.
 
@@ -158,6 +162,7 @@ node tools/router.js check
 node tools/route.js "сделай смету по акту"
 node tools/addresses.js map
 node tools/context.js assemble "проверь почту"
+node tools/token_report.js "сделай смету по акту" --out TOKEN_REPORT.md
 node tools/anycast.js status
 node tools/bus.js status
 ```
