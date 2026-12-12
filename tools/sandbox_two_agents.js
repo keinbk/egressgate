@@ -66,7 +66,7 @@ function runPy(args) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
   }
 }
-function hubEnv() { return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS }; }
+function hubEnv() { return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS, SHARE_DIR: path.join(HUB, 'share') }; }
 function agentEnv(dir) { return { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: CERTS, EGRESSGATE_CONTROL_URL: URL }; }
 
 function reset() {
@@ -234,34 +234,58 @@ async function main() {
   let actPositions = [];
   const mk = runPy([path.join(ROOT, 'tools', 'pdf_act.py'), 'make', actPdf]);
   if (mk.code === 0) {
-    // 1) сметчик ставит задание в очередь anycast
-    const queued = run([tool('anycast.js'), 'job', 'add', '--kind', 'act_parse', '--file', actPdf, '--idem', 'act-41'], hubEnv());
-    const jobId = (queued.out.match(/задание в очереди: (\w+)/) || [])[1] || '';
-    expect('задание на разбор легло в очередь anycast', queued.code === 0 && Boolean(jobId), firstLine(queued.out));
-    // 2) цех берёт задание в аренду (на ASUS это его рабочий)
-    const taken = run([tool('anycast.js'), 'job', 'take', '--worker', 'asus-1'], hubEnv());
-    let job = null;
-    try { job = JSON.parse(taken.out.split('\n').filter(Boolean).pop()); } catch (e) { job = null; }
-    expect('цех взял задание в аренду', taken.code === 0 && job && job.id === jobId, job ? job.id : 'нет задания');
-    if (job && job.id) {
-      const fileAbs = path.isAbsolute(job.file) ? job.file : path.join(ROOT, job.file);
-      const pr = run([tool('act_parse.js'), fileAbs, '--json']);
-      let parsed = null;
-      try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
-      if (parsed && parsed.ok) {
-        const resultPath = path.join(WORK, 'разбор-акта.json');
-        writeJson(resultPath, parsed);
-        const done = run([tool('anycast.js'), 'job', 'complete', jobId, '--result', resultPath], hubEnv());
-        expect('цех вернул разбор в очередь', done.code === 0 && /задание выполнено/.test(done.out), firstLine(done.out));
-        const got = run([tool('anycast.js'), 'job', 'get', jobId], hubEnv());
-        let final = null;
-        try { final = JSON.parse(got.out.split('\n').filter(Boolean).pop()); } catch (e) { final = null; }
-        if (final && final.done && final.result && final.result.ok) {
-          actText = (final.result.text || '') + '\n';
-          actPositions = final.result.positions || [];
+    // 1) владелец кладёт акт в ящик сметчика — общий шлюз обмена файлами
+    const putEst = run([tool('share.js'), 'put', '--to', 'est', '--kind', 'act', '--file', actPdf, '--from', 'owner'], hubEnv());
+    expect('акт лёг в ящик сметчика', putEst.code === 0 && /положено/.test(putEst.out), firstLine(putEst.out));
+    // 2) сметчик забирает: смотрит, что это за документ
+    const estTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+    let estFile = null;
+    try { estFile = JSON.parse(estTake.out.split('\n').filter(Boolean).pop()); } catch (e) { estFile = null; }
+    expect('сметчик видит, что пришёл акт (PDF)', Boolean(estFile && estFile.kind === 'act'), estFile ? estFile.name : 'нет файла');
+    if (estFile) {
+      // 3) сметчик перекладывает акт в ящик цеха и ставит задание в anycast
+      const toAsus = run([tool('share.js'), 'put', '--to', 'asus', '--kind', 'act', '--file', estFile.path, '--from', 'est'], hubEnv());
+      const asusShareFile = path.relative(ROOT, path.join(HUB, 'share', 'inbox', 'asus', estFile.name)).replace(/\\/g, '/');
+      const queued = run([tool('anycast.js'), 'job', 'add', '--kind', 'act_parse', '--file', asusShareFile, '--idem', 'act-41'], hubEnv());
+      expect('акт переложен в ящик цеха', toAsus.code === 0 && /положено/.test(toAsus.out), firstLine(toAsus.out));
+      const jobId = (queued.out.match(/задание в очереди: (\w+)/) || [])[1] || '';
+      expect('задание на разбор легло в очередь anycast', queued.code === 0 && Boolean(jobId), firstLine(queued.out));
+      // 4) цех: берёт задание в аренду, забирает файл из своего ящика, разбирает
+      const taken = run([tool('anycast.js'), 'job', 'take', '--worker', 'asus-1'], hubEnv());
+      let job = null;
+      try { job = JSON.parse(taken.out.split('\n').filter(Boolean).pop()); } catch (e) { job = null; }
+      expect('цех взял задание в аренду', taken.code === 0 && job && job.id === jobId, job ? job.id : 'нет задания');
+      const asusTake = run([tool('share.js'), 'take', '--box', 'asus', '--worker', 'asus-1'], hubEnv());
+      let asusFile = null;
+      try { asusFile = JSON.parse(asusTake.out.split('\n').filter(Boolean).pop()); } catch (e) { asusFile = null; }
+      expect('цех забрал файл из своего ящика', Boolean(asusFile && asusFile.path), asusFile ? asusFile.name : 'нет файла');
+      if (job && job.id && asusFile) {
+        const fileAbs = path.isAbsolute(asusFile.path) ? asusFile.path : path.join(ROOT, asusFile.path);
+        const pr = run([tool('act_parse.js'), fileAbs, '--json']);
+        let parsed = null;
+        try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
+        if (parsed && parsed.ok) {
+          const resultPath = path.join(WORK, 'разбор-акта.json');
+          writeJson(resultPath, parsed);
+          const shareDone = run([tool('share.js'), 'done', asusFile.id, '--to', 'est', '--result', resultPath], hubEnv());
+          expect('цех вернул разбор в ящик сметчика', shareDone.code === 0 && /готово/.test(shareDone.out), firstLine(shareDone.out));
+          run([tool('anycast.js'), 'job', 'complete', jobId, '--result', resultPath], hubEnv());
+          // 5) сметчик забирает разбор из своего ящика
+          const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+          let backFile = null;
+          try { backFile = JSON.parse(backTake.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
+          if (backFile) {
+            const backAbs = path.join(ROOT, backFile.path);
+            try {
+              const res = JSON.parse(fs.readFileSync(backAbs, 'utf8'));
+              actText = (res.text || '') + '\n';
+              actPositions = res.positions || [];
+            } catch (e) { actPositions = []; }
+          }
+        } else {
+          run([tool('anycast.js'), 'job', 'fail', jobId, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
+          run([tool('share.js'), 'fail', asusFile.id, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
         }
-      } else {
-        run([tool('anycast.js'), 'job', 'fail', jobId, '--why', 'нет python/PyMuPDF на цехе'], hubEnv());
       }
     }
   }
