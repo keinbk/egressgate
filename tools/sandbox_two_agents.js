@@ -66,7 +66,13 @@ function runPy(args) {
     return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
   }
 }
-function hubEnv() { return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS, SHARE_DIR: path.join(HUB, 'share') }; }
+function hubEnv() {
+  const share = process.env.SANDBOX_SHARE ? String(process.env.SANDBOX_SHARE) : path.join(HUB, 'share');
+  return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS, SHARE_DIR: share };
+}
+// живая шара с настоящим цехом (ASUS): тогда работника локально не запускаем
+function realShare() { return Boolean(process.env.SANDBOX_SHARE); }
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 function agentEnv(dir) { return { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: CERTS, EGRESSGATE_CONTROL_URL: URL }; }
 
 function reset() {
@@ -252,35 +258,56 @@ async function main() {
     if (estFile) {
       // 3) сметчик перекладывает акт в ящик цеха и ставит задание в anycast
       const toAsus = run([tool('share.js'), 'put', '--to', 'asus', '--kind', 'act', '--file', estFile.path, '--from', 'est'], hubEnv());
-      const asusShareFile = path.relative(ROOT, path.join(HUB, 'share', 'inbox', 'asus', estFile.name)).replace(/\\/g, '/');
+      const shareRoot = process.env.SANDBOX_SHARE ? String(process.env.SANDBOX_SHARE) : path.join(HUB, 'share');
+      const asusShareFile = path.relative(ROOT, path.join(shareRoot, 'inbox', 'asus', estFile.name)).replace(/\\/g, '/');
       const queued = run([tool('anycast.js'), 'job', 'add', '--kind', 'act_parse', '--file', asusShareFile, '--idem', 'act-41'], hubEnv());
       expect('акт переложен в ящик цеха', toAsus.code === 0 && /положено/.test(toAsus.out), firstLine(toAsus.out));
       const jobId = (queued.out.match(/задание в очереди: (\w+)/) || [])[1] || '';
       expect('задание на разбор легло в очередь anycast', queued.code === 0 && Boolean(jobId), firstLine(queued.out));
       // 4) цех: работник (tools/worker.js) берёт задание в аренду, забирает файл
-      //    из своего ящика, проверяет sha, разбирает и возвращает результат
-      const worker = run([tool('worker.js'), '--id', 'asus-1', '--box', 'asus', '--once'], hubEnv());
-      const workerLine = (re) => (worker.out.split('\n').find((l) => re.test(l)) || '').trim();
-      expect('работник цеха взял задание в аренду', /взял задание:/.test(worker.out), workerLine(/взял задание/));
-      expect('работник цеха забрал файл из своего ящика', /забрал файл:/.test(worker.out), workerLine(/забрал файл/));
-      if (actFile === actPdf) {
-        expect('работник цеха вернул разбор в ящик сметчика', /вернул результат: в ящик est/.test(worker.out), workerLine(/вернул результат/));
-        expect('задание в очереди закрыто', /задание закрыто:/.test(worker.out), workerLine(/задание закрыто/));
-      } else {
-        expect('без разбора работник честно пометил неудачу', /разбор не удался/.test(worker.out), workerLine(/разбор не удался/));
-      }
-      if (/вернул результат/.test(worker.out)) {
-        // 5) сметчик забирает разбор из своего ящика
-        const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+      //    из своего ящика, проверяет sha, разбирает и возвращает результат.
+      //    С живой шарой (SANDBOX_SHARE) работник уже крутится на ASUS — ждём его.
+      const workerLine = (re, out) => (String(out || '').split('\n').find((l) => re.test(l)) || '').trim();
+      if (realShare()) {
         let backFile = null;
-        try { backFile = JSON.parse(backTake.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
+        for (let i = 0; i < 30 && !backFile; i += 1) {
+          await sleep(1000);
+          const t = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+          try { backFile = JSON.parse(t.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
+          if (backFile && !/act_result/.test(String(backFile.kind || ''))) backFile = null;
+        }
+        expect('цех на ASUS разобрал акт (живая шара)', Boolean(backFile), backFile ? backFile.name : 'результата нет за 30 с');
         if (backFile) {
-          const backAbs = path.join(ROOT, backFile.path);
+          const backAbs = path.isAbsolute(backFile.path) ? backFile.path : path.join(ROOT, backFile.path);
           try {
             const res = JSON.parse(fs.readFileSync(backAbs, 'utf8'));
             actText = (res.text || '') + '\n';
             actPositions = res.positions || [];
           } catch (e) { actPositions = []; }
+        }
+      } else {
+        const worker = run([tool('worker.js'), '--id', 'asus-1', '--box', 'asus', '--once'], hubEnv());
+        expect('работник цеха взял задание в аренду', /взял задание:/.test(worker.out), workerLine(/взял задание/, worker.out));
+        expect('работник цеха забрал файл из своего ящика', /забрал файл:/.test(worker.out), workerLine(/забрал файл/, worker.out));
+        if (actFile === actPdf) {
+          expect('работник цеха вернул разбор в ящик сметчика', /вернул результат: в ящик est/.test(worker.out), workerLine(/вернул результат/, worker.out));
+          expect('задание в очереди закрыто', /задание закрыто:/.test(worker.out), workerLine(/задание закрыто/, worker.out));
+        } else {
+          expect('без разбора работник честно пометил неудачу', /разбор не удался/.test(worker.out), workerLine(/разбор не удался/, worker.out));
+        }
+        if (/вернул результат/.test(worker.out)) {
+          // 5) сметчик забирает разбор из своего ящика
+          const backTake = run([tool('share.js'), 'take', '--box', 'est', '--worker', 'est-1'], hubEnv());
+          let backFile = null;
+          try { backFile = JSON.parse(backTake.out.split('\n').filter(Boolean).pop()); } catch (e) { backFile = null; }
+          if (backFile) {
+            const backAbs = path.isAbsolute(backFile.path) ? backFile.path : path.join(ROOT, backFile.path);
+            try {
+              const res = JSON.parse(fs.readFileSync(backAbs, 'utf8'));
+              actText = (res.text || '') + '\n';
+              actPositions = res.positions || [];
+            } catch (e) { actPositions = []; }
+          }
         }
       }
     }
