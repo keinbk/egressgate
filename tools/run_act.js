@@ -136,21 +136,31 @@ function priceFor(name) {
     const qty = Number(p.qty) || 1;
     const unit = p.unit || 'шт';
     if (pr.mat + pr.work <= 0) { consumables.push(p.name); return; }
+    // L — себестоимость материалов (наша цена = розница − 10 %), N — ФОТ работ.
+    // По СМЕТЫ_ПРАВИЛА: материалы для заказчика E = L × 1,1 (J),
+    // работы G = N × K, где K расчётный: подбирается так, чтобы ИТОГО = договор.
     if (pr.mat > 0) {
       const our = Number((pr.mat * (1 - discount)).toFixed(4));
-      const price = Number((our * 1.4).toFixed(4));
       rows.push({ no: rows.length + 1, kind: 'materials', name: p.name, unit, qty,
-        list_price: pr.mat, our, price,
-        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
+        list_price: pr.mat, our, price: our,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: 0 });
     }
     if (pr.work > 0) {
       const our = pr.work;
-      const price = Number((our * 1.4).toFixed(4));
       rows.push({ no: rows.length + 1, kind: 'labor', name: p.name + ' — работы', unit, qty,
-        list_price: pr.work, our, price,
-        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: Number((price * qty).toFixed(2)) });
+        list_price: pr.work, our, price: our,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: 0 });
     }
   });
+  // J = 1,1 к материалам; K подбираем под наценку 1,4: K = 1,4 + 0,3 × ΣL / ΣN
+  const J = 1.1;
+  const sumL = rows.filter((r) => r.kind === 'materials').reduce((s, r) => s + r.our * r.qty, 0);
+  const sumN = rows.filter((r) => r.kind === 'labor').reduce((s, r) => s + r.our * r.qty, 0);
+  const K = sumN > 0 ? (1.4 + 0.3 * sumL / sumN) : 1.4;
+  for (const r of rows) {
+    r.price = r.kind === 'materials' ? Number((r.our * J).toFixed(4)) : Number((r.our * K).toFixed(4));
+    r.sum = Number((r.price * r.qty).toFixed(2));
+  }
   if (!rows.length) { console.log('в разборе нет позиций с ценой — нечего считать'); process.exit(3); }
   // округление: цена за единицу до 4 знаков, суммы до копеек; если сумма позиций
   // вышла на копейку меньше договора, добираем её самой крупной позицией —
