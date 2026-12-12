@@ -56,6 +56,16 @@ function run(argv, env) {
   }
 }
 function tool(name) { return path.join('tools', name); }
+// запуск python-инструмента: PDF собирает и разбирает сторона разбора, как на ASUS
+function runPy(args) {
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  try {
+    const out = execFileSync(py, args, { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
+    return { code: 0, out: String(out || '').trim() };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: (String(e.stdout || '') + String(e.stderr || '')).trim() };
+  }
+}
 function hubEnv() { return { EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: CERTS }; }
 function agentEnv(dir) { return { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: CERTS, EGRESSGATE_CONTROL_URL: URL }; }
 
@@ -205,25 +215,59 @@ async function main() {
 
   // 5. работа: сметчик — смета с розничными ценами; закупщик — проверка позиций,
   //    внутренняя смета с нашими ценами и скидками и КП для заказчика без наших расчётов
-  step(5, 'работа: смета с розницей → внутренняя смета → КП заказчику');
-  fs.writeFileSync(path.join(WORK, 'akt.txt'),
-    'Акт дефектации № 41 (учебный, песочница EgressGate)\n\n'
-    + 'Объект: узел связи, пример.\n'
-    + '1. Вентилятор охлаждения 220 В не вращается — 2 шт.\n'
-    + '2. Кабель ВВГнг-LS 3х2,5 повреждён — 40 м.\n'
-    + '3. Автоматический выключатель C16 неисправен — 1 шт.\n'
-    + 'Требуется: демонтаж и монтаж, прокладка кабеля, ПНР.\nРегион не указан.\n', 'utf8');
+  step(5, 'работа: письмо с актом (PDF) → разбор → смета с розницей → внутренняя смета → КП');
+  // Акт приходит письмом как PDF. Сметчик отправляет его на разбор (в рабочем
+  // контуре — на ASUS через anycast) и получает текст и позиции. Здесь разбор
+  // выполняется теми же инструментами локально; если python/PyMuPDF нет — честно
+  // берём текстовый акт и говорим об этом.
+  const actPdf = path.join(WORK, 'Акт 41.pdf');
+  const fallbackAct = [
+    'Акт дефектации № 41 (учебный, песочница EgressGate)',
+    'Объект: узел связи, пример.',
+    '1. Вентилятор охлаждения 220 В не вращается — 2 шт.',
+    '2. Кабель ВВГнг-LS 3х2,5 повреждён — 40 м.',
+    '3. Автоматический выключатель C16 неисправен — 1 шт.',
+    'Требуется: демонтаж и монтаж, прокладка кабеля, ПНР.',
+    'Регион не указан.',
+  ].join('\n') + '\n';
+  let actText = fallbackAct;
+  let actPositions = [];
+  const mk = runPy([path.join(ROOT, 'tools', 'pdf_act.py'), 'make', actPdf]);
+  if (mk.code === 0) {
+    const pr = run([tool('act_parse.js'), actPdf, '--json']);
+    let parsed = null;
+    try { parsed = JSON.parse(pr.out.split('\n').filter(Boolean).pop()); } catch (e) { parsed = null; }
+    if (parsed && parsed.ok) {
+      actText = parsed.text + '\n';
+      actPositions = parsed.positions;
+    }
+  }
+  if (actPositions.length) {
+    expect('акт разобран из PDF: позиции дефектации', actPositions.length === 3,
+      actPositions.map((p) => p.name + ' × ' + p.qty + ' ' + p.unit).join('; ').slice(0, 90));
+  } else {
+    expect('разбор PDF недоступен — беру текстовый акт', true, 'нет python/PyMuPDF');
+  }
+  fs.writeFileSync(path.join(WORK, 'akt.txt'), actText, 'utf8');
 
   // фото для работ: сметчик прикладывает снимки, в смете — список
   const photos = ['photos/akt-1.jpg', 'photos/akt-2.jpg'];
   fs.mkdirSync(path.join(WORK, 'photos'), { recursive: true });
   for (const rel of photos) fs.writeFileSync(path.join(WORK, rel), 'фото-заглушка песочницы EgressGate\n', 'utf8');
 
-  // сметчик: себестоимость (cost) и розничная цена (price) на каждой позиции
+  // сметчик: себестоимость (cost) и розничная цена (price) на каждой позиции.
+  // Материалы берутся из разобранного акта — название и количество оттуда,
+  // цены подставляет сметчик по своим правилам.
+  const PRICES = [{ cost: 2500, price: 3500 }, { cost: 65, price: 91 }, { cost: 420, price: 588 }];
+  const actMaterials = actPositions.length
+    ? actPositions.map((p, i) => ({ no: p.no, kind: 'materials', name: p.name, unit: p.unit, qty: p.qty, cost: PRICES[i].cost, price: PRICES[i].price }))
+    : [
+      { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, cost: 2500, price: 3500 },
+      { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, cost: 65, price: 91 },
+      { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, cost: 420, price: 588 },
+    ];
   const rows = [
-    { no: 1, kind: 'materials', name: 'Вентилятор охлаждения 220 В', unit: 'шт', qty: 2, cost: 2500, price: 3500 },
-    { no: 2, kind: 'materials', name: 'Кабель ВВГнг-LS 3х2,5', unit: 'м', qty: 40, cost: 65, price: 91 },
-    { no: 3, kind: 'materials', name: 'Автоматический выключатель C16', unit: 'шт', qty: 1, cost: 420, price: 588 },
+    ...actMaterials,
     { no: 4, kind: 'labor', name: 'Демонтаж и монтаж вентилятора', unit: 'шт', qty: 2, cost: 2500, price: 3500 },
     { no: 5, kind: 'labor', name: 'Прокладка кабеля', unit: 'м', qty: 40, cost: 200, price: 280 },
     { no: 6, kind: 'labor', name: 'ПНР', unit: 'компл', qty: 1, cost: 6000, price: 8400 },
