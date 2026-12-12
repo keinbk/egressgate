@@ -12,6 +12,7 @@ jump straight to the one you need if you are not.
 | [MEMORY-ROUTING.md](MEMORY-ROUTING.md) | How rules, skills and knowledge get addresses, raw/mangle, context and token savings | ~20 min |
 | [architecture.md](architecture.md) | What are the parts, and why is the gate built this way? | ~10 min |
 | [CHANNELS.md](CHANNELS.md) | What leaves the machine, through which channel, with what proof? | ~15 min |
+| [TOOLS.md](TOOLS.md) | Tools and checks: file exchange, document parsing, gate checks, test suites |
 | [ЭКОНОМИКА.md](ЭКОНОМИКА.md) | Estimate economics: L, N, J=1,1, computed K, contract ×1,4 |
 | [ROUTING.md](ROUTING.md) | Which destination wins: task classes, routing table, collisions | ~30 min |
 | [FORMATS.md](FORMATS.md) | What exactly is written into journals and certificates (v1, frozen) | ~15 min |
