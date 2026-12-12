@@ -153,7 +153,8 @@ function priceFor(name) {
     }
   });
   // J = 1,1 к материалам; K подбираем под наценку 1,4: K = 1,4 + 0,3 × ΣL / ΣN
-  const J = 1.1;
+  // материалы ×1,1 по правилам; если работ нет — весь вес наценки несёт материал (×1,4)
+  const J = (rows.some((r) => r.kind === 'labor')) ? 1.1 : 1.4;
   const sumL = rows.filter((r) => r.kind === 'materials').reduce((s, r) => s + r.our * r.qty, 0);
   const sumN = rows.filter((r) => r.kind === 'labor').reduce((s, r) => s + r.our * r.qty, 0);
   const K = sumN > 0 ? (1.4 + 0.3 * sumL / sumN) : 1.4;
