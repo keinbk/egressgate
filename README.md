@@ -42,6 +42,9 @@ model gets a topic-sized context, not the whole registry. Details:
 
 ## Why it saves tokens
 
+Numbers from a real deployment running this gate (218 rules; the repository ships no private
+data — reproduce with `node tools/token_report.js "<task>"`):
+
 ```
 whole rules registry   218 rules · 64 KB ≈ 16 000 tokens
 one topic              network: 7 rules ≈ 500 tokens · meters: 9 ≈ 700 · estimates: 62 ≈ 4 800
