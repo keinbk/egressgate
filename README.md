@@ -1,8 +1,12 @@
 # EgressGate
 
-**Release gate for AI agents — шлюз выпуска артефактов ИИ-агента.** Nothing leaves unless it
-carries a valid certificate: what it is, who checked it, until when. Quarantine, approvals,
-signed output, audit log. Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
+**EgressGate — addressable routing and release gate for AI agents.** Two jobs in one gate:
+route every task to the right skill, rules and model; release nothing without a valid
+certificate. Addresses and masks for rules, skills and knowledge (a DHCP-like address server),
+raw/mangle pre-processing, context snapshots and model choice by complexity — so a paid agent
+reads a topic, not the whole memory. Nothing leaves unless it carries a pass: what it is, who
+checked it, until when. Quarantine, approvals, signed output, audit log.
+Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
 
 [![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
@@ -22,6 +26,31 @@ sends them to people. We cannot review every line it produces, but we can make s
 a normal agent        "I was careful, I think I checked"   → sends
 an agent behind the gate  "here is a pass for a file with this hash" → and only then sends
 ```
+
+## Two jobs, one gate
+
+```
+routing   address server for rules, skills and knowledge (10.1 / 10.2 / 10.3, mask = importance)
+          raw (prefilter) → mangle (labels) → route → port check → context snapshot
+          model choice by complexity (anycast): small task — small model
+release   certificate-bound artefacts: hash, checks, signature, expiry, audit log
+```
+
+Routing happens in plain scripts, before any model is called. That is the point: the expensive
+model gets a topic-sized context, not the whole registry. Details:
+[docs/MEMORY-ROUTING.md](docs/MEMORY-ROUTING.md).
+
+## Why it saves tokens
+
+```
+whole rules registry   218 rules · 64 KB ≈ 16 000 tokens
+one topic              network: 7 rules ≈ 500 tokens · meters: 9 ≈ 700 · estimates: 62 ≈ 4 800
+triage                 prefilter + labels + route run as scripts — zero model tokens
+model choice           simple task goes to an 8B model, complex to 30B
+multicast              one analysis is delivered to several consumers by the bus
+```
+
+The context snapshot always records what was actually sent, so the saving is checkable.
 
 ## The problem it solves
 

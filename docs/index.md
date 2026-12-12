@@ -12,6 +12,14 @@ description: EgressGate — контроль того, что ИИ-агент и
 **EgressGate is a release gate for AI agents**: certificate-bound artefacts, quarantine,
 approvals, signed output and an audit log. Nothing leaves unless it carries a valid pass.
 
+**Вторая половина — маршрутизация памяти.** У правил, навыков и знаний есть адреса
+(10.1/10.2/10.3, маска — важность), вход проходит raw → mangle → маршрут → сверку с портом,
+а модель получает контекст темы, а не весь реестр. Поэтому платный агент тратит меньше
+токенов: типичная тема — 500–700 токенов вместо 16 000 на полный реестр.
+
+Addresses, masks, raw/mangle, context snapshots and token economy:
+[MEMORY-ROUTING.md](MEMORY-ROUTING.md).
+
 ```
 сертификат   файл + проверки + срок; подделка ловится подписью (код 6)
 карантин     входящее сначала проверяется, потом попадает в работу
