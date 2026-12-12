@@ -77,18 +77,35 @@ console.log('рабочий каталог примера: ' + TMP);
 run([path.join('tools', 'keys.js'), 'init']);
 
 // 0. документ: настоящий (копия) или заглушка
-const smetaPath = path.join(OUT, REAL_SMETA ? path.basename(REAL_SMETA) : 'Смета 269Ч вентилятор.xlsx');
+// Проверки проекта (smeta_check, smeta_act_check) работают с JSON-сметой — тем форматом,
+// что собирают агенты в песочнице. Настоящие xlsx-сметы проверяет рабочая система.
+if (REAL_SMETA && !/\.json$/i.test(REAL_SMETA)) {
+  console.log('Файл ' + path.basename(REAL_SMETA) + ' — не JSON-смета.');
+  console.log('Проверки проекта рассчитаны на JSON-смету (формат песочницы);');
+  console.log('настоящие xlsx-сметы проверяет smeta_check рабочей системы.');
+  process.exit(2);
+}
+const smetaPath = path.join(OUT, REAL_SMETA ? path.basename(REAL_SMETA) : 'Смета 269Ч вентилятор.json');
 if (REAL_SMETA) {
   fs.copyFileSync(REAL_SMETA, smetaPath);
   console.log('\nдокумент: настоящая смета (копия) — ' + path.basename(REAL_SMETA) + ' · ' + fs.statSync(smetaPath).size + ' Б');
 } else {
-  fs.writeFileSync(smetaPath, 'xlsx-заглушка: смета на 25 309,20', 'utf8');
-  console.log('\nдокумент: заглушка — ' + path.basename(smetaPath));
+  fs.writeFileSync(smetaPath, JSON.stringify({
+    positions: [
+      { kind: 'materials', name: 'Вентилятор канальный', unit: 'шт', qty: 2, price: 10000, sum: 20000 },
+      { kind: 'labor', name: 'Монтаж вентилятора', unit: 'шт', qty: 2, price: 2500, sum: 5000 },
+    ],
+    totals: { materials_raw: 20000, materials_with_index: 22000, labor: 5000, cost: 27000, contract: 37800, total: 38000 },
+  }, null, 1), 'utf8');
+  console.log('\nдокумент: заглушка — ' + path.basename(smetaPath) + ' (JSON-смета)');
 }
+// акт рядом со сметой: smeta_act_check сверяет позиции сметы с актом
+const actPath = REAL_ACT ? path.join(OUT, path.basename(REAL_ACT)) : path.join(OUT, 'akt.txt');
 if (REAL_ACT) {
-  const actCopy = path.join(OUT, path.basename(REAL_ACT));
-  fs.copyFileSync(REAL_ACT, actCopy);
-  console.log('акт (копия): ' + path.basename(REAL_ACT) + ' · ' + fs.statSync(actCopy).size + ' Б');
+  fs.copyFileSync(REAL_ACT, actPath);
+  console.log('акт (копия): ' + path.basename(REAL_ACT) + ' · ' + fs.statSync(actPath).size + ' Б');
+} else {
+  fs.writeFileSync(actPath, 'Акт дефектации: вентилятор канальный — 2 шт; монтаж вентилятора.', 'utf8');
 }
 
 // 1. канал: письмо с вложением пришло в порт и получило маршрут

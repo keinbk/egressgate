@@ -21,7 +21,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -65,10 +64,6 @@ function reset() {
 }
 function writeJson(file, obj) { fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', 'utf8'); }
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } }
-function signProof(keyFile, msg) {
-  const key = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
-  return crypto.sign(null, Buffer.from(msg, 'utf8'), key).toString('base64');
-}
 async function waitHealth(tries) {
   for (let i = 0; i < (tries || 60); i += 1) {
     try {
@@ -92,8 +87,9 @@ async function main() {
   expect('ключи системы созданы', keys.code === 0, firstLine(keys.out));
   const roleEst = run([tool('roles.js'), 'add', 'estimator', '--rights', 'sandbox,message,files,estimates:read,estimates:write,acts:read,acts:parse,sign:estimates'], hubEnv());
   const roleBuy = run([tool('roles.js'), 'add', 'buyer', '--rights', 'sandbox,message,files,suppliers:read,mail:own'], hubEnv());
-  const roleOwn = run([tool('roles.js'), 'add', 'owner', '--rights', 'danger:approve,files,message'], hubEnv());
-  expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0 && roleOwn.code === 0);
+  expect('роли созданы', roleEst.code === 0 && roleBuy.code === 0);
+  const systemFingerprint = (run([tool('keys.js'), 'info'], hubEnv()).out.match(/отпечаток:\s+([0-9a-f]+)/) || [])[1] || '';
+  expect('у системы есть отпечаток ключа', /^[0-9a-f]{16}$/.test(systemFingerprint), systemFingerprint);
 
   // 1b. реестр правил: агент увидит их в наборе, а снимок отметит использование
   writeJson(path.join(HUB, 'rules.json'), [
@@ -133,9 +129,6 @@ async function main() {
     const id = (reg.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1] || '';
     expect(a.role + ': владелец зарегистрировал код', reg.code === 0 && Boolean(id), id);
     a.id = id;
-    // публичный ключ системы агент получает от владельца вместе с id
-    fs.mkdirSync(path.join(a.dir, 'keys'), { recursive: true });
-    fs.copyFileSync(path.join(HUB, 'keys', 'public.pem'), path.join(a.dir, 'keys', 'public.pem'));
     const adopt = run([tool('identity.js'), 'adopt', id], { EGRESSGATE_DATA: a.dir });
     expect(a.role + ': ключи привязаны к id', adopt.code === 0, firstLine(adopt.out));
   }
@@ -146,6 +139,9 @@ async function main() {
   for (const a of agents) {
     const url = run([tool('control.js'), 'url', URL], agentEnv(a.dir));
     expect(a.role + ': адрес сервиса записан', url.code === 0 && /online/.test(url.out), firstLine(url.out));
+    // ключ системы агент принимает сам, сверяя отпечаток с тем, что сказал владелец
+    const trust = run([tool('control.js'), 'trust', URL, '--pin', systemFingerprint], agentEnv(a.dir));
+    expect(a.role + ': ключ системы принят (отпечаток сверен)', trust.code === 0 && /сверен/.test(trust.out), firstLine(trust.out));
     const leaseRes = run([tool('control.js'), 'lease', a.id], agentEnv(a.dir));
     expect(a.role + ': аренда выдана и подпись проверена', leaseRes.code === 0, firstLine(leaseRes.out));
     const hours = (leaseRes.out.match(/\((\d+) ч\)/) || [])[1];
@@ -294,20 +290,17 @@ async function main() {
   expect('без сертификата не выпущено (код 4)', early.code === 4, 'код ' + early.code);
 
   const cert1 = fw(['certify', flow, smetaPath, '--context', ctxId]);
-  expect('сертификат без ручных проверок не выдан', cert1.code !== 0 && /не пройдено/.test(cert1.out), firstLine(cert1.out));
+  expect('проверки сметы прошли сами, без владельца', cert1.code === 0 && /пройдено/.test(cert1.out), firstLine(cert1.out));
 
-  // владелец снимает ручные проверки подписью — флага «approved» недостаточно
-  const own = run([tool('identity.js'), 'issue', 'Владелец (пример)', '--role', 'owner', '--days', '7'], hubEnv());
-  const ownerId = (own.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1] || '';
-  expect('удостоверение владельца выдано', Boolean(ownerId), ownerId);
-  const ownerKey = path.join(HUB, 'identities', ownerId + '.key');
-  const pending = [...cert1.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)].map((m) => m[1]);
-  for (const ch of pending) {
-    const r = fw(['waive', flow, ch, '--as', ownerId, '--proof', signProof(ownerKey, 'waive:' + flow + ':' + ch)]);
-    expect('ручная проверка снята владельцем: ' + ch, r.code === 0, firstLine(r.out));
-  }
-  const cert2 = fw(['certify', flow, smetaPath, '--context', ctxId]);
-  expect('сертификат выдан и проверки закрыты', cert2.code === 0 && /пройдено/.test(cert2.out), firstLine(cert2.out));
+  // проверки не «на слово»: смета с битой суммой сертификат не получает
+  const badPath = path.join(WORK, 'Смета SM-1 (брак).json');
+  const broken = JSON.parse(fs.readFileSync(smetaPath, 'utf8'));
+  broken.positions[0].sum = 100;
+  writeJson(badPath, broken);
+  const badOpen = fw(['open', 'выпуск сметы с браком в сумме']);
+  const badFlow = (badOpen.out.match(/соединение (\w+) открыто/) || [])[1] || '';
+  const certBad = fw(['certify', badFlow, badPath, '--context', ctxId]);
+  expect('смета с битой суммой сертификат не получает', certBad.code !== 0 && /не пройдено/.test(certBad.out), firstLine(certBad.out));
   const cert = readJson(path.join(CERTS, flow + '.json')) || {};
   expect('в сертификате профиль и его хеш', cert.context && cert.context.profile && cert.context.profile.profile_hash === est.profile_hash,
     cert.context && cert.context.profile ? cert.context.profile.profile_hash : 'нет профиля');
@@ -320,12 +313,10 @@ async function main() {
   expect('смета без подписи не выпущена (код 10)', noSign.code === 10, 'код ' + noSign.code);
 
   const sign = run([tool('sign.js'), 'sign', smetaPath, '--as', agents[0].id], agentEnv(EST));
-  expect('сметчик подписал своей ключом', sign.code === 0, firstLine(sign.out));
-  const sigDir = path.join(EST, 'signatures');
-  const sigFiles = fs.existsSync(sigDir) ? fs.readdirSync(sigDir).filter((f) => f.endsWith('.json')) : [];
-  fs.mkdirSync(path.join(HUB, 'signatures'), { recursive: true });
-  for (const f of sigFiles) fs.copyFileSync(path.join(sigDir, f), path.join(HUB, 'signatures', f));
-  expect('подпись доставлена на шлюз с пакетом выпуска', sigFiles.length > 0, sigFiles.length + ' файл(ов)');
+  expect('сметчик подписал и передал подпись на шлюз', sign.code === 0 && /передано на шлюз/.test(sign.out), firstLine(sign.out));
+  const hubSigs = path.join(HUB, 'signatures');
+  const sigFiles = fs.existsSync(hubSigs) ? fs.readdirSync(hubSigs).filter((f) => f.endsWith('.json')) : [];
+  expect('подпись лежит на шлюзе (доставлена по сети)', sigFiles.length === 1, sigFiles.length + ' файл(ов)');
 
   const sent = fw(['send', flow]);
   expect('подписанная смета выпущена', sent.code === 0 && /отправлено/.test(sent.out), firstLine(sent.out));
@@ -341,12 +332,8 @@ async function main() {
   const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1] || '';
   const smetaAgain = path.join(WORK, 'Смета SM-1 (копия).json');
   fs.copyFileSync(smetaPath, smetaAgain);
-  const c2 = fw(['certify', flow2, smetaAgain, '--context', ctxId]);
-  for (const m of [...c2.out.matchAll(/•\s+(\S+)\s+—\s+ручная проверка/g)]) {
-    fw(['waive', flow2, m[1], '--as', ownerId, '--proof', signProof(ownerKey, 'waive:' + flow2 + ':' + m[1])]);
-  }
   const c2b = fw(['certify', flow2, smetaAgain, '--context', ctxId]);
-  expect('копия сметы сертифицирована', c2b.code === 0 && /пройдено/.test(c2b.out), firstLine(c2b.out));
+  expect('копия сметы сертифицирована автоматическими проверками', c2b.code === 0 && /пройдено/.test(c2b.out), firstLine(c2b.out));
   fs.appendFileSync(smetaAgain, ' ', 'utf8');
   const tampered = fw(['send', flow2]);
   expect('подмена файла после проверки поймана (код 5)', tampered.code === 5, 'код ' + tampered.code);

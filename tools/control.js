@@ -5,6 +5,7 @@
 //   node tools/control.js rules [<id>]  забрать подписанный набор правил (с id — пакет профиля)
 //   node tools/control.js mode          online | local-only | standalone
 //   node tools/control.js url http://192.168.1.10:8099   записать адрес сервиса
+//   node tools/control.js trust <url> --pin <отпечаток>  принять публичный ключ системы
 //
 // Адрес сервиса: data/control.json {"url": "http://..."} или переменная EGRESSGATE_CONTROL_URL.
 //
@@ -158,8 +159,37 @@ async function lease(id) {
   return { ok: true, lease: d.lease };
 }
 
-async function rules(id) {
-  const base = baseUrl();
+// Доверие ключу системы: агент забирает публичный ключ и сверяет отпечаток с тем,
+// что владелец сообщил отдельно (как отпечаток SSH-хоста). Ключ, взятый по тому же
+// каналу, что и подпись, сам по себе ничего не доказывает.
+async function trust(urlArg, pin, tofu) {
+  const base = String(urlArg || baseUrl()).replace(/\/$/, '');
+  if (!base) return { ok: false, error: 'нужен адрес сервиса: trust <url> [--pin <отпечаток>]' };
+  let d;
+  try {
+    const r = await fetch(base + '/api/pubkey');
+    d = await r.json();
+  } catch (e) {
+    return { ok: false, error: 'сервис недоступен: ' + String(e.message).slice(0, 80) };
+  }
+  if (!d.ok) return { ok: false, error: d.error || 'ключ не выдан' };
+  const clean = String(pin || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+  if (!clean && !tofu) {
+    return { ok: false, error: 'нужен отпечаток владельца: trust ' + base + ' --pin <отпечаток> (или --tofu, если сверять не с чем)' };
+  }
+  if (clean && clean !== String(d.fingerprint).toLowerCase()) {
+    return { ok: false, error: 'отпечаток не совпал: у сервиса ' + d.fingerprint };
+  }
+  const dir = path.join(DATA, 'keys');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'public.pem'), d.pem, 'utf8');
+  fs.writeFileSync(path.join(dir, 'trust.json'), JSON.stringify({
+    url: base, fingerprint: d.fingerprint, pinned: Boolean(clean), at: new Date().toISOString(),
+  }, null, 1), 'utf8');
+  return { ok: true, fingerprint: d.fingerprint, pinned: Boolean(clean) };
+}
+
+async function rules(id) {  const base = baseUrl();
   if (!base) return { ok: false, error: 'адрес сервиса не задан' };
   if (!(await health(1500)).ok) return { ok: false, error: 'сервис недоступен' };
   // с id сервис отдаёт пакет профиля роли: права, правила, коэффициенты, поставщики
@@ -228,6 +258,17 @@ async function main() {
     const m = await mode();
     console.log('режим сейчас: ' + m);
     return m === 'online' ? 0 : 3;
+  }
+
+  if (cmd === 'trust') {
+    const urlArg = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
+    const pinIdx = process.argv.indexOf('--pin');
+    const pin = pinIdx >= 0 ? process.argv[pinIdx + 1] : '';
+    const tofu = process.argv.includes('--tofu');
+    const r = await trust(urlArg, pin, tofu);
+    if (!r.ok) { console.log('ОТКАЗ: ' + r.error); return 3; }
+    console.log('ключ системы принят · отпечаток ' + r.fingerprint + (r.pinned ? ' (сверен с вашим)' : ' (НЕ сверен — доверие наугад)'));
+    return 0;
   }
 
   if (cmd === 'presence') {
