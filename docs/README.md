@@ -8,7 +8,6 @@ jump straight to the one you need if you are not.
 | [index.md](index.md) | Landing page for the published docs site (GitHub Pages) | ~1 min |
 | [TASK-LEASE.md](TASK-LEASE.md) | Task lease: one owner, owner-aware release, recovery, exactly-once limits | ~8 min |
 | [NODE-CONTRACT.md](NODE-CONTRACT.md) | Node contract: identity, capabilities, lease, result, attestation — и чего он не даёт | ~10 min |
-| [ENFORCEMENT.md](ENFORCEMENT.md) | Принуждение: шлюз отдельной учётной записью, при чём тут права и что это не решает | ~8 min |
 | [SANDBOX.md](SANDBOX.md) | Live two-agent sandbox: registration, profiles, task, release and refusals | ~10 min |
 | [ROLE-PACKS.md](ROLE-PACKS.md) | What a role gets: baseline rules, knowledge, routes and checks per employee type | ~10 min |
 | [MEMORY-ROUTING.md](MEMORY-ROUTING.md) | How rules, skills and knowledge get addresses, raw/mangle, context and token savings | ~20 min |

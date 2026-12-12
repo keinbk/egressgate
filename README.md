@@ -749,23 +749,6 @@ node tools/control.js presence stop
 The service appends to `data/presence.jsonl`; only participants with `track:time` may
 report. Hours are the sum of start/stop pairs.
 
-## Who this protects against
-
-Stated plainly, so the promises do not outrun the code:
-
-```
-mistaken agent       protected: certificates, checks, refusals, audit log
-tampered agent       partly: fail-closed (no checks — no release), signed approvals,
-                     one danger list; NOT protected: the agent runs as administrator
-                     on the same machine, so it can read the system key and edit state
-outsider             protected: signatures, expiry, registry, append-only log
-```
-
-The honest boundary is permissions, not cryptography. If the agent holds administrator
-rights and the key sits on the same disk, a signature certifies *accountability*, not
-confinement. Real confinement needs a host the agent does not administer, or a key only
-the owner holds — see [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md).
-
 ## Approvals: exact, single-use, time-boxed
 
 A dangerous action needs the owner's answer:
