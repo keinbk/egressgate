@@ -13,8 +13,28 @@ const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
 
-const file = process.argv[2];
-const asJson = process.argv.includes('--json');
+// Позиции из выводов акта: «Необходима замена кабельной линии: - Кабель ОТР 4*2 (50 м)»
+function itemsFromText(text) {
+  const out = [];
+  let inConclusions = false;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (/выводы|необходима замена|требуется замена|для восстановления|замена кабельн/i.test(line)) inConclusions = true;
+    if (!inConclusions) continue;
+    for (const chunk of line.split(/[;,]/)) {
+      const m = chunk.match(/(\d+(?:[.,]\d+)?)\s*(шт|м|компл|уп|кг)(?![а-яa-z])/i);
+      if (!m) continue;
+      let name = chunk.replace(/^[\s\d.)\-–—]+/, '').replace(/\(.*?\)/g, ' ')
+        .replace(/(\d+(?:[.,]\d+)?)\s*(шт|м|компл|уп|кг)\.?/i, ' ')
+        .replace(/\s+/g, ' ').trim(' .,;:-');
+      if (name.length < 3) continue;
+      out.push({ name, qty: Number(m[1].replace(',', '.')), unit: m[2] });
+    }
+  }
+  return out;
+}
+
+const file = process.argv[2];const asJson = process.argv.includes('--json');
 
 // docx-акт: таблица дефектов и выводы разбираются python-docx (tools/docx_act.py)
 function readDocx(docxFile) {
@@ -117,7 +137,16 @@ if (/\.docx$/i.test(file)) {
     } catch (e) { /* OCR не вышел — остаёмся с тем, что есть */ }
   }
   const parsed = parsePositions(text);
-  result = { ok: parsed.positions.length > 0, text: parsed.text, positions: parsed.positions, source };
+  let positions = parsed.positions;
+  // таблица скана в OCR сливается: берём позиции из выводов акта
+  // («Необходима замена кабельной линии: Кабель ОТР 4*2 (50 м)»)
+  if (usedOcr) {
+    for (const it of itemsFromText(parsed.text)) {
+      if (positions.some((p) => p.name.toLowerCase().includes(it.name.toLowerCase().slice(0, 8)))) continue;
+      positions.push({ no: positions.length + 1, ...it });
+    }
+  }
+  result = { ok: positions.length > 0, text: parsed.text, positions, source: usedOcr ? 'ocr' : 'pdf' };
 }
 
 if (asJson) {
