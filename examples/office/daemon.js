@@ -24,7 +24,9 @@ const INTERVAL = Number((() => {
   return i >= 0 ? process.argv[i + 1] : 1500;
 })()) || 1500;
 
-const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: path.join(HUB, 'share'), OFFICE_AUTO: '1' };
+// ящики берём из окружения службы: у офиса на ASUS своя шара /srv/egress/office,
+// и цех ходит в неё же. Свой каталог — только если ничего не задано.
+const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: process.env.SHARE_DIR || path.join(HUB, 'share'), OFFICE_AUTO: '1' };
 const BOX = { bitrix: 'bitrix', manager: 'manager', estimator: 'est', buyer: 'buyer', 'sup-a': 'sup-a', 'sup-b': 'sup-b', print: 'print', director: 'director', scan: 'scan', mail: 'mail' }[ROLE] || ROLE;
 
 function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
