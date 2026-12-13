@@ -120,7 +120,9 @@ async function waitHealth(url) {
   fs.writeFileSync(path.join(DATA, 'akt.txt'), 'Акт: вентилятор 220 В — 2 шт; монтаж вентилятора.', 'utf8');
   const open = run([path.join('tools', 'firewall.js'), 'open', 'смета для клиента']);
   const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1];
-  run([path.join('tools', 'firewall.js'), 'certify', flow, noSign]);
+  // сертификат выдаём с обходом ручных подтверждений: проверяем именно подпись сметчика,
+  // а не наличие сертификата (иначе на чистой машине send отвечает 4 и тест врёт)
+  certifyWaived(flow, noSign);
   const sendNoSign = run([path.join('tools', 'firewall.js'), 'send', flow]);
   check('смета без подписи не выпускается (код 10)', sendNoSign.code === 10, 'код ' + sendNoSign.code);
 
