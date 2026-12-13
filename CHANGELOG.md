@@ -192,9 +192,22 @@
 Раньше после трёх попыток задание молча становилось `failed`, и никто не узнавал,
 что работа потерялась.
 
+### Добавлено (SDK узла на JavaScript)
+
+- `sdk/js/egressgate_node.js` — те же модули, что в Python: `Node` (register, heartbeat,
+  assigned, claim, close, receipt, verifyReceipt, passport, verifyPassport), `Box`,
+  `Gate`, `Result`, `Refused`, `canonText`. Без зависимостей, Node 18+.
+- `sdk/js/test_node.js` (18 проверок): канонизация совпадает с `tools/lib/canon.js`
+  и с Python, запрет дробей и `null`, конверт, квитанция и паспорт через SDK,
+  отказ на чужом выходном файле.
+- `sdk/js/README.md`, раздел SDK в `docs/NODE-CONTRACT.md`.
+
+Криптографию SDK не дублирует: подпись делает один инструмент, поэтому байты подписи
+одинаковы на Node и Python по построению — и это проверяется, а не предполагается.
+
 ### Проверки
 
-- `npm test`: 53 набора, 675 проверок, зелёный (код 0).
+- `npm test`: 54 набора, 693 проверки, зелёный (код 0).
 - `python sdk/python/test_node.py`: 19 из 19.
 - `node examples/node-python/run_experiment.js`: 20 из 20.
 - `node examples/node-python/run_supplier_a.js`: 18 из 18 (живой API поставщика).
