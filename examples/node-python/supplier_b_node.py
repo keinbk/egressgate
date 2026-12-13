@@ -27,7 +27,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 BASE = 'https://example.invalid/rs'
-AUTH_FILE = r'/tmp/supplier_b_auth.txt'
+# Креды берём только из окружения: RS_LOGIN / RS_PASS или файл по пути RS_AUTH_FILE.
+# Путь к файлу задаёт владелец на своей машине — в публичный проект он не попадает.
 STOCK = 96
 PAUSE = 0.25  # лимит 150 запросов / 30 с
 
@@ -43,12 +44,13 @@ def now_iso():
 def auth_header():
     login = os.environ.get('RS_LOGIN', '')
     password = os.environ.get('RS_PASS', '')
-    if not login and os.path.exists(AUTH_FILE):
-        raw = open(AUTH_FILE, encoding='utf-8').read().strip()
+    auth_file = os.environ.get('RS_AUTH_FILE', '')
+    if not login and auth_file and os.path.exists(auth_file):
+        raw = open(auth_file, encoding='utf-8').read().strip()
         if ':' in raw:
             login, password = raw.split(':', 1)
     if not login or not password:
-        raise SystemExit('нет доступа: положи логин:пароль в tmp\\supplier_b_auth.txt или задай RS_LOGIN / RS_PASS')
+        raise SystemExit('нет доступа: задай RS_LOGIN / RS_PASS или RS_AUTH_FILE с файлом «логин:пароль»')
     import base64
     return 'Basic ' + base64.b64encode(('%s:%s' % (login, password)).encode()).decode()
 

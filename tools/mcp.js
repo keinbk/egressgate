@@ -19,7 +19,7 @@ const readline = require('readline');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const CERTS = path.join(ROOT, 'certs');
+const CERTS = process.env.EGRESSGATE_CERTS ? String(process.env.EGRESSGATE_CERTS) : path.join(ROOT, 'certs');
 
 function run(args) {
   try {

@@ -27,6 +27,51 @@ const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const QUEUE = path.join(DATA, 'anycast_queue.jsonl');
+// Отказы не теряются: каждый провал задания оставляет запись «на разбор» с причиной.
+// Раньше после трёх попыток задание молча становилось failed и о нём никто не узнавал.
+const DEAD = path.join(DATA, 'dead_letter');
+function deadLetter(job, why) {
+  try {
+    fs.mkdirSync(DEAD, { recursive: true });
+    const rec = {
+      schema: 'egress.dead_letter/1',
+      at: new Date().toISOString(),
+      id: job.id,
+      kind: job.kind || '',
+      file: job.file || '',
+      task: String(job.task || '').slice(0, 300),
+      attempts: Number(job.attempts || 0),
+      why: String(why || '').slice(0, 300),
+      worker: String((job.claim && job.claim.owner) || ''),
+    };
+    fs.writeFileSync(path.join(DEAD, String(job.id) + '.json'), JSON.stringify(rec, null, 1), 'utf8');
+  } catch (e) { /* каталог недоступен — отказ уже в журнале очереди */ }
+}
+function deadList() {
+  if (!fs.existsSync(DEAD)) return [];
+  return fs.readdirSync(DEAD).filter((x) => x.endsWith('.json')).map((x) => {
+    try { return JSON.parse(fs.readFileSync(path.join(DEAD, x), 'utf8')); } catch (e) { return null; }
+  }).filter(Boolean).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+function deadRetry(id) {
+  const r = withLock(() => {
+    const rows = queueRows();
+    const job = rows.find((x) => x.id === id);
+    if (!job) return { error: 'нет задания ' + id };
+    if (!job.failed && !job.done) return { error: 'задание не в разборе: ' + (job.status || 'в очереди') };
+    job.failed = false;
+    job.done = false;
+    job.status = 'pending';
+    job.why = '';
+    job.attempts = 0;
+    job.error = '';
+    delete job.claim;
+    queueReplace(rows);
+    try { fs.rmSync(path.join(DEAD, id + '.json'), { force: true }); } catch (e) { /* уже нет */ }
+    return { job };
+  });
+  return r;
+}
 
 const CFG = (() => {
   try {
@@ -354,7 +399,7 @@ async function drain(opts) {
       const r = await askModel(ollamaUrl('local'), localModel, job.prompt || job.task, (opts && opts.timeoutMs) || 60000);
       if (r.ok) { job.done = true; job.delivered = 'local'; job.answer = r.text; delivered = true; }
     }
-      if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; }
+      if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; deadLetter(job, job.why); }
       delete job.claim;
       busPublish('anycast.выполнено', doneEvent(job.task, job.delivered || 'no', job.model, {
         job: job.id,
@@ -571,6 +616,7 @@ function jobFail(id, why, worker) {
     job.status = 'failed';
     job.error = String(why || '').slice(0, 200);
     queueReplace(rows);
+    deadLetter(job, why);
     return { job };
   });
 }
@@ -642,11 +688,39 @@ function runJob(rest) {
     }
     return 0;
   }
-  console.log('команды: job add|take|complete|fail|get|list');
+  if (sub === 'dead') {
+    const what = (rest[1] || 'list').toLowerCase();
+    const id = rest[2] || '';
+    if (what === 'list') {
+      const list = deadList();
+      if (!list.length) { console.log('на разборе пусто'); return 0; }
+      console.log('на разборе: ' + list.length);
+      for (const d of list) {
+        console.log('  ' + String(d.id).padEnd(14) + String(d.kind).padEnd(10) + String(d.file).slice(-26) + ' · ' + String(d.why).slice(0, 60));
+      }
+      console.log('дальше: anycast.js dead show <id> · anycast.js dead retry <id>');
+      return 0;
+    }
+    if (what === 'show') {
+      const d = deadList().find((x) => x.id === id);
+      if (!d) { console.log('нет записи ' + id); return 1; }
+      console.log(JSON.stringify(d, null, 1));
+      return 0;
+    }
+    if (what === 'retry') {
+      const r = deadRetry(id);
+      if (r.error) { console.log('ОТКАЗ: ' + r.error); return 1; }
+      console.log('задание вернулось в очередь: ' + r.job.id + ' · попытки обнулены');
+      return 0;
+    }
+    console.log('команды: dead list | dead show <id> | dead retry <id>');
+    return 2;
+  }
+  console.log('команды: job add|take|complete|fail|get|list · dead list|show|retry');
   return 2;
 }
 
-module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows, lockAcquire, lockRelease, lockOwner, LOCK_DIR, OWNER, idemKey, jobAdd, jobTake, jobComplete, jobFail, jobGet, jobList };
+module.exports = { decide, classify, state, knownHosts, dispatch, drain, queueAdd, queueRows, lockAcquire, lockRelease, lockOwner, LOCK_DIR, OWNER, idemKey, jobAdd, jobTake, jobComplete, jobFail, jobGet, jobList, deadLetter, deadList, deadRetry, DEAD };
 
 if (require.main === module) {
   const rest = process.argv.slice(2);
@@ -655,6 +729,9 @@ if (require.main === module) {
     runSub(sub, rest.slice(1)).then((c) => process.exit(c)).catch((e) => { console.log('ошибка: ' + e.message); process.exit(1); });
   } else if (sub === 'job') {
     process.exit(runJob(rest.slice(1)));
+  } else if (sub === 'dead') {
+    // внутри runJob ветка dead ждёт полный список аргументов: ['dead', 'list', id]
+    process.exit(runJob(rest));
   } else {
     process.exit(main());
   }
