@@ -15,7 +15,7 @@ const ID = arg('--id', '214-Н');
 const CLIENT = arg('--client', 'УК «Пример»');
 const ACT_PATH = arg('--act', '');
 
-const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: path.join(HUB, 'share') };
+const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: process.env.SHARE_DIR || path.join(HUB, 'share') };
 function tool(name, args) {
   return String(execFileSync(process.execPath, [path.join(ROOT, 'tools', name)].concat(args.map(String)), { cwd: ROOT, encoding: 'utf8', timeout: 120000, env }) || '').trim();
 }

@@ -15,7 +15,7 @@ const HUB = arg('--hub', process.env.EGRESSGATE_DATA || '/var/lib/egress-office'
 const ID = arg('--id', '');
 const BY = arg('--by', 'владелец');
 
-const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: path.join(HUB, 'share') };
+const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: process.env.SHARE_DIR || path.join(HUB, 'share') };
 function tool(name, args) {
   try {
     return String(execFileSync(process.execPath, [path.join(ROOT, 'tools', name)].concat(args.map(String)), { cwd: ROOT, encoding: 'utf8', timeout: 120000, env }) || '').trim();
