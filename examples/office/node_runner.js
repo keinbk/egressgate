@@ -144,7 +144,7 @@ const SUP_B = {
 const CUSTOM = {
   'шкаф уличный': { retail: 15500, lead: 5, note: 'заказная позиция, срок поставки 5 дней' },
 };
-const key = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+const key = (s) => String(s).toLowerCase().replace(/^[-–—•\s]+/, '').replace(/\s+/g, ' ').trim();
 const money = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
 
 // ── разбор акта ────────────────────────────────────────────────────────────
@@ -502,7 +502,8 @@ const steps = {
             links: list.order.map((id) => {
               const s = list.suppliers[id];
               if (!s || s.adapter) return null;
-              return { supplier: s.name, url: s.search.replace('{q}', encodeURIComponent(it.name)), hint: s.hint };
+              const q = String(it.name).replace(/^[-–—\s]+/, '').replace(/\(с\/н[^)]*\)/gi, '').replace(/\s+/g, ' ').trim();
+              return { supplier: s.name, url: s.search.replace('{q}', encodeURIComponent(q)), hint: s.hint };
             }).filter(Boolean),
           })),
         };
