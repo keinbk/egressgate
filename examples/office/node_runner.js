@@ -87,6 +87,20 @@ function writeFile(name, data) {
   fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data, null, 1), 'utf8');
   return p;
 }
+// акт ищем по номеру запроса, а не по угаданному имени файла
+function findAct(requestId) {
+  if (!fs.existsSync(FILES)) return '';
+  const direct = path.join(FILES, 'act_' + requestId + '.json');
+  if (fs.existsSync(direct)) return direct;
+  const list = fs.readdirSync(FILES).filter((x) => /^act.*\.json$/.test(x));
+  for (const name of list) {
+    try {
+      const text = String(readJson(path.join(FILES, name)).text || '');
+      if (requestId && text.includes(requestId)) return path.join(FILES, name);
+    } catch (e) { /* не акт */ }
+  }
+  return list.length === 1 ? path.join(FILES, list[0]) : '';
+}
 function sha(p) { return require('crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex'); }
 
 // ── прайсы поставщиков (детерминированные; заказные позиции отдельно) ────────
@@ -172,8 +186,10 @@ const steps = {
         if (Math.abs(p.client - p.retail * 1.1) > 0.02) remarks.push('цена заказчику не равна рознице × 1,1: ' + p.name);
       }
       if (Math.abs(kp.totals.client - smeta.totals.client) > 0.05) remarks.push('итог КП не совпал со сметой');
-      const act = parseAct(readJson(path.join(FILES, 'act_214.json')).text);
-      if (act.length !== smeta.positions.length) remarks.push('в смете ' + smeta.positions.length + ' позиций, а в акте ' + act.length);
+      const actPath = pkg.act || findAct(pkg.request_id);
+      const act = fs.existsSync(actPath) ? parseAct(readJson(actPath).text) : [];
+      if (!act.length) remarks.push('акт к пакету не приложен — сверить не с чем');
+      else if (act.length !== smeta.positions.length) remarks.push('в смете ' + smeta.positions.length + ' позиций, а в акте ' + act.length);
       const hasInv = (pkg.docs || []).some((d) => d.role === 'inventory');
       if (!hasInv) remarks.push('нет описи пакета (egress.inventory/1)');
       if (!pkg.flow) remarks.push('в пакете нет сертификата (flow)');
@@ -243,7 +259,7 @@ const steps = {
 
     if (STEP === 'parse') {
       const actFile = path.resolve(ROOT, doc.act.file);
-      const items = parseAct(readJson(path.join(FILES, 'act_214.json')).text);
+      const items = parseAct(readJson(actFile).text);
       if (!items.length) { console.log('ОТКАЗ: акт не разобрался'); process.exit(2); }
       const req = writeFile('price_request_' + doc.request_id + '.json', { request_id: doc.request_id, items });
       reply(taken, 'buyer', req, 'price_request.json');
@@ -277,8 +293,10 @@ const steps = {
       if (sig.code !== 0) { console.log('ОТКАЗ: смету не подписал: ' + sig.out.split('\n')[0]); process.exit(sig.code || 10); }
       const internalFile = writeFile('internal_' + prices.request_id + '.json', internal);
       const kpFile = writeFile('kp_' + prices.request_id + '.json', kp);
+      const actPath = findAct(prices.request_id);
       const pkg = {
         request_id: prices.request_id, client: prices.client,
+        act: fs.existsSync(actPath) ? actPath : '',
         docs: [
           { role: 'smeta', file: smetaFile, sha256: sha(smetaFile) },
           { role: 'internal', file: internalFile, sha256: sha(internalFile) },
