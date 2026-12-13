@@ -85,8 +85,11 @@ if (tag) {
 }
 
 // 4. число наборов тестов
+// красные наборы по дырам аудита в npm test не входят намеренно: они падают,
+// пока дыры открыты — считаем их отдельно, чтобы не врать про число наборов
+const RED_SUITES = new Set(['audit_holes.js']);
 const suites = fs.existsSync(path.join(ROOT, 'tests'))
-  ? fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.js')).length
+  ? fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.js') && !RED_SUITES.has(f)).length
   : 0;
 // в общем прогоне кроме tests/ есть ещё сквозные прогоны (офис, SDK, проверка утечек);
 // сравнивать их с файлами tests/ нельзя, поэтому считаем наборы отдельно, а лишние
