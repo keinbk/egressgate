@@ -9,6 +9,7 @@ jump straight to the one you need if you are not.
 | [TASK-LEASE.md](TASK-LEASE.md) | Task lease: one owner, owner-aware release, recovery, exactly-once limits | ~8 min |
 | [NODE-CONTRACT.md](NODE-CONTRACT.md) | Node contract: identity, capabilities, lease, result, attestation — и чего он не даёт | ~10 min |
 | [RECEIPT.md](RECEIPT.md) | Квитанция работы: наш формат, порядок подписи, чего в ней нет | ~6 min |
+| [INVENTORY.md](INVENTORY.md) | Опись результата: файлы с хешами, проверки, производитель; свой формат | ~5 min |
 | [PASSPORT.md](PASSPORT.md) | Паспорт узла: что узел умеет, кто подписал, адрес /noda | ~5 min |
 | [SANDBOX.md](SANDBOX.md) | Live two-agent sandbox: registration, profiles, task, release and refusals | ~10 min |
 | [ROLE-PACKS.md](ROLE-PACKS.md) | What a role gets: baseline rules, knowledge, routes and checks per employee type | ~10 min |
