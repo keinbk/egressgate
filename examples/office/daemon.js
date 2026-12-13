@@ -50,6 +50,13 @@ function stepFor(name) {
 }
 
 log('старт, ящик ' + BOX + ', хаб ' + HUB);
+let lastBeat = 0;
+function beat() {
+  // без пульса диспетчер через время считает узел мёртвым и не выдаёт задачи
+  if (Date.now() - lastBeat < 30000) return;
+  lastBeat = Date.now();
+  tool('dispatch.js', ['worker', 'heartbeat', '--id', ROLE]);
+}
 for (;;) {
   let taken = null;
   try {
@@ -57,7 +64,8 @@ for (;;) {
     const line = out.split('\n').filter(Boolean).pop() || '';
     if (line && !/нет файлов/.test(line)) taken = JSON.parse(line);
   } catch (e) { taken = null; }
-  if (!taken) { sleep(INTERVAL); continue; }
+  if (!taken) { beat(); sleep(INTERVAL); continue; }
+  beat();
 
   const task = myTask();
   const step = stepFor(taken.name);
