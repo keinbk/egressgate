@@ -57,6 +57,13 @@ const ownerId = (issued.out.match(/id:\s+(\w+)/) || [])[1];
 const ownerKey = crypto.createPrivateKey(fs.readFileSync(path.join(HUB, 'identities', ownerId + '.key'), 'utf8'));
 const sign = (msg) => crypto.sign(null, Buffer.from(msg, 'utf8'), ownerKey).toString('base64');
 
+// у узла своё удостоверение: квитанцию подписывает он сам, а не система за него
+const nodeIssued = run('identity.js', ['issue', 'Узел цен', '--rights', 'files', '--days', '3']);
+const nodeIdentId = (nodeIssued.out.match(/id:\s+(\w+)/) || [])[1];
+const nodeIdent = JSON.parse(fs.readFileSync(path.join(HUB, 'identities', nodeIdentId + '.json'), 'utf8'));
+fs.copyFileSync(path.join(HUB, 'identities', nodeIdentId + '.key'), path.join(HUB, 'identities', 'py-prices-1.key'));
+fs.writeFileSync(path.join(HUB, 'identities', 'py-prices-1.json'), JSON.stringify({ ...nodeIdent, id: 'py-prices-1' }, null, 1), 'utf8');
+
 run('share.js', ['init']);
 const request = path.join(HUB, 'price_request.json');
 fs.writeFileSync(request, JSON.stringify({
@@ -90,6 +97,12 @@ const result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile
 check('узел отработал и вернул результат', worked.code === 0 && result.ok === true, firstLine(worked.out));
 check('цены посчитаны по прайсу (наша = розница − скидка)', (result.positions || []).every((p) => Math.abs(p.our - p.retail * 0.9) < 0.011), 'позиций: ' + (result.positions || []).length);
 check('чего нет в прайсе — не выдумано', (result.missing || []).length === 1 && /не выдумываю/.test(result.missing[0].why), (result.missing || []).map((m) => m.name).join(', '));
+
+// квитанция: узел оставил подписанную запись, её можно проверить и сверить файлы
+const receiptFile = path.join(HUB, 'receipt-price_request.json');
+const recData = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : {};
+const recCheck = run('receipt.js', ['verify', receiptFile, '--input', request, '--output', resultFile]);
+check('квитанция узла подписана и проверяется', recCheck.code === 0 && recData.schema === 'egress.receipt/1' && recData.lease.gen === Number(gen), (recCheck.out.split('\n')[0] || '').slice(0, 50));
 check('аренда жива до выпуска (не закрыта узлом)', tasks().find((t) => t.task_id === 'T1').status === 'claimed', 'поколение ' + gen);
 check('результат лежит в ящике заказчика', fs.existsSync(path.join(SHARE, 'inbox', 'est')), 'inbox/est');
 

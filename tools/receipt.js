@@ -119,7 +119,8 @@ function main() {
       input: arg('--input'), output: arg('--output'), lease: arg('--lease'), gen: arg('--gen'),
       outcome: arg('--outcome'), failure: arg('--failure'), at: arg('--at'),
     });
-    const out = arg('--out', 'receipt.json');
+    const out = arg('--out', '');
+    if (!out) { process.stdout.write(JSON.stringify(rec, null, 1) + '\n'); return 0; }
     fs.writeFileSync(out, JSON.stringify(rec, null, 1), 'utf8');
     console.log('квитанция: ' + out + ' · ' + rec.schema + ' · ' + rec.outcome + (rec.failure ? ' (' + rec.failure + ')' : ''));
     console.log('подписана: ' + rec.signed_by + ' · узел ' + rec.node + ' · работа ' + rec.work);

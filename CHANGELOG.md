@@ -132,9 +132,23 @@
 Возможности узла больше не живут только в `data/workers.json`: узел заявляет о себе
 подписанным паспортом, а проверяющий видит, кто именно это заявил.
 
+### Добавлено (квитанция и паспорт в Python-SDK)
+
+- `sdk/python/egressgate_node.py`: `Node.receipt` / `verify_receipt` / `passport` /
+  `verify_passport` и `canon_text` — тот же порядок подписи, что в `tools/lib/canon.js`.
+  Криптографию SDK не дублирует: подпись делает один инструмент, поэтому Node и Python
+  дают одинаковые байты.
+- `sdk/python/test_node.py` 10 → 19 проверок: сверка байтов Python и Node, запрет дробей
+  и `null`, квитанция и паспорт через SDK, отказ на чужом выходном файле.
+- Живой узел (`examples/node-python`) теперь оставляет квитанцию, подписанную узлом:
+  порядок «работа → квитанция → ящик» (share done убирает вход в архив, и хеш входа
+  после него уже не посчитать). Прогон: 19 → 20 проверок.
+
 ### Проверки
 
 - `npm test`: 52 набора, 662 проверки, зелёный (код 0).
+- `python sdk/python/test_node.py`: 19 из 19.
+- `node examples/node-python/run_experiment.js`: 20 из 20.
 - `node examples/node-python/run_experiment.js`: 19 из 19 (в `npm test` не входит —
   нужен Python).
 - `python sdk/python/test_node.py`: 10 из 10.

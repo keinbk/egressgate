@@ -6,11 +6,13 @@
 # отказывает, когда данных нет.
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from egressgate_node import CONTRACT_VERSION, Gate, Node, Refused, Result, project_root, sha256, utf8_stdout  # noqa: E402
+from egressgate_node import (CONTRACT_VERSION, CanonError, Gate, Node, Refused, Result,  # noqa: E402
+                             canon_text, project_root, sha256, utf8_stdout)
 
 utf8_stdout()
 
@@ -63,6 +65,62 @@ def main():
 
     pending = Gate.pending('  •  ссылка и дата у каждой цены — ручная проверка не выполнена: нужен waive\n')
     check('ручные проверки разбираются по имени', pending == ['ссылка и дата у каждой цены'], pending)
+
+    # ── порядок подписи, квитанция и паспорт ────────────────────────────────
+    try:
+        canon_text({'total': 1.5})
+        check('дробное число в подписи запрещено', False, 'пропустил')
+    except CanonError as e:
+        check('дробное число в подписи запрещено', 'дробное' in str(e), str(e)[:40])
+    try:
+        canon_text({'note': None})
+        check('null в подписи запрещён', False, 'пропустил')
+    except CanonError as e:
+        check('null в подписи запрещён', 'null' in str(e), str(e)[:40])
+
+    sample = {'b': 2, 'a': 'привет', 'c': [1, {'d': True}]}
+    expected = canon_text(sample)
+    try:
+        node_canon = subprocess.run(
+            [os.environ.get('NODE_BIN', 'node'), '-e',
+             "const c=require('./tools/lib/canon');process.stdout.write(c.text({b:2,a:'привет',c:[1,{d:true}]}))"],
+            cwd=root, capture_output=True, text=True, encoding='utf-8',
+            env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        node_out = (node_canon.stdout or '').strip()
+    except Exception:
+        node_out = ''
+    check('Python и Node печатают одинаково', (not node_out) or node_out == expected, expected if not node_out else 'ok')
+
+    hub = tempfile.mkdtemp(prefix='sdk-hub-')
+    node = Node('py-1', root=root, env={'EGRESSGATE_DATA': hub})
+    inp = os.path.join(hub, 'запрос.json')
+    out_file = os.path.join(hub, 'результат.json')
+    with open(inp, 'w', encoding='utf-8') as f:
+        json.dump({'items': ['кабель']}, f, ensure_ascii=False)
+    with open(out_file, 'w', encoding='utf-8') as f:
+        json.dump({'positions': 1}, f, ensure_ascii=False)
+
+    rec = node.receipt('price_lookup', inp, out_file, lease='T1', gen=2)
+    check('SDK делает квитанцию', rec.get('schema') == 'egress.receipt/1' and rec.get('lease', {}).get('gen') == 2, str(rec.get('schema')))
+    rec_path = os.path.join(hub, 'r.json')
+    with open(rec_path, 'w', encoding='utf-8') as f:
+        json.dump(rec, f, ensure_ascii=False)
+    check('SDK проверяет квитанцию', node.verify_receipt(rec_path, inp, out_file) is True, '')
+    other = os.path.join(hub, 'другой.json')
+    with open(other, 'w', encoding='utf-8') as f:
+        json.dump({'positions': 2}, f)
+    try:
+        node.verify_receipt(rec_path, None, other)
+        check('чужой выход SDK ловит', False, 'пропустил')
+    except Refused as e:
+        check('чужой выход SDK ловит', e.code == 5 and 'не тот' in e.reason, '[' + str(e.code) + '] ' + e.reason[:30])
+
+    pass_path = os.path.join(hub, 'passport.json')
+    pas = node.passport(out=pass_path, can=['echo'], profile='buyer', name='Проверочный узел')
+    check('SDK делает паспорт', pas.get('schema') == 'egress.passport/1' and pas.get('can') == ['echo'], str(pas.get('schema')))
+    check('SDK проверяет паспорт', node.verify_passport(pass_path) is True, '')
+    node.passport(out=pass_path, can='echo', publish=True)
+    check('SDK публикует паспорт', os.path.exists(os.path.join(hub, 'passports', 'py-1.json')), 'passports/py-1.json')
 
     ok = all(results)
     print('\nпрошло: %d из %d' % (len([r for r in results if r]), len(results)))

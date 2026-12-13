@@ -23,9 +23,47 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 
 CONTRACT_VERSION = 1
+
+# порядок подписи: тот же, что в tools/lib/canon.js
+_KEY = re.compile(r'^[a-z0-9_.]+$')
+
+
+class CanonError(ValueError):
+    """Значение не годится для подписи: дробное, null или ключ не по правилам."""
+
+
+def _check_canon(value, where=''):
+    if isinstance(value, bool):
+        return
+    if isinstance(value, str):
+        return
+    if isinstance(value, int):
+        return
+    if value is None:
+        raise CanonError('null в подписи: ' + (where or '?'))
+    if isinstance(value, float):
+        raise CanonError('дробное число в подписи: ' + (where or '?') + '=' + repr(value))
+    if isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            _check_canon(v, '%s[%d]' % (where, i))
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not isinstance(k, str) or not _KEY.match(k):
+                raise CanonError('ключ не по нашим правилам: ' + str(k))
+            _check_canon(v, (where + '.' + k) if where else k)
+        return
+    raise CanonError('нечего подписывать: ' + (where or '?') + ' (' + type(value).__name__ + ')')
+
+
+def canon_text(value):
+    """Канонический вид для подписи: ключи латиницей, сортировка, без пробелов."""
+    _check_canon(value)
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
 
 REFUSALS = {
     2: 'нет задачи, нет файла или нет получателя',
@@ -191,6 +229,66 @@ class Node:
         """Закрыть аренду. Только когда результат НЕ уходит через шлюз:
         для выпуска аренда должна остаться живой до сертификации."""
         return self.tools.must('task_lease.js', 'done', task_id, '--owner', self.id, '--gen', str(gen))
+
+    # ── квитанция и паспорт: подпись делает один инструмент, SDK не дублирует криптографию ──
+
+    def receipt(self, work, input_path=None, output_path=None, lease=None, gen=0,
+                outcome='готово', failure='', out=None):
+        """Собрать квитанцию работы (egress.receipt/1). Возвращает словарь подписанной квитанции."""
+        args = ['make', '--node', self.id, '--work', work]
+        if input_path:
+            args += ['--input', input_path]
+        if output_path:
+            args += ['--output', output_path]
+        if lease:
+            args += ['--lease', lease, '--gen', str(int(gen or 0))]
+        if outcome and outcome != 'готово':
+            args += ['--outcome', outcome]
+        if failure:
+            args += ['--failure', failure]
+        if out:
+            self.tools.must('receipt.js', *(args + ['--out', out]))
+            with open(out, encoding='utf-8') as f:
+                return json.load(f)
+        return json.loads(self.tools.must('receipt.js', *args))
+
+    def verify_receipt(self, path, input_path=None, output_path=None):
+        """Проверить квитанцию (и при желании — что вход и выход те самые)."""
+        args = ['verify', path]
+        if input_path:
+            args += ['--input', input_path]
+        if output_path:
+            args += ['--output', output_path]
+        code, out = self.tools.run('receipt.js', *args)
+        if code != 0:
+            raise Refused(5, _reason_from(out), out)
+        return True
+
+    def passport(self, out=None, publish=False, **fields):
+        """Собрать паспорт узла (egress.passport/1); publish кладёт в data/passports."""
+        args = ['make', '--node', self.id]
+        for name in ('name', 'profile', 'can', 'input', 'output', 'hub'):
+            value = fields.get(name)
+            if not value:
+                continue
+            args += ['--' + name, value if isinstance(value, str) else ','.join(str(x) for x in value)]
+        if out:
+            self.tools.must('passport.js', *(args + ['--out', out]))
+            with open(out, encoding='utf-8') as f:
+                pass_data = json.load(f)
+        else:
+            pass_data = json.loads(self.tools.must('passport.js', *args))
+        if publish:
+            if not out:
+                raise ValueError('для publish нужен out: паспорт должен быть файлом')
+            self.tools.must('passport.js', 'publish', out)
+        return pass_data
+
+    def verify_passport(self, path):
+        code, out = self.tools.run('passport.js', 'verify', path)
+        if code != 0:
+            raise Refused(5, _reason_from(out), out)
+        return True
 
 
 class Box:

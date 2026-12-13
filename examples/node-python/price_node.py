@@ -155,8 +155,20 @@ def main():
 
     out_path = result.write(args.out)
     base = os.path.splitext(os.path.basename(request_path))[0]
+
+    # Квитанция считается ДО возврата файла в ящик: share done убирает вход в архив,
+    # и после него хеш входа уже не посчитать. Порядок: работа → квитанция → ящик.
+    rec_path = None
+    if args.task and work['gen']:
+        rec = node.receipt('price_lookup', request_path, out_path, lease=args.task, gen=work['gen'])
+        rec_path = os.path.join(os.path.dirname(os.path.abspath(args.out)), 'receipt-' + base + '.json')
+        with open(rec_path, 'w', encoding='utf-8') as f:
+            json.dump(rec, f, ensure_ascii=False, indent=1)
+
     box.done(taken['id'], to=args.reply, name='result-' + base + '.json', result=out_path)
     print('результат в ящик ' + args.reply + ': да · конверт v1, sha входа ' + real_sha[:12])
+    if rec_path:
+        print('квитанция: ' + os.path.basename(rec_path) + ' · ' + str(rec.get('schema')) + ' · подписана: ' + str(rec.get('signed_by')))
 
     # аренду держим до выпуска: сертификат должен видеть живую аренду этого узла
     if args.task and work['gen']:

@@ -45,10 +45,13 @@ box.done(taken['id'], to='est', name='result.json', result=result.write('out.jso
 
 ```
 Node     identity: register, heartbeat, workers, assigned, claim, close
+         квитанция: receipt, verify_receipt
+         паспорт:   passport, verify_passport
 Box      файлы: take, put, done, fail
 Gate     сторона релиза: open, certify, send, pending — узлу обычно не нужен
 Result   конверт v1: node_contract, ok, kind, node, task, gen, input, missing
 Refused  отказ с кодом проекта (2…10) и полным выводом инструмента
+canon_text  порядок подписи (тот же, что в tools/lib/canon.js): дроби и null запрещены
 ```
 
 `Gate` включён для локальных сценариев и для тех, кто собирает свой узел-релиз.
@@ -68,12 +71,31 @@ except Refused as e:
 сертификата, 5 просрочен, 6 подпись, 7 подтверждение, 8 запрещено, 9 локальный
 режим, 10 подпись сметчика.
 
+## Квитанция и паспорт
+
+Криптографию SDK не дублирует: подпись делает один инструмент (`receipt.js`, `passport.js`),
+поэтому байты подписи одинаковы на Node и Python по построению.
+
+```python
+node = Node('py-prices-1')
+
+# квитанция работы: что сделал, по какой аренде, с какими файлами
+rec = node.receipt('price_lookup', 'запрос.json', 'результат.json', lease='T1', gen=2)
+rec = node.receipt('price_lookup', outcome='отказ', failure='срок')   # отказ тоже штатный
+node.verify_receipt('receipt.json', 'запрос.json', 'результат.json')   # Refused(5) если не то
+
+# паспорт узла: что умею; можно сразу опубликовать в data/passports
+node.passport(out='passport.json', can=['price_lookup'], profile='buyer', publish=True)
+node.verify_passport('passport.json')
+```
+
 ## Чего SDK не делает
 
 ```
 не подписывает сертификаты и сметы   подпись — у владельца ключа, не у узла
 не регистрирует узел сам             capabilities заявляет владелец (dispatch worker add)
 не ищет задачи                       обнаружения в контракте пока нет
+не копирует криптографию             подпись и порядок подписи — один инструмент на проект
 ```
 
 Живой пример целиком — [examples/node-python](../../examples/node-python/README.md):
