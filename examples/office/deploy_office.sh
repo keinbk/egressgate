@@ -38,6 +38,15 @@ cat > "$HUB/routes.json" <<'EOF'
 }
 EOF
 
+mkdir -p /etc/egress-office
+if [ ! -f /etc/egress-office/suppliers.env ]; then
+  # ключи поставщиков кладёт владелец: RS_LOGIN / RS_PASS, файл не в git
+  cat > /etc/egress-office/suppliers.env <<'EOF'
+# ключи Поставщик B для узла sup-b (заполняет владелец)
+EOF
+  chmod 600 /etc/egress-office/suppliers.env
+fi
+
 echo "--- службы 10 узлов ---"
 for row in $ROLES; do
   IFS=':' read -r id profile caps rights <<< "$row"
@@ -50,6 +59,10 @@ After=network-online.target
 Environment=EGRESSGATE_DATA=$HUB
 Environment=EGRESSGATE_CERTS=$HUB/certs
 Environment=SHARE_DIR=/srv/egress/office
+Environment=OFFICE_LIVE=1
+Environment=RS_INDEX=$HUB/supplier_b_index.json
+Environment=PYTHONIOENCODING=utf-8
+EnvironmentFile=-/etc/egress-office/suppliers.env
 ExecStart=/usr/bin/node $CODE/examples/office/daemon.js --role $id --hub $HUB --interval 1500
 Restart=always
 RestartSec=3
