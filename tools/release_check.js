@@ -88,9 +88,21 @@ if (tag) {
 const suites = fs.existsSync(path.join(ROOT, 'tests'))
   ? fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.js')).length
   : 0;
-const inScript = String(pkg.scripts && pkg.scripts.test || '').split('&&').length;
+// в общем прогоне кроме tests/ есть ещё сквозные прогоны (офис, SDK, проверка утечек);
+// сравнивать их с файлами tests/ нельзя, поэтому считаем наборы отдельно, а лишние
+// прогоны сверяем с известным списком
+const ALLOWED_EXTRA = new Set([
+  'node examples/office/run_office.js',
+  'node sdk/js/test_node.js',
+  'node tools/leak_check.js',
+]);
+const parts = String(pkg.scripts && pkg.scripts.test || '').split('&&').map((s) => s.trim());
+const suiteParts = parts.filter((p) => /^node tests\/[^\s]+\.js$/.test(p));
+const extraParts = parts.filter((p) => !/^node tests\/[^\s]+\.js$/.test(p) && p);
 check('число наборов в npm test совпадает с файлами tests/',
-  inScript === suites, 'в скрипте ' + inScript + ' · файлов ' + suites);
+  suiteParts.length === suites, 'в скрипте ' + suiteParts.length + ' · файлов ' + suites);
+check('в прогоне нет посторонних шагов',
+  extraParts.every((p) => ALLOWED_EXTRA.has(p)), extraParts.join(' · ') || 'только tests/');
 
 // 5. README: не упоминает чужую версию
 for (const readme of ['README.md', 'README.ru.md']) {
