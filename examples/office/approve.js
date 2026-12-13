@@ -23,8 +23,10 @@ function tool(name, args) {
 }
 
 fs.mkdirSync(HUB, { recursive: true });
-const file = path.join(HUB, 'human_ok.json');
-fs.writeFileSync(file, JSON.stringify({ by: BY, at: new Date().toISOString(), request: ID || '', note: 'подтверждён выпуск пакета' }, null, 1), 'utf8');
+const body = { by: BY, at: new Date().toISOString(), request: ID || '', note: 'подтверждён выпуск пакета' };
+// подтверждение на конкретный запрос; общий файл пишем только без --id
+const file = ID ? path.join(HUB, 'human_ok_' + ID + '.json') : path.join(HUB, 'human_ok.json');
+fs.writeFileSync(file, JSON.stringify(body, null, 1), 'utf8');
 console.log('подтверждение записано: ' + file);
 
 if (!ID) {

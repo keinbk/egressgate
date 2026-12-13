@@ -246,7 +246,10 @@ const steps = {
       const hasInv = (pkg.docs || []).some((d) => d.role === 'inventory');
       if (!hasInv) remarks.push('нет описи пакета (egress.inventory/1)');
       if (!pkg.flow) remarks.push('в пакете нет сертификата (flow)');
-      const humanOk = fs.existsSync(path.join(HUB, 'human_ok.json'));
+      // подтверждение человека — на конкретный запрос, а не «вообще»
+      const humanFile = path.join(HUB, 'human_ok_' + pkg.request_id + '.json');
+      const humanDoc = fs.existsSync(path.join(HUB, 'human_ok.json')) ? readJson(path.join(HUB, 'human_ok.json')) : null;
+      const humanOk = fs.existsSync(humanFile) || Boolean(humanDoc && String(humanDoc.request || '') === String(pkg.request_id));
       if (!humanOk) remarks.push('нет подтверждения человека на выпуск');
       if (remarks.length) {
         const out = writeFile('remarks_' + pkg.request_id + '.json', { request_id: pkg.request_id, remarks });
