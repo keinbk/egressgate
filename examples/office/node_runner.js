@@ -88,6 +88,33 @@ function writeFile(name, data) {
   fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data, null, 1), 'utf8');
   return p;
 }
+// Разбор настоящего акта делает цех на ASUS: кладём файл в ящик office-asus и ждём
+// результат в office-parse. Ждать готовы, пока цех отвечает; молчит — отказ, не выдумка.
+function workshopParse(file, timeoutMs) {
+  const name = path.basename(file);
+  const put = tool('share.js', ['put', '--to', 'office-asus', '--kind', 'act', '--file', file, '--from', ROLE, '--name', name]);
+  if (put.code !== 0) { console.log('ОТКАЗ: цех не принял акт: ' + put.out.split('\n')[0]); process.exit(2); }
+  const deadline = Date.now() + (timeoutMs || 240000);
+  while (Date.now() < deadline) {
+    const takenNow = tool('share.js', ['take', '--box', 'office-parse', '--worker', ROLE + '-parse']);
+    const line = (takenNow.out || '').split('\n').filter(Boolean).pop() || '';
+    if (line && /result-|failed-/.test(line)) {
+      let j = null;
+      try { j = JSON.parse(line); } catch (e) { j = null; }
+      if (j && j.path) {
+        let parsed = null;
+        try { parsed = readJson(path.resolve(ROOT, j.path)); } catch (e) { parsed = null; }
+        if (parsed && parsed.ok && (parsed.positions || []).length) return parsed.positions.map((p) => ({ name: p.name, qty: Number(p.qty || 1), unit: p.unit || 'шт' }));
+        console.log('ОТКАЗ: цех не разобрал акт: ' + (parsed && (parsed.why || 'позиций нет')));
+        process.exit(5);
+      }
+    }
+    sleep(2000);
+  }
+  console.log('ОТКАЗ: цех не ответил за отведённое время');
+  process.exit(5);
+}
+
 // акт ищем по номеру запроса, а не по угаданному имени файла
 function findAct(requestId) {
   if (!fs.existsSync(FILES)) return '';
@@ -284,7 +311,8 @@ const steps = {
 
     if (STEP === 'parse') {
       const actFile = path.resolve(ROOT, doc.act.file);
-      const items = parseAct(readJson(actFile).text);
+      // текстовый акт разбираем на месте; PDF/DOCX — отдаём в цех ASUS
+      const items = /\.json$/i.test(actFile) ? parseAct(readJson(actFile).text) : workshopParse(actFile);
       if (!items.length) { console.log('ОТКАЗ: акт не разобрался'); process.exit(2); }
       const req = writeFile('price_request_' + doc.request_id + '.json', { request_id: doc.request_id, items });
       reply(taken, 'buyer', req, 'price_request.json');

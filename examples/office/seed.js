@@ -13,6 +13,7 @@ function arg(name, def) { const i = process.argv.indexOf(name); return i >= 0 ? 
 const HUB = arg('--hub', process.env.EGRESSGATE_DATA || '/var/lib/egress-office');
 const ID = arg('--id', '214-Н');
 const CLIENT = arg('--client', 'УК «Пример»');
+const ACT_PATH = arg('--act', '');
 
 const env = { ...process.env, EGRESSGATE_DATA: HUB, EGRESSGATE_CERTS: path.join(HUB, 'certs'), SHARE_DIR: path.join(HUB, 'share') };
 function tool(name, args) {
@@ -35,8 +36,13 @@ const ACT = [
   '4. Шкаф уличный — 1 шт',
 ].join('\n');
 
-const actFile = write('act_' + ID + '.json', { text: ACT });
-write('Акт ' + ID + '.txt', ACT);
+let actFile = write('act_' + ID + '.json', { text: ACT });
+if (ACT_PATH) {
+  // настоящий акт: сметчик отдаст его в цех на разбор (PDF/DOCX), в запрос кладём ссылку
+  const abs = path.isAbsolute(ACT_PATH) ? ACT_PATH : path.resolve(process.cwd(), ACT_PATH);
+  if (!fs.existsSync(abs)) { console.log('ОТКАЗ: акта нет: ' + abs); process.exit(2); }
+  actFile = write('act_' + ID + path.extname(abs), fs.readFileSync(abs));
+}
 const request = write('bitrix_request.json', { request_id: ID, client: CLIENT, act: actFile, note: 'нужно КП и смета' });
 tool('share.js', ['put', '--to', 'bitrix', '--kind', 'bitrix_task', '--file', request, '--from', 'bitrix', '--name', 'bitrix_request.json']);
 

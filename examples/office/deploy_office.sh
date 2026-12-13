@@ -71,11 +71,28 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 done
+cat > /etc/systemd/system/office-asus-worker.service <<EOF
+[Unit]
+Description=EgressGate office: цех ASUS разбирает акты для офиса
+After=network-online.target
+
+[Service]
+Environment=EGRESSGATE_DATA=$HUB/worker
+Environment=SHARE_DIR=/srv/egress/office
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/node $CODE/tools/worker.js --share-only --id office-asus-1 --box office-asus --reply-to office-parse --interval 3000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
 for row in $ROLES; do
   IFS=':' read -r id profile caps rights <<< "$row"
   systemctl enable --now "office-$id" >/dev/null 2>&1 || true
 done
+systemctl enable --now office-asus-worker >/dev/null 2>&1 || true
 sleep 2
 echo "--- состояние ---"
 systemctl list-units --type=service --no-pager | grep 'office-' | sed 's/  */ /g'
