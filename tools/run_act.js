@@ -136,20 +136,22 @@ function priceFor(name) {
     const qty = Number(p.qty) || 1;
     const unit = p.unit || 'шт';
     if (pr.mat + pr.work <= 0) { consumables.push(p.name); return; }
-    // L — себестоимость материалов (наша цена = розница − 10 %), N — ФОТ работ.
-    // По СМЕТЫ_ПРАВИЛА: материалы для заказчика E = L × 1,1 (J),
-    // работы G = N × K, где K расчётный: подбирается так, чтобы ИТОГО = договор.
+    // L в смете заказчика — РОЗНИЦА поставщика (Р-230): E = L × 1,1 (J).
+    // Наша закупка (розница − 10 %) — только для внутренней сметы и маржи.
+    // N — ФОТ работ, работы G = N × K, K подбирается под наценку 1,4.
     if (pr.mat > 0) {
       const our = Number((pr.mat * (1 - discount)).toFixed(4));
       rows.push({ no: rows.length + 1, kind: 'materials', name: p.name, unit, qty,
-        list_price: pr.mat, our, price: our,
-        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: 0 });
+        list_price: pr.mat, base: pr.mat, our, price: pr.mat,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)),
+        base_sum: Number((pr.mat * qty).toFixed(2)), sum: 0 });
     }
     if (pr.work > 0) {
       const our = pr.work;
       rows.push({ no: rows.length + 1, kind: 'labor', name: p.name + ' — работы', unit, qty,
-        list_price: pr.work, our, price: our,
-        cost: our, cost_sum: Number((our * qty).toFixed(2)), sum: 0 });
+        list_price: pr.work, base: pr.work, our, price: pr.work,
+        cost: our, cost_sum: Number((our * qty).toFixed(2)),
+        base_sum: Number((pr.work * qty).toFixed(2)), sum: 0 });
     }
   });
   // расходники и транспорт из наших смет входят в себестоимость (как отдельные
@@ -157,7 +159,8 @@ function priceFor(name) {
   const extra = Number((prices && prices.consumables) || 0) + Number((prices && prices.transport) || 0);
   if (extra > 0) {
     rows.push({ no: rows.length + 1, kind: 'materials', name: 'расходники и транспорт', unit: 'компл', qty: 1,
-      list_price: extra, our: extra, price: extra, cost: extra, cost_sum: extra, sum: 0, not_in_act: true });
+      list_price: extra, base: extra, our: extra, price: extra, cost: extra, cost_sum: extra,
+      base_sum: extra, sum: 0, not_in_act: true });
   }
   // J = 1,1 к материалам; K подбираем под наценку 1,4: K = 1,4 + 0,3 × ΣL / ΣN
   // работы обязательны: смета без работ — признак, что их забыли, а не повод
@@ -167,19 +170,19 @@ function priceFor(name) {
     process.exit(3);
   }
   const J = 1.1;
-  const sumL = rows.filter((r) => r.kind === 'materials').reduce((s, r) => s + r.our * r.qty, 0);
-  const sumN = rows.filter((r) => r.kind === 'labor').reduce((s, r) => s + r.our * r.qty, 0);
+  const sumL = rows.filter((r) => r.kind === 'materials').reduce((s, r) => s + r.base * r.qty, 0);
+  const sumN = rows.filter((r) => r.kind === 'labor').reduce((s, r) => s + r.base * r.qty, 0);
   const K = sumN > 0 ? (1.4 + 0.3 * sumL / sumN) : 1.4;
   for (const r of rows) {
-    r.price = r.kind === 'materials' ? Number((r.our * J).toFixed(4)) : Number((r.our * K).toFixed(4));
+    r.price = r.kind === 'materials' ? Number((r.base * J).toFixed(4)) : Number((r.base * K).toFixed(4));
     r.sum = Number((r.price * r.qty).toFixed(2));
   }
   if (!rows.length) { console.log('в разборе нет позиций с ценой — нечего считать'); process.exit(3); }
   // округление: цена за единицу до 4 знаков, суммы до копеек; если сумма позиций
   // вышла на копейку меньше договора, добираем её самой крупной позицией —
   // иначе шлюз справедливо скажет «итог меньше договора»
-  const materialsRaw = Number(rows.filter((p) => p.kind === 'materials').reduce((s, p) => s + p.cost_sum, 0).toFixed(2));
-  const labor = Number(rows.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.cost_sum, 0).toFixed(2));
+  const materialsRaw = Number(rows.filter((p) => p.kind === 'materials').reduce((s, p) => s + p.base_sum, 0).toFixed(2));
+  const labor = Number(rows.filter((p) => p.kind === 'labor').reduce((s, p) => s + p.base_sum, 0).toFixed(2));
   const cost = Number((materialsRaw + labor).toFixed(2));
   const contract = Number((cost * 1.4).toFixed(2));
   let total = Number(rows.reduce((s, p) => s + Math.round(p.sum * 100), 0) / 100);
@@ -191,7 +194,7 @@ function priceFor(name) {
   }
   const smeta = {
     title: 'Смета по акту', doc: 'estimate', profile: 'estimator',
-    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty, cost: p.cost, cost_sum: p.cost_sum, price: p.price, sum: p.sum, ...(p.not_in_act ? { not_in_act: true } : {}) })),
+    positions: rows.map((p) => ({ no: p.no, kind: p.kind, name: p.name, unit: p.unit, qty: p.qty, cost: p.base, cost_sum: p.base_sum, price: p.price, sum: p.sum, ...(p.not_in_act ? { not_in_act: true } : {}) })),
     totals: { materials_raw: materialsRaw, labor, cost, contract, total },
   };
   if (consumables.length) {
