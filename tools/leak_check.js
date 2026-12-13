@@ -73,6 +73,13 @@ function main() {
   const staged = process.argv.includes('--staged');
   const list = files(staged);
   const hits = [];
+  // отдельный запрет на файлы с доступами: ключи поставщиков, пароли, токены
+  // живут вне репозитория (/etc/egress-office/suppliers.env) и в git не едут
+  for (const rel of list) {
+    if (/(^|\/)\.env$|(^|\/)[\w.-]+\.env$/i.test(rel)) {
+      hits.push({ file: rel, line: 1, rule: 'файл с доступами (.env)', text: rel });
+    }
+  }
   for (const rel of list) {
     const abs = path.join(ROOT, rel);
     let text;
