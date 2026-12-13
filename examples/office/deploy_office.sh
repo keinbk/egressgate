@@ -1,0 +1,71 @@
+#!/bin/bash
+# Развёртывание виртуального офиса в контейнере ASUS (110 services).
+# Запускается внутри контейнера: bash /opt/egress-office/examples/office/deploy_office.sh
+set -e
+
+CODE=/opt/egress-office
+HUB=/var/lib/egress-office
+ROLES="bitrix:parser:task_intake:files manager:estimator:manage:files,message estimator:estimator:estimate,parse_act:sign:estimates,files buyer:buyer:price_lookup:files sup-a:buyer:price_a:files sup-b:buyer:price_b:files print:parser:print:files director:estimator:sign_approve:sign:estimates,files scan:parser:scan:files mail:estimator:send_mail:message,files"
+
+export EGRESSGATE_DATA=$HUB
+export EGRESSGATE_CERTS=$HUB/certs
+export SHARE_DIR=$HUB/share
+
+mkdir -p "$HUB" "$SHARE_DIR"
+cd "$CODE"
+
+echo "--- ключи, роли, ящики ---"
+[ -f "$HUB/keys/signing.key" ] || node tools/keys.js init >/dev/null
+node tools/roles.js add owner --rights "danger:approve,sign:estimates,files,message" >/dev/null 2>&1 || true
+node tools/share.js init >/dev/null 2>&1 || true
+
+echo "--- удостоверения и работники ---"
+for row in $ROLES; do
+  IFS=':' read -r id profile caps rights <<< "$row"
+  if [ ! -f "$HUB/identities/$id.json" ]; then
+    node tools/identity.js issue "$id" --id "$id" --rights "$rights" --days 30 >/dev/null
+  fi
+  node tools/dispatch.js worker add --id "$id" --profile "$profile" --capabilities "$caps" >/dev/null 2>&1 || true
+done
+
+echo "--- маршрут смет ---"
+cat > "$HUB/routes.json" <<'EOF'
+{
+ "version": 1,
+ "routes": [
+  { "id": "smeta", "pattern": "смет|кп|офис", "stream": "tcp", "checks": ["command:node -e process.exit(0)"] }
+ ]
+}
+EOF
+
+echo "--- службы 10 узлов ---"
+for row in $ROLES; do
+  IFS=':' read -r id profile caps rights <<< "$row"
+  cat > "/etc/systemd/system/office-$id.service" <<EOF
+[Unit]
+Description=EgressGate office node: $id
+After=network-online.target
+
+[Service]
+Environment=EGRESSGATE_DATA=$HUB
+Environment=EGRESSGATE_CERTS=$HUB/certs
+Environment=SHARE_DIR=$HUB/share
+ExecStart=/usr/bin/node $CODE/examples/office/daemon.js --role $id --hub $HUB --interval 1500
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+done
+systemctl daemon-reload
+for row in $ROLES; do
+  IFS=':' read -r id profile caps rights <<< "$row"
+  systemctl enable --now "office-$id" >/dev/null 2>&1 || true
+done
+sleep 2
+echo "--- состояние ---"
+systemctl list-units --type=service --no-pager | grep 'office-' | sed 's/  */ /g'
+echo "--- готово: hub=$HUB, code=$CODE ---"
+echo "засеять: node $CODE/examples/office/seed.js --hub $HUB"
+echo "подтвердить: node $CODE/examples/office/approve.js --hub $HUB"

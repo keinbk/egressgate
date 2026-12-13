@@ -21,6 +21,8 @@ const ROLE = arg('--role');
 const STEP = arg('--step', '');
 const TASK = arg('--task', '');
 const GEN = arg('--gen', '');
+const FILE = arg('--file', '');
+const TAKEN = arg('--taken', '');
 const FILES = path.join(HUB, 'files');
 const node = new Node(ROLE);
 
@@ -47,6 +49,8 @@ function must(name, args) {
   return r.out;
 }
 function take(box) {
+  // демон уже взял файл из ящика: обрабатываем его, второй раз не трогаем
+  if (TAKEN && FILE) return { id: TAKEN, path: path.resolve(FILE), name: path.basename(FILE) };
   const t = tool('share.js', ['take', '--box', box, '--worker', ROLE]);
   if (t.code !== 0) { console.log('ящик ' + box + ' не открылся: ' + t.out.split('\n')[0]); process.exit(2); }
   const line = t.out.split('\n').filter(Boolean).pop() || '';
@@ -61,6 +65,16 @@ function take(box) {
   const args = ['done', taken.id, '--to', to, '--result', resultFile];
   if (name) args.push('--name', name);
   return must('share.js', args);
+}
+function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+// следующая задача по цепочке: диспетчер сам выберет узла по профилю и операции
+function addTask(profile, caps, text) {
+  // задачи по цепочке создаёт только демон (асинхронный режим); распорядитель их создаёт сам
+  if (process.env.OFFICE_AUTO !== '1') return '';
+  const id = 'D' + Date.now().toString(36) + Math.floor(Math.random() * 1000);
+  must('task_lease.js', ['add', '--task-id', id, '--profile', profile, '--capabilities', caps.join(','), '--text', text, '--idem', 'office-' + id]);
+  must('dispatch.js', ['dispatch', id, '--lease-ms', '600000']);
+  return id;
 }
 function closeTask() {
   if (!TASK) return;
@@ -119,8 +133,8 @@ function supplierRun(box, table, supplierName) {
       lead_time: Number(row.lead || 0),
     });
   }
-  const out = writeFile('supplier_' + supplierName + '.json', { supplier: supplierName, request_id: req.request_id, positions, missing });
-  reply(taken, 'buyer', out, 'supplier_' + supplierName + '.json');
+  const out = writeFile('supplier_result_' + supplierName + '.json', { supplier: supplierName, request_id: req.request_id, positions, missing });
+  reply(taken, 'buyer', out, 'supplier_result_' + supplierName + '.json');
   closeTask();
   console.log(supplierName + ': дал ' + positions.length + ' позиций, нет ' + missing.length);
 }
@@ -140,6 +154,7 @@ const steps = {
     const out = writeFile('work_order_' + request.request_id + '.json', request);
     reply(taken, 'manager', out, 'work_order.json');
     closeTask();
+    addTask('estimator', ['manage'], 'акт: выдать задание сметчику');
     console.log('Bitrix: принял ' + request.request_id + ' для «' + request.client + '», передал менеджеру');
   },
 
@@ -168,6 +183,7 @@ const steps = {
         const out = writeFile('remarks_' + pkg.request_id + '.json', { request_id: pkg.request_id, remarks });
         reply(taken, 'est', out, 'remarks.json');
         closeTask();
+        addTask('estimator', ['estimate'], 'исправить смету по замечаниям');
         console.log('менеджер: вернул сметчику, замечаний ' + remarks.length + ' — ' + remarks.join('; '));
         return;
       }
@@ -204,6 +220,7 @@ const steps = {
       });
       reply(taken, 'print', printOrder, 'print_order.json');
       closeTask();
+      addTask('parser', ['print'], 'распознать пакет для печати');
       console.log('менеджер: проверка пройдена (сертификат ' + certData.verdict + ', опись ok, отправка 0), пакет на печать');
       return;
     }
@@ -215,6 +232,7 @@ const steps = {
     const out = writeFile('estimate_order_' + req.request_id + '.json', order);
     reply(taken, 'est', out, 'estimate_order.json');
     closeTask();
+    addTask('estimator', ['estimate', 'parse_act'], 'разобрать акт дефектации');
     console.log('менеджер: создал задачу сметчику по ' + req.request_id + ' (акт ' + req.act.file + ')');
   },
 
@@ -230,6 +248,7 @@ const steps = {
       const req = writeFile('price_request_' + doc.request_id + '.json', { request_id: doc.request_id, items });
       reply(taken, 'buyer', req, 'price_request.json');
       closeTask();
+      addTask('buyer', ['price_lookup'], 'собрать цены у поставщиков');
       console.log('сметчик: разобрал акт, позиций ' + items.length + ', запросил цены у закупщика');
       return;
     }
@@ -271,6 +290,7 @@ const steps = {
       const out = writeFile('package_' + prices.request_id + '.json', pkg);
       reply(taken, 'manager', out, 'package.json');
       closeTask();
+      addTask('estimator', ['manage'], 'проверить смету и акт');
       console.log('сметчик: собрал смету (' + smeta.positions.length + ' поз., заказчику ' + smeta.totals.client + ' ₽), внутреннюю и КП');
       return;
     }
@@ -292,6 +312,7 @@ const steps = {
       const out = writeFile('package2_' + remarks.request_id + '.json', pkg);
       reply(taken, 'manager', out, 'package.json');
       closeTask();
+      addTask('estimator', ['manage'], 'проверить смету и отправить на печать');
       console.log('сметчик: исправил по замечаниям (' + remarks.remarks.length + '), добавил опись, отправил менеджеру');
       return;
     }
@@ -312,7 +333,9 @@ const steps = {
       reply(taken, 'sup-a', f1, 'supplier_request.json');
       const r2 = tool('share.js', ['put', '--to', 'sup-b', '--kind', 'supplier_request', '--file', f2, '--from', ROLE, '--name', 'supplier_request.json']);
       if (r2.code !== 0) { console.log('ОТКАЗ: не смог запросить Поставщик B: ' + r2.out.split('\n')[0]); process.exit(2); }
+      // ответы поставщиков собираем сами: ждём оба, потом сводим
       closeTask();
+      addTask('buyer', ['price_lookup'], 'свести цены поставщиков');
       console.log('закупщик: разослал запрос двум поставщикам, позиций ' + doc.items.length);
       return;
     }
@@ -321,14 +344,17 @@ const steps = {
       // берём ответы обоих поставщиков и сводим в одну таблицу цен
       const results = [];
       if (doc && doc.supplier) results.push(doc);
-      for (let i = 0; i < 3; i += 1) {
-        const t = tool('share.js', ['take', '--box', 'buyer', '--worker', ROLE]);
-        if (t.code !== 0) break;
-        const line = t.out.split('\n').filter(Boolean).pop() || '';
-        if (/нет файлов/.test(line)) break;
-        const m = t.out.match(/([^\s|]+\.json)\s*$/m);
-        if (!m) break;
-        results.push(readJson(path.resolve(ROOT, m[1])));
+      const deadline = Date.now() + 90000;
+      while (results.length < 2 && Date.now() < deadline) {
+        const takenNow = tool('share.js', ['take', '--box', 'buyer', '--worker', ROLE]);
+        const line = (takenNow.out || '').split('\n').filter(Boolean).pop() || '';
+        if (!line || /нет файлов/.test(line)) { sleep(1000); continue; }
+        let j = null;
+        try { j = JSON.parse(line); } catch (e) { j = null; }
+        if (!j || !j.path) { sleep(500); continue; }
+        let r = null;
+        try { r = readJson(path.resolve(ROOT, j.path)); } catch (e) { r = null; }
+        if (r && r.supplier && !results.some((x) => x.supplier === r.supplier)) results.push(r);
       }
       const byItem = {};
       const comments = [];
@@ -355,6 +381,7 @@ const steps = {
       });
       reply(taken, 'est', out, 'prices.json');
       closeTask();
+      addTask('estimator', ['estimate'], 'собрать смету и КП по акту');
       console.log('закупщик: свёл цены (' + positions.length + ' поз.), лучший по каждой: ' + out.split('\\').pop());
       return;
     }
@@ -377,6 +404,7 @@ const steps = {
     const out = writeFile('to_director_' + order.request_id + '.json', { request_id: order.request_id, order, print: rec, print_sha256: sha(rec) });
     reply(taken, 'director', out, 'to_director.json');
     closeTask();
+    addTask('estimator', ['sign_approve'], 'подписать смету и КП');
     console.log('принтер: напечатал ' + printed.length + ' документа(ов), передал директору');
   },
 
@@ -391,6 +419,7 @@ const steps = {
     const out = writeFile('to_scan_' + doc.request_id + '.json', { request_id: doc.request_id, sign, sign_sha256: sha(sign) });
     reply(taken, 'scan', out, 'to_scan.json');
     closeTask();
+    addTask('parser', ['scan'], 'сканировать подписанный пакет');
     console.log('директор: подписал пакет (факт подписи зафиксирован)');
   },
 
@@ -405,6 +434,7 @@ const steps = {
     const out = writeFile('to_mail_' + doc.request_id + '.json', { request_id: doc.request_id, scan, scan_sha256: sha(scan) });
     reply(taken, 'mail', out, 'to_mail.json');
     closeTask();
+    addTask('estimator', ['send_mail'], 'отправить смету заказчику');
     console.log('сканер: скан подписанного пакета готов');
   },
 
