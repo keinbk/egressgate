@@ -10,6 +10,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { Office } = require('./office_lib');
 
+// локальный прогон не должен зависеть от сети: живой режим — только с --live
+if (!process.argv.includes('--live')) delete process.env.OFFICE_LIVE;
 const HUB = fs.mkdtempSync(path.join(os.tmpdir(), 'office-'));
 const results = [];
 function check(name, ok, detail) {
