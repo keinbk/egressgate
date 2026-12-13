@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Один поставщик, один запрос цен — для офисных узлов sup-*.
 
-    python examples/node-python/supplier_quote.py --supplier supplier_a \\
+    python examples/node-python/supplier_quote.py --supplier sup-a \\
         --items '[{"name":"Кабель КСПВ 2х0,5","qty":200,"unit":"м"}]' --root .
 
 Логику не дублируем: берём функции из проверенных узлов supplier_a_node.py и
 supplier_b_node.py. Наружу печатаем JSON: позиции с розницей и нашей закупкой,
 чего нет — в missing с причиной (не выдумываем).
 
-Ключи Поставщик B — только из окружения (RS_LOGIN/RS_PASS или RS_AUTH_FILE).
+Ключи поставщика B — только из окружения (RS_LOGIN/RS_PASS или RS_AUTH_FILE).
+Адрес API поставщика A — из окружения SUP_A_API (в проекте только заглушка).
 """
 import argparse
 import json
@@ -33,7 +34,7 @@ def strict_ok(query, product):
     """Все значимые слова запроса есть в названии товара, числа совпали точно.
 
     Иначе одно общее слово («камера», «кабель») подставляет чужой товар:
-    на «камеру LTV-2CNT21» Поставщик A предлагал монтажную коробку для камер.
+    на «камеру LTV-2CNT21» поставщик A предлагал монтажную коробку для камер.
     """
     import supplier_a_node as t
     q = t.tokens(query)
@@ -49,7 +50,7 @@ def strict_ok(query, product):
     return True
 
 
-def do_supplier_a(items, root, api, discount):
+def do_sup_a(items, root, api, discount):
     import supplier_a_node as t
     from decimal import Decimal
 
@@ -62,15 +63,15 @@ def do_supplier_a(items, root, api, discount):
         try:
             products = t.api_search(api, name)
         except Exception as e:  # сеть, лимит, 5xx — честно говорим, не подставляем цену
-            missing.append({'name': name, 'why': 'поиск Поставщик A не ответил: ' + str(e)[:80]})
+            missing.append({'name': name, 'why': 'поиск поставщика A не ответил: ' + str(e)[:80]})
             continue
         best, score, _ = t.pick_product(products, name)
         if not best or score == 0 or not strict_ok(name, best):
-            missing.append({'name': name, 'why': 'в поиске Поставщик A нет точного совпадения — не выдумываю'})
+            missing.append({'name': name, 'why': 'в поиске поставщика A нет точного совпадения — не выдумываю'})
             continue
         rub = t.retail_price(best)
         if not rub:
-            missing.append({'name': name, 'why': 'у товара Поставщик A нет розничной цены'})
+            missing.append({'name': name, 'why': 'у товара поставщика A нет розничной цены'})
             continue
         unit, per = t.unit_price(best, rub)
         our = per * (Decimal('1') - discount)
@@ -83,7 +84,7 @@ def do_supplier_a(items, root, api, discount):
     return {'ok': True, 'supplier': 'Поставщик A', 'mode': 'live', 'positions': positions, 'missing': missing}
 
 
-def do_supplier_b(items, root, index_path, discount):
+def do_sup_b(items, root, index_path, discount):
     import supplier_b_node as r
     from decimal import Decimal
 
@@ -104,7 +105,7 @@ def do_supplier_b(items, root, index_path, discount):
         code = cand.get('code')
         price = r.prices_of(code)
         if not price:
-            missing.append({'name': name, 'why': 'Поставщик B не дал цену по коду ' + str(code)})
+            missing.append({'name': name, 'why': 'поставщик B не дал цену по коду ' + str(code)})
             continue
         retail = price.get('Retail_w_VAT')
         personal = price.get('Personal_w_VAT')
@@ -130,10 +131,10 @@ def do_supplier_b(items, root, index_path, discount):
 
 def main():
     ap = argparse.ArgumentParser(description='цены одного поставщика для офиса')
-    ap.add_argument('--supplier', required=True, choices=['supplier_a', 'supplier_b'])
+    ap.add_argument('--supplier', required=True, choices=['sup-a', 'sup-b'])
     ap.add_argument('--items', required=True, help='JSON-список позиций')
     ap.add_argument('--root', default=ROOT)
-    ap.add_argument('--api', default='https://www.example.invalid')
+    ap.add_argument('--api', default=os.environ.get('SUP_A_API', 'https://example.invalid'))
     ap.add_argument('--index', default='')
     ap.add_argument('--discount', default='')
     args = ap.parse_args()
@@ -160,11 +161,11 @@ def main():
             discount = Decimal('0.1')
 
     try:
-        if args.supplier == 'supplier_a':
-            res = do_supplier_a(items, args.root, args.api, discount)
+        if args.supplier == 'sup-a':
+            res = do_sup_a(items, args.root, args.api, discount)
         else:
-            index_path = args.index or os.environ.get('RS_INDEX') or os.path.join(args.root, 'data', 'supplier_b_index.json')
-            res = do_supplier_b(items, args.root, index_path, discount)
+            index_path = args.index or os.environ.get('RS_INDEX') or os.path.join(args.root, 'data', 'sup_b_index.json')
+            res = do_sup_b(items, args.root, index_path, discount)
     except SystemExit as e:
         return fail(int(e.code or 2), 'поставщик остановился: код ' + str(e.code))
     except Exception as e:

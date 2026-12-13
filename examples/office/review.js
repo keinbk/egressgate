@@ -2,7 +2,7 @@
 //
 //   node examples/office/review.js --hub /var/lib/egress-office --id 108ДА --show
 //   node examples/office/review.js --hub /var/lib/egress-office --id 108ДА \
-//        --item "Камера видеонаблюдения LTV-2CNT21-F28" --supplier etm --retail 15800 [--our 14000] [--qty 2] [--link url]
+//        --item "Камера видеонаблюдения LTV-2CNT21-F28" --supplier sup-f --retail 15800 [--our 14000] [--qty 2] [--link url]
 //   node examples/office/review.js --hub /var/lib/egress-office --id 108ДА --ready
 //
 // Лист и решения лежат в файлах хаба: видно, кто, что и когда подтвердил.

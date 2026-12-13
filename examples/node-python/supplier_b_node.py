@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Узел цен у «Поставщик B» (SUP_B): API поставщика по артикулу и по названию.
+# Узел цен у поставщика B: API поставщика по артикулу и по названию.
 #
 #   python supplier_b_node.py --build-index              собрать местный указатель названий
-#   python supplier_b_node.py --root . --worker rs-1 --box buyer --reply est \
-#       --task T1 --gen 1 --out result.json [--index data/supplier_b_index.json]
+#   python supplier_b_node.py --root . --worker sup-b-1 --box buyer --reply est \
+#       --task T1 --gen 1 --out result.json [--index data/sup_b_index.json]
 #
 # Особенность поставщика: поиска по названию у него нет, есть только /finditem по
 # артикулу производителя. Поэтому узел держит свой указатель из /position (название →
@@ -13,7 +13,7 @@
 # (Personal_w_VAT — цена клиента со скидками). Единица сметы считается из UOM:
 # «УП.25 м» → за метр, «УП.100 ШТ» → за штуку.
 #
-# Правила те же, что у узла Поставщик A: цену не выдумываем, рядом ссылка на товар и время.
+# Правила те же, что у узла поставщика A: цену не выдумываем, рядом ссылка на товар и время.
 import argparse
 import json
 import os
@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
-BASE = 'https://example.invalid/rs'
+BASE = os.environ.get('SUP_B_API', 'https://example.invalid/rs')
 # Креды берём только из окружения: RS_LOGIN / RS_PASS или файл по пути RS_AUTH_FILE.
 # Путь к файлу задаёт владелец на своей машине — в публичный проект он не попадает.
 STOCK = 96
@@ -208,23 +208,23 @@ def find_by_article(article):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='узел цен «Поставщик B» (SUP_B)')
+    ap = argparse.ArgumentParser(description='узел цен поставщика B (по артикулу и названию)')
     ap.add_argument('--build-index', action='store_true', help='собрать указатель названий')
     ap.add_argument('--root', default='.', help='корень проекта (tools/, sdk/)')
-    ap.add_argument('--worker', default='rs-1')
+    ap.add_argument('--worker', default='sup-b-1')
     ap.add_argument('--box', default='buyer')
     ap.add_argument('--reply', default='est')
     ap.add_argument('--task', default='')
     ap.add_argument('--gen', default='')
     ap.add_argument('--out', default='result.json')
-    ap.add_argument('--index', default='', help='путь к указателю (по умолчанию data/supplier_b_index.json)')
+    ap.add_argument('--index', default='', help='путь к указателю (по умолчанию data/sup_b_index.json)')
     ap.add_argument('--discount', default='', help='скидка для формулы, если у поставщика нет нашей цены')
     ap.add_argument('--node', default='node', help='путь к node')
     args = ap.parse_args()
 
     # указатель поставщика лежит с проектом, а не в каталоге хаба: хаб — про задачи
     data_dir = os.path.join(args.root, 'data')
-    index_path = args.index or os.environ.get('RS_INDEX') or os.path.join(data_dir, 'supplier_b_index.json')
+    index_path = args.index or os.environ.get('RS_INDEX') or os.path.join(data_dir, 'sup_b_index.json')
 
     if args.build_index:
         build_index(index_path)
@@ -273,7 +273,7 @@ def main():
 
     result = Result(node.id, 'price_lookup', task=args.task, gen=work['gen'])
     result.attach_input(request_path)
-    result.set('prices', {'source': 'Поставщик B (SUP_B)', 'api': BASE, 'stock': STOCK,
+    result.set('prices', {'source': 'Поставщик B', 'api': BASE, 'stock': STOCK,
                           'date': fetched_at,
                           'our_rule': 'наша = Personal_w_VAT (цена клиента), если есть; иначе розница − скидка'})
 
@@ -341,8 +341,8 @@ def main():
             'sum_our': money(our_unit * qty),
             'stock': str(rest.get('Residue') or ''),
             'arrival': str((rest.get('partnerQuantityInfo') or {}).get('estimatedArrivalDate') or ''),
-            'link': 'https://www.example.invalid/search/?q=' + urllib.parse.quote(str(vendor or code or '')),
-            'source': 'Поставщик B (SUP_B)',
+            'link': 'https://example.invalid/search?q=' + urllib.parse.quote(str(vendor or code or '')),
+            'source': 'Поставщик B',
             'fetched_at': fetched_at,
         })
         print('  %s → %s · розница %.2f ₽/%s · наша %.2f (%s)' % (
@@ -360,11 +360,11 @@ def main():
     rec_path = None
     if args.task and work['gen']:
         rec = node.receipt('price_lookup', request_path, out_path, lease=args.task, gen=work['gen'])
-        rec_path = os.path.join(os.path.dirname(os.path.abspath(args.out)), 'receipt-rs-' + base + '.json')
+        rec_path = os.path.join(os.path.dirname(os.path.abspath(args.out)), 'receipt-sup-b-' + base + '.json')
         with open(rec_path, 'w', encoding='utf-8') as f:
             json.dump(rec, f, ensure_ascii=False, indent=1)
 
-    box.done(taken['id'], to=args.reply, name='result-rs-' + base + '.json', result=out_path)
+    box.done(taken['id'], to=args.reply, name='result-sup-b-' + base + '.json', result=out_path)
     print('результат в ящик ' + args.reply + ': да · позиций %d, без цены %d' % (len(positions), len(missing)))
     if rec_path:
         print('квитанция: ' + os.path.basename(rec_path) + ' · подписана: ' + str(rec.get('signed_by')))

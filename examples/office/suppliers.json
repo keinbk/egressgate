@@ -1,70 +1,70 @@
 {
-  "note": "Наши поставщики по Р-112: сначала с API, потом по списку. Где нет API — нужен глаз человека: строка «hint» подсказывает, что смотреть.",
-  "order": ["supplier_a", "supplier_b", "supplier_c", "supplier_d", "luis", "etm", "supplier_g", "hims", "supplier_i", "tpm"],
+  "note": "Наши поставщики по Р-112: сначала с API, потом по списку. Где нет API — нужен глаз человека: строка «hint» подсказывает, что смотреть. Имена поставщиков обезличены: Поставщик A … Поставщик J.",
+  "order": ["sup-a", "sup-b", "sup-c", "sup-d", "sup-e", "sup-f", "sup-g", "sup-h", "sup-i", "sup-j"],
   "suppliers": {
-    "supplier_a": {
-      "name": "ТД Поставщик A",
-      "adapter": "supplier_a",
-      "url": "https://www.example.invalid",
-      "search": "https://www.example.invalid/search/?q={q}",
+    "sup-a": {
+      "name": "Поставщик A",
+      "adapter": "sup-a",
+      "url": "https://example.invalid",
+      "search": "https://example.invalid/search?q={q}",
       "api": "POST /api/pages/resolve/",
       "hint": "цена и наличие через API; пересчёт кратности (км → м, упаковка → шт)"
     },
-    "supplier_b": {
-      "name": "Поставщик B (SUP_B)",
-      "adapter": "supplier_b",
-      "url": "https://example.invalid/rs",
-      "search": "https://www.supplier_b.ru/search/?q={q}",
+    "sup-b": {
+      "name": "Поставщик B",
+      "adapter": "sup-b",
+      "url": "https://example.invalid",
+      "search": "https://example.invalid/search?q={q}",
       "api": "POST /finditem по артикулу, GET /price/<код>",
       "hint": "поиска по названию нет: нужен артикул; Personal_w_VAT — наша закупка"
     },
-    "supplier_c": {
+    "sup-c": {
       "name": "Поставщик C",
-      "url": "https://www.example.invalid",
-      "search": "https://www.example.invalid/search/?q={q}",
-      "hint": "цена в карточке; снять tools/price.js, смотреть единицу (уп. / м / шт)"
+      "url": "https://example.invalid",
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "supplier_d": {
+    "sup-d": {
       "name": "Поставщик D",
       "url": "https://example.invalid",
-      "search": "https://example.invalid/search/?q={q}",
-      "hint": "JSON-LD offers.price; проверить, за метр или за бухту"
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "luis": {
+    "sup-e": {
       "name": "Поставщик E",
-      "url": "https://www.example.invalid",
-      "search": "https://www.example.invalid/search/?q={q}",
-      "hint": "microdata; смотреть кратность упаковки"
+      "url": "https://example.invalid",
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "etm": {
+    "sup-f": {
       "name": "Поставщик F",
-      "url": "https://www.example.invalid",
-      "search": "https://www.example.invalid/search/?q={q}",
-      "hint": "цена после выбора города; снимать с карточки, не с поиска"
-    },
-    "supplier_g": {
-      "name": "Фирма Поставщик G",
       "url": "https://example.invalid",
-      "search": "https://example.invalid/search/?q={q}",
-      "hint": "цена «после регистрации», в коде карточки"
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "hims": {
-      "name": "Пластики (example.invalid)",
+    "sup-g": {
+      "name": "Поставщик G",
       "url": "https://example.invalid",
-      "search": "https://example.invalid/search/?q={q}",
-      "hint": "прайс таблицей в HTML; смотреть срок поставки"
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "supplier_i": {
+    "sup-h": {
+      "name": "Поставщик H",
+      "url": "https://example.invalid",
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
+    },
+    "sup-i": {
       "name": "Поставщик I",
       "url": "https://example.invalid",
-      "search": "https://example.invalid/search/?q={q}",
-      "hint": "арматура и крепёж; цена за штуку"
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     },
-    "tpm": {
+    "sup-j": {
       "name": "Поставщик J",
       "url": "https://example.invalid",
-      "search": "https://example.invalid/search/?q={q}",
-      "hint": "арматура; уточнить наличие по телефону"
+      "search": "https://example.invalid/search?q={q}",
+      "hint": "цена в карточке товара, проверить единицу"
     }
   }
 }

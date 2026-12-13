@@ -201,12 +201,12 @@ function parseAct(text) {
 // ── поставщики ─────────────────────────────────────────────────────────────
 function supplierRun(box, table, supplierName, apiName) {
   const taken = take(box);
-  if (!taken) { console.log('поставщику ' + supplierName + ' нечего взять'); process.exit(2); }
+  if (!taken) { console.log(supplierName + ': нечего взять'); process.exit(2); }
   const req = readJson(taken.path);
 
   // живой режим: спрашиваем настоящий API через наш проверенный узел
   if (process.env.OFFICE_LIVE === '1' && apiName) {
-    const idx = process.env.RS_INDEX || path.join(HUB, 'supplier_b_index.json');
+    const idx = process.env.RS_INDEX || path.join(HUB, 'sup_b_index.json');
     const live = suppliers.quote(apiName, req.items || [], fs.existsSync(idx) ? { index: idx } : {});
     if (live.ok) {
       const positions = (live.positions || []).map((p) => ({
@@ -231,7 +231,7 @@ function supplierRun(box, table, supplierName, apiName) {
   const missing = [];
   for (const it of req.items || []) {
     const row = table[key(it.name)];
-    if (!row) { missing.push({ name: it.name, why: 'нет у поставщика ' + supplierName }); continue; }
+    if (!row) { missing.push({ name: it.name, why: 'нет в прайсе поставщика' }); continue; }
     positions.push({
       name: it.name, qty: Number(it.qty || 1), unit: it.unit || 'шт',
       retail: money(row.retail), our: money(row.personal != null ? row.personal : row.retail * 0.9),
@@ -466,11 +466,11 @@ const steps = {
 
     if (STEP === 'request') {
       const req = { request_id: doc.request_id, items: doc.items };
-      const f1 = writeFile('to_supplier_a.json', req);
-      const f2 = writeFile('to_supplier_b.json', req);
+      const f1 = writeFile('to_sup_a.json', req);
+      const f2 = writeFile('to_sup_b.json', req);
       reply(taken, 'sup-a', f1, 'supplier_request.json');
       const r2 = tool('share.js', ['put', '--to', 'sup-b', '--kind', 'supplier_request', '--file', f2, '--from', ROLE, '--name', 'supplier_request.json']);
-      if (r2.code !== 0) { console.log('ОТКАЗ: не смог запросить Поставщик B: ' + r2.out.split('\n')[0]); process.exit(2); }
+      if (r2.code !== 0) { console.log('ОТКАЗ: не смог запросить поставщика B: ' + r2.out.split('\n')[0]); process.exit(2); }
       // ответы поставщиков собираем сами: ждём оба, потом сводим
       closeTask();
       addTask('buyer', ['price_lookup'], 'свести цены поставщиков');
@@ -602,8 +602,8 @@ const steps = {
     process.exit(2);
   },
 
-  'sup-a'() { supplierRun('sup-a', SUP_A, 'Поставщик A', 'supplier_a'); },
-  'sup-b'() { supplierRun('sup-b', SUP_B, 'Поставщик B', 'supplier_b'); },
+  'sup-a'() { supplierRun('sup-a', SUP_A, 'Поставщик A', 'sup-a'); },
+  'sup-b'() { supplierRun('sup-b', SUP_B, 'Поставщик B', 'sup-b'); },
 
   print() {
     const taken = take('print');

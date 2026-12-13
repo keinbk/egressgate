@@ -40,9 +40,10 @@ EOF
 
 mkdir -p /etc/egress-office
 if [ ! -f /etc/egress-office/suppliers.env ]; then
-  # ключи поставщиков кладёт владелец: RS_LOGIN / RS_PASS, файл не в git
+  # ключи поставщика B кладёт владелец: RS_LOGIN / RS_PASS, файл не в git
   cat > /etc/egress-office/suppliers.env <<'EOF'
-# ключи Поставщик B для узла sup-b (заполняет владелец)
+# ключи поставщика B для узла sup-b (заполняет владелец): RS_LOGIN / RS_PASS
+# адреса API поставщиков (заполняет владелец): SUP_A_API / SUP_B_API
 EOF
   chmod 600 /etc/egress-office/suppliers.env
 fi
@@ -60,7 +61,7 @@ Environment=EGRESSGATE_DATA=$HUB
 Environment=EGRESSGATE_CERTS=$HUB/certs
 Environment=SHARE_DIR=/srv/egress/office
 Environment=OFFICE_LIVE=1
-Environment=RS_INDEX=$HUB/supplier_b_index.json
+Environment=RS_INDEX=$HUB/sup_b_index.json
 Environment=PYTHONIOENCODING=utf-8
 EnvironmentFile=-/etc/egress-office/suppliers.env
 ExecStart=/usr/bin/node $CODE/examples/office/daemon.js --role $id --hub $HUB --interval 1500
