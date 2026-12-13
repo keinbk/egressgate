@@ -29,6 +29,26 @@ def fail(code, reason):
     return code
 
 
+def strict_ok(query, product):
+    """Все значимые слова запроса есть в названии товара, числа совпали точно.
+
+    Иначе одно общее слово («камера», «кабель») подставляет чужой товар:
+    на «камеру LTV-2CNT21» Поставщик A предлагал монтажную коробку для камер.
+    """
+    import supplier_a_node as t
+    q = t.tokens(query)
+    p = t.tokens(product.get('name') or '')
+    if not q or not p:
+        return False
+    for w in q:
+        if any(ch.isdigit() for ch in w):
+            if w not in p:
+                return False
+        elif not any((x == w) or (len(x) >= 4 and w[:4] == x[:4]) for x in p):
+            return False
+    return True
+
+
 def do_supplier_a(items, root, api, discount):
     import supplier_a_node as t
     from decimal import Decimal
@@ -45,8 +65,8 @@ def do_supplier_a(items, root, api, discount):
             missing.append({'name': name, 'why': 'поиск Поставщик A не ответил: ' + str(e)[:80]})
             continue
         best, score, _ = t.pick_product(products, name)
-        if not best or score == 0:
-            missing.append({'name': name, 'why': 'в поиске Поставщик A нет совпадения — не выдумываю'})
+        if not best or score == 0 or not strict_ok(name, best):
+            missing.append({'name': name, 'why': 'в поиске Поставщик A нет точного совпадения — не выдумываю'})
             continue
         rub = t.retail_price(best)
         if not rub:

@@ -340,6 +340,11 @@ const steps = {
         kp.positions.push({ name: p.name, unit: p.unit, qty: p.qty, client, sum: money(client * p.qty), lead_time: p.lead_time || 0 });
         kp.totals.client = money(kp.totals.client + client * p.qty);
       }
+      if (!smeta.positions.length) {
+        // цены не нашлись ни у одного поставщика: пустой документ заказчику не собираем
+        console.log('ОТКАЗ: ни одна позиция не нашлась — смету не собираю');
+        process.exit(5);
+      }
       internal.totals.discount = money(internal.totals.retail - internal.totals.our);
       const smetaFile = writeFile('smeta_' + prices.request_id + '.json', smeta);
       const sig = tool('sign.js', ['sign', smetaFile, '--as', ROLE]);

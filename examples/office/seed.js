@@ -38,7 +38,9 @@ const ACT = [
   '4. Шкаф уличный — 1 шт',
 ].join('\n');
 
-let actFile = write('act_' + ID + '.json', { text: ACT });
+// настоящий акт важнее заглушки: текст пишем только когда своего акта нет
+let actFile = null;
+if (!ACT_PATH) actFile = write('act_' + ID + '.json', { text: ACT });
 if (ACT_PATH) {
   // настоящий акт: сметчик отдаст его в цех на разбор (PDF/DOCX), в запрос кладём ссылку
   const abs = path.isAbsolute(ACT_PATH) ? ACT_PATH : path.resolve(process.cwd(), ACT_PATH);
