@@ -422,7 +422,8 @@ const steps = {
           const custom = CUSTOM[key(m.name)];
           if (custom) {
             byItem[key(m.name)] = { name: m.name, qty: 1, unit: 'шт', retail: money(custom.retail), our: money(custom.retail * 0.9), our_source: 'формула: розница − 10 %', supplier: 'заказ', lead_time: custom.lead || 0 };
-            comments.push(m.name + ': ' + custom.note);
+            const line = m.name + ': ' + custom.note;
+            if (!comments.includes(line)) comments.push(line);
           }
         }
       }
