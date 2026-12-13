@@ -9,7 +9,7 @@ ROLES="bitrix:parser:task_intake:files manager:estimator:manage:files,message es
 
 export EGRESSGATE_DATA=$HUB
 export EGRESSGATE_CERTS=$HUB/certs
-export SHARE_DIR=$HUB/share
+export SHARE_DIR=/srv/egress/office
 
 mkdir -p "$HUB" "$SHARE_DIR"
 cd "$CODE"
@@ -49,7 +49,7 @@ After=network-online.target
 [Service]
 Environment=EGRESSGATE_DATA=$HUB
 Environment=EGRESSGATE_CERTS=$HUB/certs
-Environment=SHARE_DIR=$HUB/share
+Environment=SHARE_DIR=/srv/egress/office
 ExecStart=/usr/bin/node $CODE/examples/office/daemon.js --role $id --hub $HUB --interval 1500
 Restart=always
 RestartSec=3
