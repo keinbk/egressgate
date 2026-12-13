@@ -34,8 +34,8 @@ const NODES = [
   { id: 'manager', name: 'Главный менеджер', profile: 'estimator', caps: ['manage'], rights: 'files,message' },
   { id: 'estimator', name: 'Сметчик', profile: 'estimator', caps: ['estimate', 'parse_act'], rights: 'sign:estimates,files' },
   { id: 'buyer', name: 'Закупщик', profile: 'buyer', caps: ['price_lookup'], rights: 'files' },
-  { id: 'sup-a', name: 'Поставщик ТД Поставщик A', profile: 'buyer', caps: ['price_a'], rights: 'files' },
-  { id: 'sup-b', name: 'Поставщик Поставщик B', profile: 'buyer', caps: ['price_b'], rights: 'files' },
+  { id: 'sup-a', name: 'Поставщик A', profile: 'buyer', caps: ['price_a'], rights: 'files' },
+  { id: 'sup-b', name: 'Поставщик B', profile: 'buyer', caps: ['price_b'], rights: 'files' },
   { id: 'print', name: 'Принтер', profile: 'parser', caps: ['print'], rights: 'files' },
   { id: 'director', name: 'Директор', profile: 'estimator', caps: ['sign_approve'], rights: 'sign:estimates,files' },
   { id: 'scan', name: 'Сканер', profile: 'parser', caps: ['scan'], rights: 'files' },
@@ -89,9 +89,9 @@ office.node('estimator', 'parse', t);
 t = office.task('buyer', 'buyer', ['price_lookup'], 'собрать цены у поставщиков');
 office.node('buyer', 'request', t);
 
-t = office.task('sup-a', 'buyer', ['price_a'], 'цены поставщика Поставщик A');
+t = office.task('sup-a', 'buyer', ['price_a'], 'цены поставщика A');
 office.node('sup-a', '', t);
-t = office.task('sup-b', 'buyer', ['price_b'], 'цены поставщика Поставщик B');
+t = office.task('sup-b', 'buyer', ['price_b'], 'цены поставщика B');
 office.node('sup-b', '', t);
 
 t = office.task('buyer', 'buyer', ['price_lookup'], 'свести цены поставщиков');

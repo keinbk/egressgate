@@ -160,7 +160,7 @@ exactly-once    нет: idem и подтверждения; необратимо
 ```
 sdk/python/egressgate_node.py   Node, Box, Gate, Result, Refused — обёртка над CLI
 sdk/js/egressgate_node.js       то же на Node 18+, без зависимостей
-examples/node-python/           живые узлы: прайс, Поставщик A, Поставщик B
+examples/node-python/           живые узлы: прайс, поставщик A, поставщик B
 ```
 
 SDK тонкий намеренно: он не прячет протокол, а делает его одинаковым. Ошибки

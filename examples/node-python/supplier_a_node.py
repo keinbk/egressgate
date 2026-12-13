@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-# Узел цен у ТД Поставщик A: настоящий поставщик через их API.
+# Узел цен у поставщика A: настоящий поставщик через их API.
 #
-#   python supplier_a_node.py --root . --worker supplier_a-1 --box buyer --reply est \
-#       --task T1 --gen 1 --out result.json [--api https://www.example.invalid]
+#   python supplier_a_node.py --root . --worker sup-a-1 --box buyer --reply est \
+#       --task T1 --gen 1 --out result.json [--api https://example.invalid]
 #
 # Что делает:
 #   1. забирает запрос из ящика (Box.take) и сверяет sha256;
-#   2. по каждой позиции спрашивает поиск Поставщик A (POST /api/pages/resolve/);
+#   2. по каждой позиции спрашивает поиск поставщика A (POST /api/pages/resolve/);
 #   3. берёт РОЗНИЧНУЮ цену и пересчитывает к единице сметы (км → метр, упаковка → штука);
 #   4. наша цена = розница − скидка (по умолчанию 10 %, как в экономике смет);
 #   5. кладёт результат в ящик, оставляет подписанную квитанцию, аренду не закрывает.
@@ -35,7 +35,7 @@ def now_iso():
 
 
 def api_search(base, query, timeout=25):
-    """Поиск Поставщик A. Возвращает список товаров или бросает исключение."""
+    """Поиск у поставщика A. Возвращает список товаров или бросает исключение."""
     body = json.dumps({'url': '/search/?q=' + query}).encode('utf-8')
     req = urllib.request.Request(
         base.rstrip('/') + '/api/pages/resolve/',
@@ -134,7 +134,7 @@ def pick_product(products, query):
 
 
 def parse_args():
-    ap = argparse.ArgumentParser(description='узел цен ТД Поставщик A через API поставщика')
+    ap = argparse.ArgumentParser(description='узел цен поставщика A через API поставщика')
     ap.add_argument('--root', required=True, help='корень проекта (tools/, sdk/)')
     ap.add_argument('--worker', required=True, help='id узла')
     ap.add_argument('--box', default='buyer', help='ящик с запросом')
@@ -142,7 +142,7 @@ def parse_args():
     ap.add_argument('--task', default='', help='id задачи в аренде')
     ap.add_argument('--gen', default='', help='поколение аренды')
     ap.add_argument('--out', required=True, help='куда записать результат')
-    ap.add_argument('--api', default='https://www.example.invalid', help='адрес API (для проверки — свой)')
+    ap.add_argument('--api', default=os.environ.get('SUP_A_API', 'https://example.invalid'), help='адрес API (для проверки — свой)')
     ap.add_argument('--discount', default='', help='скидка, если нет прайса (по умолчанию 0.1)')
     ap.add_argument('--node', default='node', help='путь к node')
     return ap.parse_args()
@@ -200,7 +200,7 @@ def main():
 
     result = Result(node.id, 'price_lookup', task=args.task, gen=work['gen'])
     result.attach_input(request_path)
-    result.set('prices', {'source': 'ТД Поставщик A', 'api': args.api.rstrip('/') + '/api/pages/resolve/',
+    result.set('prices', {'source': 'Поставщик A', 'api': args.api.rstrip('/') + '/api/pages/resolve/',
                           'date': fetched_at, 'discount': float(discount),
                           'our_rule': 'наша = цена клиента поставщика, если есть; иначе розница − скидка'})
 
@@ -210,13 +210,13 @@ def main():
         try:
             products = api_search(args.api, name)
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError) as e:
-            result.miss(name, 'Поставщик A не ответил: ' + type(e).__name__, float(qty))
+            result.miss(name, 'поставщик A не ответил: ' + type(e).__name__, float(qty))
             continue
         picked, score, products = pick_product(products, name)
         if not picked:
             # есть товары с ценой, но ни один не похож на запрос — не подставляем чужую цену
             first = (products[0] or {}).get('name') if products else ''
-            why = ('найдено не то: ' + str(first)[:60] + ' — не выдумываю') if first else 'у Поставщик A нет розничной цены — не выдумываю'
+            why = ('найдено не то: ' + str(first)[:60] + ' — не выдумываю') if first else 'у поставщика A нет розничной цены — не выдумываю'
             result.miss(name, why, float(qty))
             print('  ' + name + ' → ' + why)
             continue
@@ -239,11 +239,11 @@ def main():
             'sum_our': money(our * qty),
             'stock': availability(product),
             'article': str(product.get('article') or ''),
-            'link': 'https://www.example.invalid' + str(product.get('url') or ''),
+            'link': args.api.rstrip('/') + str(product.get('url') or ''),
             'pack': {'price': float(rub), 'measure': (product.get('measureAndRatio') or {}).get('measure') or '',
                      'ratio': (product.get('measureAndRatio') or {}).get('ratio') or 1},
-            'source': 'ТД Поставщик A',
-            'our_source': 'формула: розница − скидка (у Поставщик A нет цены клиента)',
+            'source': 'Поставщик A',
+            'our_source': 'формула: розница − скидка (у поставщика A нет цены клиента)',
             'fetched_at': fetched_at,
         })
         print('  ' + name + ' → ' + str(product.get('name'))[:60] + ' · ' + format(money(unit_rub), '.2f') + ' ₽/' + per)
