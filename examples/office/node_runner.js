@@ -11,6 +11,7 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const { Node } = require(path.join(ROOT, 'sdk', 'js', 'egressgate_node'));
+const suppliers = require(path.join(__dirname, 'suppliers.js'));
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -131,10 +132,34 @@ function parseAct(text) {
 }
 
 // ── поставщики ─────────────────────────────────────────────────────────────
-function supplierRun(box, table, supplierName) {
+function supplierRun(box, table, supplierName, apiName) {
   const taken = take(box);
   if (!taken) { console.log('поставщику ' + supplierName + ' нечего взять'); process.exit(2); }
   const req = readJson(taken.path);
+
+  // живой режим: спрашиваем настоящий API через наш проверенный узел
+  if (process.env.OFFICE_LIVE === '1' && apiName) {
+    const idx = process.env.RS_INDEX || path.join(HUB, 'supplier_b_index.json');
+    const live = suppliers.quote(apiName, req.items || [], fs.existsSync(idx) ? { index: idx } : {});
+    if (live.ok) {
+      const positions = (live.positions || []).map((p) => ({
+        name: p.name, qty: Number(p.qty || 1), unit: p.unit || 'шт',
+        retail: Number(p.retail), our: Number(p.our), our_source: p.our_source || '',
+        lead_time: Number(p.lead_time || 0), product: p.product || '', link: p.link || '',
+      }));
+      const missing = (live.missing || []).map((m) => ({ name: m.name, why: m.why }));
+      const out = writeFile('supplier_result_' + supplierName + '.json', {
+        supplier: supplierName, request_id: req.request_id, mode: live.mode,
+        positions, missing,
+      });
+      reply(taken, 'buyer', out, 'supplier_result_' + supplierName + '.json');
+      closeTask();
+      console.log(supplierName + ': живой API, дал ' + positions.length + ' позиций, нет ' + missing.length);
+      return;
+    }
+    console.log(supplierName + ': живой API не ответил (' + live.why + '), беру местный прайс');
+  }
+
   const positions = [];
   const missing = [];
   for (const it of req.items || []) {
@@ -416,8 +441,8 @@ const steps = {
     process.exit(2);
   },
 
-  'sup-a'() { supplierRun('sup-a', SUP_A, 'Поставщик A'); },
-  'sup-b'() { supplierRun('sup-b', SUP_B, 'Поставщик B'); },
+  'sup-a'() { supplierRun('sup-a', SUP_A, 'Поставщик A', 'supplier_a'); },
+  'sup-b'() { supplierRun('sup-b', SUP_B, 'Поставщик B', 'supplier_b'); },
 
   print() {
     const taken = take('print');
