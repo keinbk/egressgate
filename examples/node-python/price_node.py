@@ -140,6 +140,7 @@ def main():
             'sum_our': money(our * qty),
             'source': note,
             'date': date,
+            'our_source': 'формула: розница − скидка прайса',
         })
 
     result.set('positions', positions)

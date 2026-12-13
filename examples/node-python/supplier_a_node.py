@@ -201,7 +201,8 @@ def main():
     result = Result(node.id, 'price_lookup', task=args.task, gen=work['gen'])
     result.attach_input(request_path)
     result.set('prices', {'source': 'ТД Поставщик A', 'api': args.api.rstrip('/') + '/api/pages/resolve/',
-                          'date': fetched_at, 'discount': float(discount)})
+                          'date': fetched_at, 'discount': float(discount),
+                          'our_rule': 'наша = цена клиента поставщика, если есть; иначе розница − скидка'})
 
     for item in items:
         name = str(item.get('name') or '')
@@ -241,6 +242,7 @@ def main():
             'pack': {'price': float(rub), 'measure': (product.get('measureAndRatio') or {}).get('measure') or '',
                      'ratio': (product.get('measureAndRatio') or {}).get('ratio') or 1},
             'source': 'ТД Поставщик A',
+            'our_source': 'формула: розница − скидка (у Поставщик A нет цены клиента)',
             'fetched_at': fetched_at,
         })
         print('  ' + name + ' → ' + str(product.get('name'))[:60] + ' · ' + format(money(unit_rub), '.2f') + ' ₽/' + per)

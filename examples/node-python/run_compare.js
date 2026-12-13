@@ -108,6 +108,9 @@ const missingR = (rs.data.missing || []).map((m) => m.name);
 check('у каждого поставщика отказы объяснены', (supplier_a.data.missing || []).concat(rs.data.missing || []).every((m) => m.why), 'Поставщик A: ' + (missingT.join(',') || '—') + ' · поставщик B: ' + (missingR.join(',') || '—'));
 check('поставщик B без артикула цену не подставляет', (rs.data.missing || []).some((m) => /датчик/i.test(m.name) && /артикул/.test(m.why)), (rs.data.missing || []).map((m) => m.name + ': ' + m.why.slice(0, 40)).join('; '));
 check('у Руссвета есть реальная закупочная цена (Personal)', (rs.data.positions || []).some((p) => /Personal/.test(p.our_source)), (rs.data.positions || []).map((p) => p.name + ': ' + p.our_source).join('; '));
+// правило владельца: есть цена клиента — берём её, формула только запасной вариант
+const personalRows = (rs.data.positions || []).filter((p) => /Personal/.test(p.our_source) && Number(p.pack_personal) > 0);
+check('наша цена = цена клиента поставщика (не формула)', personalRows.length > 0 && personalRows.every((p) => Math.abs(p.our * p.pack_qty - Number(p.pack_personal)) <= 0.1), personalRows.map((p) => p.name + ': ' + p.our + ' × ' + p.pack_qty + ' ≈ ' + p.pack_personal).join('; '));
 
 // ── сравнение по общим позициям ────────────────────────────────────────────
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();

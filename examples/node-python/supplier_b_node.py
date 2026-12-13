@@ -272,7 +272,8 @@ def main():
     result = Result(node.id, 'price_lookup', task=args.task, gen=work['gen'])
     result.attach_input(request_path)
     result.set('prices', {'source': 'Поставщик B (SUP_B)', 'api': BASE, 'stock': STOCK,
-                          'date': fetched_at, 'our_source': 'Personal_w_VAT (наша закупка), иначе розница − скидка'})
+                          'date': fetched_at,
+                          'our_rule': 'наша = Personal_w_VAT (цена клиента), если есть; иначе розница − скидка'})
 
     for item in items:
         name = str(item.get('name') or '')
@@ -329,6 +330,7 @@ def main():
             'pack_uom': str(uom or ''),
             'pack_qty': float(per_pack),
             'pack_retail': money(Decimal(str(retail))),
+            'pack_personal': money(Decimal(str(personal))) if personal else None,
             'retail': money(retail_unit),
             'our': money(our_unit),
             'our_source': our_source,
