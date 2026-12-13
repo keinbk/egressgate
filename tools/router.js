@@ -13,11 +13,17 @@
 //   • при равной длине — по возрастанию id, чтобы два запуска дали один ответ;
 //   • если маршрут не найден — stream из классификатора, skill пустой, matched: false.
 //
+// `decide()` остаётся чистой функцией: только чтение таблицы и выбор. Побочный эффект —
+// запись пробела в журнал (tools/route_gaps.js) — делает командная строка router.js и
+// route.js: там, где задача действительно пришла и не нашла маршрут. Иначе любой тест,
+// вызвавший decide(), писал бы в рабочий журнал.
+//
 // Источник маршрутов — data/routes.json. Legacy-таблица в firewall.js больше не используется:
 // она переехала сюда как встроенные значения по умолчанию, если файла нет.
 
 const fs = require('fs');
 const path = require('path');
+const route_gaps = require('./route_gaps');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -334,6 +340,14 @@ function printHuman(d) {
 
 module.exports = { decide, classify, loadRoutes, validate, explain, PROBES, printValidate, printExplain, VERSION };
 
+// пробел маршрута: задача пришла, маршрута нет. Решение об отказе не меняется —
+// журнал только не даёт теме потеряться. ICMP — служебная реплика, не задача.
+function noteGap(d, task, quiet) {
+  if (!d || d.matched || d.cls === 'icmp') return;
+  const g = route_gaps.record(task, 'router.js');
+  if (g && !quiet) console.log('пробел маршрута: ' + g.id + (g.reopened ? ' · открыт заново' : '') + ' · открытых: ' + g.open);
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   const json = args.includes('--json');
@@ -360,7 +374,10 @@ if (require.main === module) {
   if (args.includes('--json')) {
     const task = args.filter((a) => a !== '--json').join(' ').trim();
     if (!task) { console.log(JSON.stringify({ error: 'нужен текст задачи' })); process.exit(2); }
-    console.log(JSON.stringify({ task, ...decide(task) }, null, 1));
+    const d = decide(task);
+    // stdout — только JSON: пробел записывается молча, иначе ответ не разобрать
+    console.log(JSON.stringify({ task, ...d }, null, 1));
+    noteGap(d, task, true);
     process.exit(0);
   }
   if (args[0] === 'list') {
@@ -376,5 +393,6 @@ if (require.main === module) {
   const d = decide(task);
   d.task = task;
   printHuman(d);
+  noteGap(d, task);
   process.exit(0);
 }

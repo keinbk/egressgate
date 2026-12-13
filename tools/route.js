@@ -10,10 +10,15 @@
 //
 // Один источник маршрутов: data/routes.json. Если файла нет — встроенные значения
 // из router.js (BUILTIN). Своей копии логики здесь нет, чтобы не было двух ответов.
+//
+// Маршрут не нашёлся — задача всё равно идёт «как обычно», но теперь этот факт
+// записывается в журнал пробелов (tools/route_gaps.js → data/route_gaps.jsonl):
+// тема без маршрута видна, а не теряется между разговорами.
 
 const fs = require('fs');
 const path = require('path');
 const router = require('./router');
+const gaps = require('./route_gaps');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить — так же, как в router.js: тесты работают
@@ -52,6 +57,12 @@ function cmdRoute() {
     console.log('');
     console.log('веду как обычно, без обязательных проверок.');
     if (d.cls === 'tcp') console.log('но поток важный: без сертификата результат наружу не выпускаю.');
+    // отказ маршрута остаётся отказом; журнал лишь фиксирует, что тема не покрыта.
+    // ICMP — служебная реплика («ау», «ок»), это не задача и не пробел.
+    if (d.cls !== 'icmp') {
+      const g = gaps.record(task, 'route.js');
+      if (g) console.log('пробел маршрута: ' + g.id + (g.reopened ? ' · открыт заново' : '') + ' · открытых: ' + g.open);
+    }
     return 0;
   }
   console.log('навык:  ' + d.skill + (d.address ? '  (' + d.address + ')' : ''));
