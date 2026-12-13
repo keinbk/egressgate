@@ -33,6 +33,14 @@ smeta_act_check.js   позиции сметы сверяются с актом 
 kp_check.js          КП: никаких наших цифр (себестоимость, скидка, маржа)
 ```
 
+## Маршрутизация
+
+```
+router.js          единственное место, где считается маршрут (data/routes.json или встроенные)
+route.js           печать решения и правка таблицы маршрутов
+route_gaps.js      журнал пробелов: тема без маршрута не теряется, report краснеет на 7 днях
+```
+
 ## Выпуск и порядок
 
 ```
@@ -46,7 +54,7 @@ leak_check.js      личные данные и внутренние адрес�
 
 ```
 tests/smoke.js tests/ports.js tests/registry.js tests/signing.js tests/identity.js tests/seal.js tests/mcp.js tests/security.js
-tests/router.js tests/route_hygiene.js tests/firewall.js tests/policy.js tests/context.js tests/anycast_queue.js
+tests/router.js tests/route_hygiene.js tests/route_gaps.js tests/firewall.js tests/policy.js tests/context.js tests/anycast_queue.js
 tests/share.js tests/worker.js tests/scenario.js tests/docx_act.js tests/sandbox.js tests/sign.js tests/guarantees.js
 tests/approvals.js tests/execute.js tests/launch.js tests/setup.js tests/addressing.js tests/integrations.js
 tests/fuzz.js tests/privacy.js tests/memory.js tests/leases.js tests/tasks.js tests/dispatch.js tests/control.js
