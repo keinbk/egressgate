@@ -69,12 +69,16 @@ function putInto(box, src, meta) {
   const name = String(meta.name || path.basename(src)).replace(/[\\/:*?"<>|]+/g, '_');
   const tmp = path.join(dir, '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8));
   fs.copyFileSync(src, tmp);
+  // хеш и размер считаем у tmp до rename: иначе получатель успевает забрать файл,
+  // и statSync на месте падает (гонка укладки и забора)
+  const digest = sha(tmp);
+  const size = fs.statSync(tmp).size;
   const dest = path.join(dir, name);
   fs.renameSync(tmp, dest);
   const rec = {
     id: meta.id || ('f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
     at: now(), box, name,
-    sha256: sha(dest), size: fs.statSync(dest).size,
+    sha256: digest, size,
     kind: String(meta.kind || 'file'),
     from: String(meta.from || 'owner'),
     status: 'waiting', worker: null, result: null, reply_to: meta.reply_to || null,
