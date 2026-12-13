@@ -238,10 +238,11 @@ const steps = {
         if (Math.abs(p.client - p.retail * 1.1) > 0.02) remarks.push('цена заказчику не равна рознице × 1,1: ' + p.name);
       }
       if (Math.abs(kp.totals.client - smeta.totals.client) > 0.05) remarks.push('итог КП не совпал со сметой');
-      const actPath = pkg.act || findAct(pkg.request_id);
-      const act = fs.existsSync(actPath) ? parseAct(readJson(actPath).text) : [];
-      if (!act.length) remarks.push('акт к пакету не приложен — сверить не с чем');
-      else if (act.length !== smeta.positions.length) remarks.push('в смете ' + smeta.positions.length + ' позиций, а в акте ' + act.length);
+      // акт сверяем по позициям, которые сметчик получил из цеха: docx/pdf в JSON не читаются
+      const reqFile = path.join(FILES, 'price_request_' + pkg.request_id + '.json');
+      const actCount = fs.existsSync(reqFile) ? ((readJson(reqFile).items || []).length) : 0;
+      if (!actCount) remarks.push('акт к пакету не приложен — сверить не с чем');
+      else if (actCount !== smeta.positions.length) remarks.push('в смете ' + smeta.positions.length + ' позиций, а в акте ' + actCount);
       const hasInv = (pkg.docs || []).some((d) => d.role === 'inventory');
       if (!hasInv) remarks.push('нет описи пакета (egress.inventory/1)');
       if (!pkg.flow) remarks.push('в пакете нет сертификата (flow)');
