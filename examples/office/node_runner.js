@@ -426,10 +426,11 @@ const steps = {
     }
 
     if (STEP === 'aggregate') {
-      // берём ответы обоих поставщиков и сводим в одну таблицу цен
+      // 1. что уже дали поставщики с API
       const results = [];
       if (doc && doc.supplier) results.push(doc);
-      const deadline = Date.now() + 90000;
+      const hasDecisions = fs.existsSync(path.join(FILES, 'decisions_' + (doc.request_id || '') + '.json'));
+      const deadline = hasDecisions ? Date.now() : Date.now() + 30000;
       while (results.length < 2 && Date.now() < deadline) {
         const takenNow = tool('share.js', ['take', '--box', 'buyer', '--worker', ROLE]);
         const line = (takenNow.out || '').split('\n').filter(Boolean).pop() || '';
@@ -441,6 +442,17 @@ const steps = {
         try { r = readJson(path.resolve(ROOT, j.path)); } catch (e) { r = null; }
         if (r && r.supplier && !results.some((x) => x.supplier === r.supplier)) results.push(r);
       }
+
+      // 2. позиции из запроса сметчика — по ним и сверяем, что закрыто
+      let items = [];
+      const reqFile = path.join(FILES, 'price_request_' + (doc.request_id || '') + '.json');
+      if (fs.existsSync(reqFile)) items = readJson(reqFile).items || [];
+      if (!items.length) {
+        const seen = {};
+        for (const r of results) for (const p of r.positions || []) seen[p.name] = { name: p.name, qty: p.qty };
+        items = Object.values(seen);
+      }
+
       const byItem = {};
       const comments = [];
       for (const r of results) {
@@ -454,12 +466,59 @@ const steps = {
         for (const m of r.missing || []) {
           const custom = CUSTOM[key(m.name)];
           if (custom) {
-            byItem[key(m.name)] = { name: m.name, qty: 1, unit: 'шт', retail: money(custom.retail), our: money(custom.retail * 0.9), our_source: 'формула: розница − 10 %', supplier: 'заказ', lead_time: custom.lead || 0 };
             const line = m.name + ': ' + custom.note;
             if (!comments.includes(line)) comments.push(line);
+            byItem[key(m.name)] = { name: m.name, qty: 1, unit: 'шт', retail: money(custom.retail), our: money(custom.retail * 0.9), our_source: 'формула: розница − 10 %', supplier: 'заказ', lead_time: custom.lead || 0 };
           }
         }
       }
+
+      // 3. что человек уже посмотрел глазами
+      const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'suppliers.json'), 'utf8'));
+      const decFile = path.join(FILES, 'decisions_' + (doc.request_id || '') + '.json');
+      const decisions = fs.existsSync(decFile) ? (readJson(decFile).picks || []) : [];
+      for (const d of decisions) {
+        const k = key(d.item);
+        if (byItem[k]) continue;
+        byItem[k] = {
+          name: d.item, qty: Number(d.qty || 1), unit: d.unit || 'шт',
+          retail: Number(d.retail), our: Number(d.our || d.retail * 0.9),
+          our_source: d.our ? 'решено человеком' : 'формула: розница − 10 %',
+          supplier: (list.suppliers[d.supplier] || {}).name || d.supplier, lead_time: Number(d.lead_time || 0),
+          link: d.link || '', eyes: true,
+        };
+      }
+
+      // 4. считается закрытым: есть цена с API, заказная строка или решение человека
+      const open = items.filter((it) => !byItem[key(it.name)]);
+      if (open.length) {
+        // глазками: человеку — лист со ссылками по списку поставщиков
+        const sheet = {
+          request_id: doc.request_id, at: new Date().toISOString(),
+          why: 'нет уверенной цены: нужно посмотреть глазами и подтвердить',
+          items: open.map((it) => ({
+            name: it.name, qty: it.qty, unit: it.unit,
+            seen: results.map((r) => ({ supplier: r.supplier, why: (r.missing || []).find((m) => key(m.name) === key(it.name))?.why || 'нет цены' })),
+            links: list.order.map((id) => {
+              const s = list.suppliers[id];
+              if (!s || s.adapter) return null;
+              return { supplier: s.name, url: s.search.replace('{q}', encodeURIComponent(it.name)), hint: s.hint };
+            }).filter(Boolean),
+          })),
+        };
+        const sheetFile = writeFile('check_' + doc.request_id + '.json', sheet);
+        const msg = writeFile('eyes_' + doc.request_id + '.json', {
+          request_id: doc.request_id, needs_eyes: open.map((i) => i.name),
+          sheet: sheetFile,
+          how: 'node examples/office/review.js --hub <хаб> --id ' + doc.request_id + ' --item "<позиция>" --supplier <id> --retail <цена> [--our <наша>] [--link <url>]',
+        });
+        const put = tool('share.js', ['put', '--to', 'owner', '--kind', 'needs_eyes', '--file', msg, '--from', ROLE, '--name', 'eyes_' + doc.request_id + '.json']);
+        tool('share.js', ['done', taken.id, '--to', 'owner', '--result', msg, '--name', 'eyes_' + doc.request_id + '.json']);
+        closeTask();
+        console.log('закупщик: нужно посмотреть глазами — ' + open.length + ' поз., лист ' + path.basename(sheetFile));
+        return;
+      }
+
       const positions = Object.values(byItem);
       const out = writeFile('prices_' + doc.request_id + '.json', {
         request_id: doc.request_id, client: doc.client, positions, comments,
@@ -471,6 +530,8 @@ const steps = {
       console.log('закупщик: свёл цены (' + positions.length + ' поз.), лучший по каждой: ' + out.split('\\').pop());
       return;
     }
+
+
     console.log('закупщик: неизвестный шаг ' + STEP);
     process.exit(2);
   },
