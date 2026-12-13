@@ -332,6 +332,7 @@ def main():
             'pack_retail': money(Decimal(str(retail))),
             'pack_personal': money(Decimal(str(personal))) if personal else None,
             'retail': money(retail_unit),
+            'client': {'coef': 1.1, 'unit': money(retail_unit * Decimal('1.1'))},
             'our': money(our_unit),
             'our_source': our_source,
             'sum_retail': money(retail_unit * qty),

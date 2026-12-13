@@ -135,6 +135,7 @@ def main():
             'qty': float(qty),
             'matched': row.get('match'),
             'retail': money(retail),
+            'client': {'coef': 1.1, 'unit': money(retail * Decimal('1.1'))},
             'our': money(our),
             'sum_retail': money(retail * qty),
             'sum_our': money(our * qty),

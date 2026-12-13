@@ -233,6 +233,7 @@ def main():
             'match_score': score,
             'unit': per,
             'retail': money(unit_rub),
+            'client': {'coef': 1.1, 'unit': money(unit_rub * Decimal('1.1'))},
             'our': money(our),
             'sum_retail': money(unit_rub * qty),
             'sum_our': money(our * qty),

@@ -112,6 +112,9 @@ check('у Руссвета есть реальная закупочная цен
 const personalRows = (rs.data.positions || []).filter((p) => /Personal/.test(p.our_source) && Number(p.pack_personal) > 0);
 check('наша цена = цена клиента поставщика (не формула)', personalRows.length > 0 && personalRows.every((p) => Math.abs(p.our * p.pack_qty - Number(p.pack_personal)) <= 0.1), personalRows.map((p) => p.name + ': ' + p.our + ' × ' + p.pack_qty + ' ≈ ' + p.pack_personal).join('; '));
 
+// в смету заказчика идёт розница × 1,1 — не наша закупка
+const withClient = (supplier_a.data.positions || []).concat(rs.data.positions || []).filter((p) => p.client && p.client.coef === 1.1);
+check('в смету заказчика идёт розница × 1,1', withClient.length >= 2 && withClient.every((p) => Math.abs(p.client.unit - p.retail * 1.1) <= 0.02), withClient.map((p) => p.name + ': ' + p.retail + ' × 1,1 = ' + p.client.unit).join('; '));
 // ── сравнение по общим позициям ────────────────────────────────────────────
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 function findIn(data, name) {
