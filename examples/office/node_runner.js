@@ -316,6 +316,15 @@ const steps = {
     if (STEP === 'fix') {
       // замечания менеджера: добавляем опись пакета (сертификат + inventory), отправляем снова
       const remarks = doc;
+      // если не хватает только подтверждения человека — не пересылаем, пока его не будет
+      const onlyHuman = (remarks.remarks || []).length > 0
+        && (remarks.remarks || []).every((r) => /подтверждени/i.test(r))
+        && !fs.existsSync(path.join(HUB, 'human_ok.json'));
+      if (onlyHuman) {
+        closeTask();
+        console.log('сметчик: пакет готов, жду подтверждения человека (approve.js)');
+        return;
+      }
       const pkgFile = path.join(FILES, 'package_' + remarks.request_id + '.json');
       const pkg = readJson(pkgFile);
       const smetaFile = pkg.docs.find((d) => d.role === 'smeta').file;
