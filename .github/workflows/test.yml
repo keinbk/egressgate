@@ -24,6 +24,8 @@ jobs:
       # с npm test на три набора (anycast, route_hygiene, walkthrough).
       - name: полный набор тестов
         run: npm test
+      - name: нет личных и конфиденциальных данных (Р-234)
+        run: node tools/leak_check.js
       - name: аудит опасных мест
         run: node tools/audit_danger.js || true
 

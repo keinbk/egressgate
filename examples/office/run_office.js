@@ -113,7 +113,8 @@ t = office.task('estimator', 'estimator', ['estimate'], 'исправить см
 office.node('estimator', 'fix', t);
 
 // человек подтверждает выпуск (в тесте — файл; в жизни — подпись владельца)
-fs.writeFileSync(path.join(HUB, 'human_ok.json'), JSON.stringify({ by: 'человек (эмуляция)', at: new Date().toISOString() }, null, 1), 'utf8');
+// подтверждение — на конкретный запрос, как его пишет approve.js --id
+fs.writeFileSync(path.join(HUB, 'human_ok_214-Н.json'), JSON.stringify({ by: 'человек (эмуляция)', at: new Date().toISOString(), request: '214-Н' }, null, 1), 'utf8');
 console.log('  человек    подтвердил выпуск пакета (эмуляция)');
 
 t = office.task('manager', 'estimator', ['manage'], 'проверить смету и отправить на печать');

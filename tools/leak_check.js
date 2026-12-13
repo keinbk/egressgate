@@ -1,10 +1,11 @@
 // Проверка, что в проект не попали наши внутренние данные.
 //
-//   node tools/leak_check.js            проверить и упасть, если что-то нашлось
+//   node tools/leak_check.js            проверить всё, что в git, и упасть при находке
 //   node tools/leak_check.js --list     только перечислить, без кода ошибки
+//   node tools/leak_check.js --staged   проверить только подготовленное к коммиту (хук)
 //
-// Что ищем: адреса домашней сети, пути машины, имена заказчиков, рабочие адреса почты,
-// телефоны, ключи и токены. Проект публичный, поэтому это блокирующая проверка в CI.
+// Что ищем: адреса домашней сети, пути машины, ФИО, реквизиты, телефоны, ключи и токены.
+// Проект публичный, поэтому это блокирующая проверка: в CI и в pre-commit (Р-234).
 
 const fs = require('fs');
 const path = require('path');
@@ -17,10 +18,18 @@ const FORBIDDEN = [
   { name: 'адрес домашней сети', re: /192\.168\.77\.\d+/ },
   { name: 'путь машины', re: /C:[\\/]+agent/i },
   { name: 'путь пользователя', re: /Users[\\/]keinb|\/home\/keinb/i },
-  // личные данные и заказчики в коде публичного проекта не хранятся: список
-  // подгружается из data/leak_patterns.json (gitignore), а без него проверка
-  // работает только по техническим шаблонам
+  // реквизиты: ИНН 10/12, ОГРН 13/15, КПП 9 — только рядом с подписью, иначе
+  // это обычные числа в расчётах
+  { name: 'ИНН', re: /\bИНН\b[^0-9\n]{0,8}\d{10}(?:\d{2})?\b/ },
+  { name: 'ОГРН', re: /\bОГРН\b[^0-9\n]{0,8}\d{13}(?:\d{2})?\b/ },
+  { name: 'КПП', re: /\bКПП\b[^0-9\n]{0,8}\d{9}\b/ },
+  { name: 'расчётный счёт', re: /\bр\/с\b[^0-9\n]{0,8}\d{20}\b/ },
+  // ФИО: «Иванов И.И.», «Иванов И.», «Иванов Иван Иванович»
+  { name: 'ФИО с инициалами', re: /\b[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ]\.\s?[А-ЯЁ]\./ },
+  { name: 'ФИО с одним инициалом', re: /\b[А-ЯЁ][а-яё]{3,}\s+[А-ЯЁ]\.(?!\d)/ },
   { name: 'телефон', re: /\+7[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/ },
+  // рабочая почта: любой адрес, кроме заведомо ненастоящего example.invalid
+  { name: 'рабочая почта', re: /[A-Za-z0-9._%+-]+@(?!example\.invalid)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
   { name: 'приватный ключ', re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
   { name: 'токен GitHub', re: /ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/ },
   { name: 'ключ API', re: /sk-[A-Za-z0-9]{20,}/ },
@@ -32,13 +41,15 @@ const LOCAL = (() => {
 })();
 for (const p of LOCAL) { try { FORBIDDEN.push({ name: p.name, re: new RegExp(p.re, 'i') }); } catch (e) {} }
 
-// что не считаем утечкой: сам чек-лист и его тест содержат образцы регулярок
+// что не считаем утечкой: сам чек-лист, его тест и образцы-приманки
 const SKIP = new Set(['tools/leak_check.js', 'tests/privacy.js']);
+const BINARY = /\.(xlsx|png|jpg|jpeg|ico|gif|zip|pdf|docx)$/i;
 
-function files() {
+function files(staged) {
   let list = [];
   try {
-    list = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
+    const args = staged ? ['diff', '--cached', '--name-only', '--diff-filter=ACMR'] : ['ls-files'];
+    list = execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
   } catch (e) {
     // не git — обходим дерево
     const walk = (dir) => {
@@ -53,13 +64,15 @@ function files() {
   }
   return list
     .map((f) => f.replace(/\\/g, '/'))
-    .filter((f) => !SKIP.has(f) && !f.startsWith('data/') && !f.startsWith('certs/'));
+    .filter((f) => !SKIP.has(f) && !BINARY.test(f) && !f.startsWith('data/') && !f.startsWith('certs/'));
 }
 
 function main() {
   const onlyList = process.argv.includes('--list');
+  const staged = process.argv.includes('--staged');
+  const list = files(staged);
   const hits = [];
-  for (const rel of files()) {
+  for (const rel of list) {
     const abs = path.join(ROOT, rel);
     let text;
     try {
@@ -80,7 +93,7 @@ function main() {
   }
 
   if (!hits.length) {
-    console.log('чисто: внутренних данных в проекте нет (' + files().length + ' файлов проверено)');
+    console.log('чисто: внутренних данных в проекте нет (' + list.length + ' файлов проверено' + (staged ? ', подготовленных к коммиту' : '') + ')');
     return 0;
   }
 

@@ -12,6 +12,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const { Node } = require(path.join(ROOT, 'sdk', 'js', 'egressgate_node'));
 const suppliers = require(path.join(__dirname, 'suppliers.js'));
+const smetaBuild = require(path.join(__dirname, 'smeta_build.js'));
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -130,6 +131,45 @@ function findAct(requestId) {
   return list.length === 1 ? path.join(FILES, list[0]) : '';
 }
 function sha(p) { return require('crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex'); }
+
+// реквизиты для шапки сметы берём из текста акта: номер, дату, объект
+function actInfo(requestId) {
+  const info = { act_no: '', act_date: '', object: '' };
+  const p = findAct(requestId);
+  if (!p || !/\.json$/i.test(p)) return info;
+  let text = '';
+  try { text = String(readJson(p).text || ''); } catch (e) { return info; }
+  const m = text.match(/Акт[^\n]*?№\s*([^\s,;]+)(?:\s+от\s+(\d{1,2}\.\d{1,2}\.\d{4}))?/i);
+  if (m) { info.act_no = m[1]; info.act_date = m[2] || ''; }
+  const o = text.match(/Объект:\s*(.+)/i);
+  if (o) info.object = o[1].trim();
+  return info;
+}
+
+// настоящая смета в xlsx по эталонному шаблону: материал — розница закупщика,
+// ФОТ — по ставкам из rates.json, ПНР добавляет сборщик при K > 3,5
+function buildOfficeEstimate(req) {
+  const info = actInfo(req.request_id);
+  const spec = {
+    request_id: req.request_id,
+    object: info.object,
+    customer: req.client || '',
+    contact: '',
+    phone: '',
+    contractor: '',
+    act_no: info.act_no,
+    act_date: info.act_date,
+    date: new Date().toLocaleDateString('ru-RU'),
+    transport: 800,
+    items: (req.positions || []).map((p) => ({
+      name: p.name, unit: p.unit || 'шт.', qty: Number(p.qty || 1), material: Number(p.retail || 0),
+    })),
+  };
+  fs.mkdirSync(FILES, { recursive: true });
+  const file = path.join(FILES, 'Смета ' + req.request_id + '.xlsx');
+  const calc = smetaBuild.buildSmeta(spec, file);
+  return { file, calc };
+}
 
 // ── прайсы поставщиков (детерминированные; заказные позиции отдельно) ────────
 const SUP_A = {
@@ -355,6 +395,14 @@ const steps = {
       if (sig.code !== 0) { console.log('ОТКАЗ: смету не подписал: ' + sig.out.split('\n')[0]); process.exit(sig.code || 10); }
       const internalFile = writeFile('internal_' + prices.request_id + '.json', internal);
       const kpFile = writeFile('kp_' + prices.request_id + '.json', kp);
+      // настоящий xlsx по шаблону — заказчику и на печать; JSON-смета остаётся для сверки
+      let smetaXlsx = null;
+      try {
+        smetaXlsx = buildOfficeEstimate(prices);
+      } catch (e) {
+        console.log('ОТКАЗ: xlsx по шаблону не собрался: ' + e.message);
+        process.exit(5);
+      }
       const actPath = findAct(prices.request_id);
       const pkg = {
         request_id: prices.request_id, client: prices.client,
@@ -363,6 +411,7 @@ const steps = {
           { role: 'smeta', file: smetaFile, sha256: sha(smetaFile) },
           { role: 'internal', file: internalFile, sha256: sha(internalFile) },
           { role: 'kp', file: kpFile, sha256: sha(kpFile) },
+          { role: 'smeta_xlsx', file: smetaXlsx.file, sha256: sha(smetaXlsx.file) },
         ],
         totals: { client: smeta.totals.client, our: internal.totals.our },
         comments: prices.comments || [],
@@ -371,7 +420,7 @@ const steps = {
       reply(taken, 'manager', out, 'package.json');
       closeTask();
       addTask('estimator', ['manage'], 'проверить смету и акт');
-      console.log('сметчик: собрал смету (' + smeta.positions.length + ' поз., заказчику ' + smeta.totals.client + ' ₽), внутреннюю и КП');
+      console.log('сметчик: собрал смету (' + smeta.positions.length + ' поз., заказчику ' + smeta.totals.client + ' ₽), внутреннюю, КП и xlsx по шаблону (договор ' + smetaXlsx.calc.contract + ' ₽, K ' + smetaXlsx.calc.k + (smetaXlsx.calc.pnr ? ', с ПНР' : '') + ')');
       return;
     }
 

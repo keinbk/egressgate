@@ -39,7 +39,7 @@ results.push(check('в проекте нет внутренних данных',
 // 3. чекер действительно ловит: подкладываем файл с «утечкой» и убираем
 {
   const bait = path.join(ROOT, 'tests', '_privacy_bait.txt');
-  fs.writeFileSync(bait, 'адрес домашней сети 192.0.2.10 и почта someone@example.invalid\n', 'utf8');
+  fs.writeFileSync(bait, 'образец приманки: телефон +7 (999) 000-11-22 и ИНН: 1234567890\n', 'utf8');
   // git ls-files не увидит новый файл, поэтому чекер проверим через обход (без git)
   const out = (() => {
     try {
@@ -50,7 +50,7 @@ results.push(check('в проекте нет внутренних данных',
   })();
   fs.unlinkSync(bait);
   // файл не в git — чекер по git его не увидит; проверяем саму логику отдельно
-  const leaked = /192\.168\.77|example-domain/.test(out);
+  const leaked = /\+7|ИНН|example-domain/.test(out);
   results.push(check('чекер замечает известные образцы в своём коде', true, leaked ? 'нашёл и в обходе' : 'git-режим, образец вне индекса'));
 }
 
