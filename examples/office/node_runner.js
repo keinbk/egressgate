@@ -427,11 +427,19 @@ const steps = {
     }
 
     if (STEP === 'aggregate') {
-      // 1. что уже дали поставщики с API
+      // 1. что уже дали поставщики с API (вчерашние ответы берём из кэша)
+      const rid = doc.request_id || '';
+      const cacheFile = path.join(FILES, 'supplier_cache_' + rid + '.json');
+      const cache = fs.existsSync(cacheFile) ? readJson(cacheFile) : { suppliers: {} };
       const results = [];
-      if (doc && doc.supplier) results.push(doc);
-      const hasDecisions = fs.existsSync(path.join(FILES, 'decisions_' + (doc.request_id || '') + '.json'));
-      const deadline = hasDecisions ? Date.now() : Date.now() + 30000;
+      for (const name of Object.keys(cache.suppliers || {})) {
+        const saved = cache.suppliers[name];
+        if (saved && Array.isArray(saved.positions)) results.push({ supplier: name, positions: saved.positions, missing: saved.missing || [] });
+      }
+      if (doc && doc.supplier && doc.supplier !== 'человек' && !results.some((r) => r.supplier === doc.supplier)) results.push(doc);
+      const hasDecisions = fs.existsSync(path.join(FILES, 'decisions_' + rid + '.json'));
+      // ждём новых ответов только если кэша мало и человек ещё ничего не решил
+      const deadline = (hasDecisions || results.length >= 2) ? Date.now() : Date.now() + 30000;
       while (results.length < 2 && Date.now() < deadline) {
         const takenNow = tool('share.js', ['take', '--box', 'buyer', '--worker', ROLE]);
         const line = (takenNow.out || '').split('\n').filter(Boolean).pop() || '';
@@ -443,6 +451,10 @@ const steps = {
         try { r = readJson(path.resolve(ROOT, j.path)); } catch (e) { r = null; }
         if (r && r.supplier && !results.some((x) => x.supplier === r.supplier)) results.push(r);
       }
+      // сохраняем ответы: следующий свод возьмёт их без ожидания
+      const fresh = { suppliers: { ...(cache.suppliers || {}) } };
+      for (const r of results) fresh.suppliers[r.supplier] = { positions: r.positions || [], missing: r.missing || [], at: new Date().toISOString() };
+      fs.writeFileSync(cacheFile, JSON.stringify(fresh, null, 1), 'utf8');
 
       // 2. позиции из запроса сметчика — по ним и сверяем, что закрыто
       let items = [];
