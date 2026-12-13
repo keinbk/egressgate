@@ -22,7 +22,7 @@ function tool(name, args) {
 function write(name, data) {
   const p = path.join(HUB, 'files', name);
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data, null, 1), 'utf8');
+  // Buffer (настоящий акт) пишем как есть; объекты — JSON`n  const body = Buffer.isBuffer(data) ? data : (typeof data === 'string' ? data : JSON.stringify(data, null, 1));`n  fs.writeFileSync(p, body);
   return p;
 }
 
