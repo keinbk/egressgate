@@ -70,7 +70,18 @@ function cmdIssue() {
   const fromRole = roles.rightsOf(role);
   const rights = explicit.length ? explicit : (fromRole || []);
   const days = Number(arg('--days', 30));
-  const id = 'p' + crypto.randomBytes(3).toString('hex');
+  // --id нужен узлам и офису: имя узла задаётся заранее (bitrix, estimator, …),
+  // иначе приходится переименовывать файл, а подпись удостоверения на это не рассчитана
+  const asked = String(arg('--id', '')).trim();
+  if (asked && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(asked)) {
+    console.log('ОТКАЗ: id латиницей, цифры, точка, дефис (до 64): ' + asked);
+    return 2;
+  }
+  if (asked && fs.existsSync(path.join(DIR, asked + '.json'))) {
+    console.log('ОТКАЗ: id уже выдан: ' + asked);
+    return 2;
+  }
+  const id = asked || ('p' + crypto.randomBytes(3).toString('hex'));
 
   // пара ключей подписи (ed25519) и пара ключей шифрования (x25519)
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
