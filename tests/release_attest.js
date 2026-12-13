@@ -62,11 +62,11 @@ const tampered = run(['verify', manFile, '--dir', copyDir]);
 check('подмена файла ловится', tampered.code === 5 && /подменён/.test(tampered.out), tampered.out.split('\n')[0]);
 
 const att = run(['attest', manFile]);
-// на машине с gh, но без входа, ответ другой — главное, что инструмент не делает вид:
-// код 3 и прямо говорит, чего не хватает (gh нет или нет авторизации)
-check('attest без gh говорит прямо',
-  att.code === 3 && /gh (не установлен|есть, но не авторизован)|gh auth login/.test(att.out),
-  att.out.split('\n')[0]);
+// на машине без gh — код 3, на машине с gh без входа — код 4: оба раза инструмент
+// не делает вид, что аттестация сделана, и прямо говорит, чего не хватает
+const attDirect = (att.code === 3 && /gh не установлен/.test(att.out))
+  || (att.code === 4 && /не авторизован/.test(att.out));
+check('attest без gh говорит прямо', attDirect, att.out.split('\n')[0]);
 
 const showOut = run(['show', manFile]);
 check('show читает манифест', showOut.code === 0 && /версия:/.test(showOut.out) && /коммит:/.test(showOut.out), showOut.out.split('\n')[1] || '');
