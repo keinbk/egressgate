@@ -45,17 +45,23 @@ if (dry) {
 pkg.version = next;
 fs.writeFileSync(PKG, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
 
-// CHANGELOG: «Unreleased» становится версией, сверху появляется новый пустой Unreleased
+// CHANGELOG: весь раздел «Unreleased» становится версией, сверху появляется новый пустой Unreleased
 let log = fs.readFileSync(LOG, 'utf8');
-const emptyUnreleased = '## [Unreleased]\n\nНичего пока.\n\n';
 if (!log.includes('## [Unreleased]')) {
   log = log.replace('## [0.', '## [Unreleased]\n\nНичего пока.\n\n## [0.');
 }
 if (log.includes('## [' + next + ']')) {
   console.log('раздел ' + next + ' уже есть в CHANGELOG — оставляю как есть');
 } else {
-log = log.replace('## [Unreleased]\n\nНичего пока.\n\n',
-  '## [Unreleased]\n\nНичего пока.\n\n## [' + next + '] — ' + today + '\n\nНичего пока.\n\n');
+  const m = log.match(/^## \[Unreleased\]\n\n([\s\S]*?)(?=^## \[)/m);
+  if (!m) {
+    console.log('не найден раздел Unreleased в CHANGELOG — выпуск остановлен');
+    process.exit(1);
+  }
+  const content = m[1].trim();
+  const body = content && content !== 'Ничего пока.' ? content : 'Ничего пока.';
+  const replacement = '## [Unreleased]\n\nНичего пока.\n\n## [' + next + '] — ' + today + '\n\n' + body + '\n\n';
+  log = log.replace(m[0], replacement);
 }
 
 // ссылки внизу
