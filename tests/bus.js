@@ -25,6 +25,19 @@ function run(args, env) {
   }
 }
 
+// запуск другого инструмента проекта (не шины): первый аргумент — путь в репозитории
+function tool(args, env) {
+  const [file, ...rest] = args;
+  try {
+    const out = execFileSync(process.execPath, [path.join(ROOT, file), ...rest], {
+      cwd: ROOT, encoding: 'utf8', timeout: 120000, env: { ...process.env, ...env },
+    });
+    return { code: 0, out: String(out || '') };
+  } catch (e) {
+    return { code: e.status == null ? 1 : e.status, out: String(e.stdout || '') + String(e.stderr || '') };
+  }
+}
+
 function sleep(ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) { /* ждём */ }
@@ -80,16 +93,34 @@ function sleep(ms) {
   const st = run(['status'], env);
   check('status показывает ошибку', /с ошибками [1-9]/.test(st.out), st.out.split('\n')[0]);
 
-  // 7. подтверждение — точное, как в шлюзе: короткое не покрывает широкое
-  const appr = (cmd) => ({ cmd, comment: 'проверка', at: new Date().toISOString(), at_local: '00:00', ts: Date.now(), used: false });
-  fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify([appr('broadcast привет')], null, 1), 'utf8');
+  // 7. подтверждение — точное, как в шлюзе: короткое не покрывает широкое.
+  // Подтверждение подписывает владелец: шина проверяет подпись, как и шлюз (аудит 13.12).
+  tool(['tools/keys.js', 'init'], env);  tool(['tools/roles.js', 'add', 'owner', '--rights', 'danger:approve,files'], env);
+  const issued = tool(['tools/identity.js', 'issue', 'Владелец шины', '--role', 'owner', '--days', '3'], env);
+  const ownerId = (issued.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+  const ownerKey = fs.readFileSync(path.join(dir, 'identities', ownerId + '.key'), 'utf8');
+  const ownerSign = (m) => require('crypto').sign(null, Buffer.from(m, 'utf8'), require('crypto').createPrivateKey(ownerKey)).toString('base64');
+  const approve = (cmd) => tool(['tools/firewall.js', 'approve', cmd,
+    '--as', ownerId, '--proof', ownerSign('approve:' + cmd), '--comment', 'проверка шины'], env);
+
+  approve('broadcast привет');
   const wide = run(['broadcast', 'привет', 'мир'], env);
   check('короткое подтверждение не покрывает широкое действие', wide.code === 7, 'код ' + wide.code);
+
+  approve('broadcast привет');
   const exact = run(['broadcast', 'привет'], env);
   check('точное подтверждение срабатывает', exact.code === 0, 'код ' + exact.code);
-  fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify([appr('broadcast *')], null, 1), 'utf8');
+
+  approve('broadcast *');
   const masked = run(['broadcast', 'любой текст'], env);
   check('явная маска «broadcast *» разрешает класс', masked.code === 0, 'код ' + masked.code);
+
+  // 7б. подтверждение без подписи владельца не принимается
+  fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify([
+    { cmd: 'broadcast подделка', comment: 'агент сам разрешил', at: new Date().toISOString(), ts: Date.now(), used: false },
+  ], null, 1), 'utf8');
+  const forged = run(['broadcast', 'подделка'], env);
+  check('неподписанное подтверждение шину не открывает', forged.code === 7, 'код ' + forged.code);
 
   // 8. команда подписчика не идёт в шелл: «;» и «>» остаются аргументами
   const canary = path.join(dir, 'canary.txt');

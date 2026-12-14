@@ -46,13 +46,26 @@ function normalize(cfg) {
   return cfg;
 }
 
+// Порты — данные: битый файл не превращается в пустые настройки молча.
+// Раньше load() ловил любую ошибку и подставлял DEFAULT: испорченный или подменённый
+// ports.json менял поведение шлюза, и об этом никто не узнавал. Теперь «файла нет» —
+// это DEFAULT (так и задумано), а «файл есть, но не читается» — отказ.
 function load() {
-  try {
-    return normalize(JSON.parse(fs.readFileSync(CFG, 'utf8')));
-  } catch (e) {
-    return normalize(JSON.parse(JSON.stringify(DEFAULT)));
+  if (!fs.existsSync(CFG)) {
+    return { ok: true, cfg: normalize(JSON.parse(JSON.stringify(DEFAULT))), why: '' };
   }
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(CFG, 'utf8'));
+  } catch (e) {
+    return { ok: false, cfg: {}, why: 'файл портов не читается: ' + String(e.message).slice(0, 60) };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, cfg: {}, why: 'файл портов испорчен: ожидался объект «порт → настройки»' };
+  }
+  return { ok: true, cfg: normalize(raw), why: '' };
 }
+
 
 
 function save(cfg) {
@@ -65,17 +78,25 @@ function arg(name, def) {
   return i >= 0 ? process.argv[i + 1] : def;
 }
 
+// Запуск помощника: ошибка запуска — это ошибка, а не «пустой ответ».
 function run(args) {
   try {
-    return execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    return { ok: true, out: execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000 }) };
   } catch (e) {
-    return String(e.stdout || '');
+    return { ok: false, out: String(e.stdout || ''), err: String(e.stderr || e.message || '') };
   }
 }
 
 function main() {
   const cmd = (process.argv[2] || 'list').toLowerCase();
-  const cfg = load();
+  const loaded = load();
+  if (!loaded.ok) {
+    console.log('ОТКАЗ: ' + loaded.why);
+    console.log('   чини порты (data/ports.json) — на битом конфиге ничего не делаю: ' +
+      'вход в шлюз без настроек опаснее, чем без шлюза');
+    return 13;
+  }
+  const cfg = loaded.cfg;
 
   if (cmd === 'list') {
     const keys = Object.keys(cfg);
@@ -151,8 +172,20 @@ function main() {
       }
     }
 
-    // raw: отсев до всего остального
-    const raw = JSON.parse(run([path.join(__dirname, 'prefilter.js'), 'check', '--text', text, '--size', String(size), '--ext', ext, '--hash', hash]) || '{"allow":true,"reason":"ok"}');
+    // raw: отсев до всего остального. Решение берём из ответа, а не из кода выхода:
+    // отказ предохранителя — это тоже JSON с allow:false. Не разобрали ответ —
+    // вход закрыт: раньше падение prefilter превращалось в allow:true.
+    const rawRun = run([path.join(__dirname, 'prefilter.js'), 'check', '--text', text, '--size', String(size), '--ext', ext, '--hash', hash]);
+    let raw = null;
+    try {
+      raw = JSON.parse(rawRun.out);
+    } catch (e) {
+      raw = null;
+    }
+    if (!raw || typeof raw.allow !== 'boolean') {
+      console.log('ОТКАЗ: предохранитель на входе не дал решения (' + (rawRun.ok ? 'ответ не разобрать' : 'не ответил') + ') — вход закрыт (код 12)');
+      return 12;
+    }
     if (!raw.allow) {
       const rec = { at: new Date().toISOString().slice(0, 19), port: name, dropped: raw.reason, text: text.slice(0, 80) };
       fs.appendFileSync(LOG, JSON.stringify(rec) + '\n', 'utf8');
@@ -160,8 +193,19 @@ function main() {
       return 1;
     }
 
-    // mangle: метки
-    const labels = JSON.parse(run([path.join(__dirname, 'labels.js'), text]) || '{"labels":[],"priority":3}');
+    // mangle: метки. Сломанные метки — тоже отказ: приоритет и объект не должны
+    // подставляться «по умолчанию», иначе задача тихо теряет срочность.
+    const labRun = run([path.join(__dirname, 'labels.js'), text]);
+    let labels;
+    try {
+      labels = labRun.ok ? JSON.parse(labRun.out) : null;
+    } catch (e) {
+      labels = null;
+    }
+    if (!labels || typeof labels !== 'object') {
+      console.log('ОТКАЗ: разметка меток не сработала — вход не принимаю (код 12)');
+      return 12;
+    }
 
     // решение маршрутизатора целиком: поток, навык, проверки, причина
     const decision = router.decide(text);
