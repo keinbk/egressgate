@@ -254,7 +254,7 @@ function resolveProducer(opts) {
   return { producer };
 }
 
-function certify(st, flow, target, ctxId, producer) {
+function certify(st, flow, target, ctxId, producer, recipient) {
   // одобрение обязательно и должно быть подписанным: флага approved недостаточно
   if (flow.policy && flow.policy.verdict === 'approval') {
     const ap = flow.approval || null;
@@ -388,6 +388,10 @@ function certify(st, flow, target, ctxId, producer) {
     context: snap || null,
     // производитель (если назван) входит в подпись тем же порядком: узел, аренда, вход
     ...(producer ? { producer } : {}),
+    // получатель (аудит 13.12.2026, #137): если назван при certify, входит в подпись,
+    // и send проверит, что выпуск идёт именно ему. Доставка — отдельный адаптер, но
+    // без совпадения получателя send не пропускает.
+    ...(recipient ? { recipient: String(recipient) } : {}),
   };
   if (cert.context && cert.context.error) return { refused: cert.context.error };
   // подпись обязательна: сертификата без действительной подписи не существует
@@ -743,6 +747,7 @@ if (cmd === 'certify') {
     return v;
   };
   const ctxId = take('--context');
+  const recipient = take('--to');
   const prodNode = take('--producer');
   const prodLease = take('--lease');
   const prodGen = take('--gen');
@@ -753,7 +758,7 @@ if (cmd === 'certify') {
   }
   const target = args[1] || '';
   if (!target) {
-    console.log('❌ не указан файл: certify <id> "<файл>" [--context <id>] [--producer <узел>]');
+    console.log('❌ не указан файл: certify <id> "<файл>" [--context <id>] [--producer <узел>] [--to <получатель>]');
     process.exit(2);
   }
   if (flow.state === 'waiting-answer') {
@@ -765,7 +770,7 @@ if (cmd === 'certify') {
     console.log('❌ ' + prod.refused);
     process.exit(3);
   }
-  const cert = certify(st, flow, target, ctxId, prod.producer);
+  const cert = certify(st, flow, target, ctxId, prod.producer, recipient);
   if (cert.refused) {
     console.log('❌ ' + cert.refused);
     process.exit(cert.refused.includes('подтверждение') ? 7 : 3);
@@ -845,6 +850,27 @@ if (cmd === 'send') {
     logEvent('reject', flow, { reason: 'подпись не сходится', code: 6 });
     console.log('❌ ОТКАЗ: подпись сертификата не сходится — файл сертификата подделан');
     process.exit(6);
+  }
+
+  // Получатель (аудит 13.12.2026, #137). Если сертификат выдан на конкретного получателя
+  // (certify --to <имя>), выпуск идёт только ему. Без --to и с чужим получателем — отказ.
+  // Если получателя в сертификате нет, а в send его назвали — тоже отказ: адресата
+  // нельзя назначить после проверки, это решение принимается до сертификата.
+  {
+    const toIdx = rest.indexOf('--to');
+    const wantTo = toIdx >= 0 ? String(rest[toIdx + 1] || '') : '';
+    if (cert.recipient && wantTo !== cert.recipient) {
+      logEvent('reject', flow, { reason: 'получатель не совпадает', code: 15 });
+      console.log('❌ ОТКАЗ: сертификат выдан на получателя «' + cert.recipient + '»' +
+        (wantTo ? ', а выпуск идёт «' + wantTo + '»' : ', а получатель не назван (--to)') + ' (код 15)');
+      process.exit(15);
+    }
+    if (!cert.recipient && wantTo) {
+      logEvent('reject', flow, { reason: 'получатель назван после certify', code: 15 });
+      console.log('❌ ОТКАЗ: получатель назван в send, а сертификат выдан без получателя (код 15)');
+      console.log('   получатель фиксируется до проверок: certify ' + flow.id + ' "<файл>" --to ' + wantTo);
+      process.exit(15);
+    }
   }
 
   // срок годности сертификата

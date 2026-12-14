@@ -42,12 +42,31 @@ function sign(obj) {
   return crypto.sign(null, canonical(obj), key).toString('base64');
 }
 
+// Публичные ключи для проверки: текущий и отложенные после ротации (data/keys.old).
+// Раньше verify читал ровно один public.pem, поэтому после `mv keys keys.old` все ранее
+// выданные сертификаты и удостоверения переставали проверяться (аудит 13.12.2026, #135).
+// Старые ключи проверяют только то, что подписано до ротации; подписывает всегда текущий.
+function publicKeys() {
+  const out = [];
+  const add = (p) => {
+    try {
+      if (fs.existsSync(p)) out.push(crypto.createPublicKey(fs.readFileSync(p, 'utf8')));
+    } catch (e) { /* битый ключ не принимаем, но и не падаем */ }
+  };
+  add(PUB);
+  add(path.join(DATA, 'keys.old', 'public.pem'));
+  add(path.join(DATA, 'keys.old.prev', 'public.pem'));
+  return out;
+}
+
 function verify(obj, signature) {
   try {
     if (!signature) return false;
-    if (!fs.existsSync(PUB)) return false;
-    const key = crypto.createPublicKey(fs.readFileSync(PUB, 'utf8'));
-    return crypto.verify(null, canonical(obj), key, Buffer.from(signature, 'base64'));
+    const buf = Buffer.from(String(signature), 'base64');
+    for (const key of publicKeys()) {
+      if (crypto.verify(null, canonical(obj), key, buf)) return true;
+    }
+    return false;
   } catch (e) {
     return false;
   }

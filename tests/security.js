@@ -190,6 +190,28 @@ try { fs.unlinkSync(path.join(DATA, 'registry.jsonl')); } catch (e) {}
   if (before) fs.writeFileSync(st, before, 'utf8'); else fs.unlinkSync(st);
 }
 
+// 9. получатель фиксируется в сертификате и проверяется при выпуске (#137)
+{
+  const doc = newFile('sec_doc9.txt', 'документ для получателя');
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'проверка получателя']);
+  const flow = (open.out.match(/соединение (\w+) открыто/) || [])[1];
+  const c = run([path.join('tools', 'firewall.js'), 'certify', flow, doc, '--to', 'Клиент А']);
+  const cert = JSON.parse(fs.readFileSync(path.join(CERTS, flow + '.json'), 'utf8'));
+  check('получатель входит в подписанный сертификат', c.code === 0 && cert.recipient === 'Клиент А', String(cert.recipient || '—'));
+  const wrong = run([path.join('tools', 'firewall.js'), 'send', flow, '--to', 'Клиент Б']);
+  check('чужому получателю выпуск запрещён (код 15)', wrong.code === 15, 'код ' + wrong.code);
+  const noTo = run([path.join('tools', 'firewall.js'), 'send', flow]);
+  check('без получателя выпуск запрещён (код 15)', noTo.code === 15, 'код ' + noTo.code);
+  const right = run([path.join('tools', 'firewall.js'), 'send', flow, '--to', 'Клиент А']);
+  check('получателю по сертификату выпуск проходит', right.code === 0, 'код ' + right.code);
+
+  // получатель, названный только в send, сертификат не получает
+  const doc2 = newFile('sec_doc9b.txt', 'документ без получателя');
+  const flow2 = certified('проверка получателя без него', doc2);
+  const guess = run([path.join('tools', 'firewall.js'), 'send', flow2, '--to', 'Клиент Б']);
+  check('получатель, названный в send, а не в certify — отказ (код 15)', guess.code === 15, 'код ' + guess.code);
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
