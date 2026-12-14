@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const signing = require('./lib/signing');
+const identities = require('./lib/identities');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: примеры и тесты работают во временном каталоге
@@ -27,20 +28,11 @@ function arg(name, def) {
 }
 
 function loadIdentity(id) {
-  const p = path.join(DIR, id + '.json');
-  if (!fs.existsSync(p)) return null;
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+  return identities.load(id).rec;
 }
 
 function identityValid(rec) {
-  if (!rec) return false;
-  const copy = { ...rec };
-  const sig = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, sig)) return false;
-  if (rec.revoked) return false;
-  if (new Date(rec.expires) < new Date()) return false;
-  return true;
+  return identities.verify(rec).ok;
 }
 
 function deriveKey(shared, salt) {

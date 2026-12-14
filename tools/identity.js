@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const signing = require('./lib/signing');
+const ids = require('./lib/identities');
 const roles = require('./roles');
 
 const ROOT = path.join(__dirname, '..');
@@ -136,22 +137,14 @@ function cmdList() {
   return 0;
 }
 
+// Проверка одна на весь проект — tools/lib/identities.js. Здесь только имена,
+// к которым привыкли остальные инструменты.
 function loadIdentity(id) {
-  const p = path.join(DIR, id + '.json');
-  if (!fs.existsSync(p)) return null;
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+  return ids.load(id).rec;
 }
 
 function verifyIdentity(rec) {
-  if (!rec) return { ok: false, why: 'нет удостоверения' };
-  const copy = { ...rec };
-  const sig = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
-  if (rec.revoked) return { ok: false, why: 'отозвано' };
-  if (!rec.expires) return { ok: false, why: 'в записи нет срока' };
-  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
-  return { ok: true, why: '' };
+  return ids.verify(rec);
 }
 
 function cmdShow() {
@@ -432,10 +425,15 @@ function cmdCode() {
   return 0;
 }
 
-const cmd = (process.argv[2] || 'list').toLowerCase();
-const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt, code: cmdCode };
-if (!map[cmd]) {
-  console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke');
-  process.exit(2);
+// Библиотечная часть: другие инструменты берут отсюда проверку, а не копируют её.
+module.exports = { loadIdentity, verifyIdentity, loadChecked: ids.loadChecked, verify: ids.verify, rightsOf: ids.rightsOf, hasRight: ids.hasRight };
+
+if (require.main === module) {
+  const cmd = (process.argv[2] || 'list').toLowerCase();
+  const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt, code: cmdCode };
+  if (!map[cmd]) {
+    console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke');
+    process.exit(2);
+  }
+  process.exit(map[cmd]());
 }
-process.exit(map[cmd]());

@@ -21,6 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const url = require('url');
 const signing = require('./lib/signing');
+const identities = require('./lib/identities');
 const roles = require('./roles');
 const rolePack = require('./role_pack');
 
@@ -46,20 +47,12 @@ function arg(name, def) {
 }
 
 function loadIdentity(id) {
-  const p = path.join(DIR, id + '.json');
-  if (!fs.existsSync(p)) return null;
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+  return identities.load(id).rec;
 }
 
+// Одна проверка на весь проект: подпись системы, срок обязателен, отзыв.
 function validIdentity(rec) {
-  if (!rec) return { ok: false, why: 'нет удостоверения' };
-  const copy = { ...rec };
-  const sig = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись не сходится' };
-  if (rec.revoked) return { ok: false, why: 'отозвано' };
-  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
-  return { ok: true, why: '' };
+  return identities.verify(rec);
 }
 
 
