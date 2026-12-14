@@ -94,28 +94,44 @@ function classify(text) {
   return classifyFull(text);
 }
 
+// Файл маршрутов есть, но не читается — это не «нет своих маршрутов», а поломка:
+// раньше битый data/routes.json молча заменялся встроенной таблицей, и задачи
+// ехали не туда без единой строчки в отчёте (аудит 13.12.2026, #134).
+// Теперь решение с такой поломкой — «маршрута нет», и это видно в причине.
+let LOAD_ERROR = '';
+
 function loadRoutes() {
+  if (!fs.existsSync(FILE)) {
+    LOAD_ERROR = '';
+    return BUILTIN.map((r) => ({ ...r, address: r.address || '', tag: r.tag || '', version: VERSION, fromFile: false }));
+  }
+  let parsed;
   try {
-    const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.routes) ? parsed.routes : null);
-    if (list && list.length) {
-      const own = list.map((r, i) => ({
-        id: r.id || ('r' + (i + 1)),
-        pattern: String(r.pattern || ''),
-        stream: String(r.stream || 'tcp').toLowerCase(),
-        skill: String(r.skill || ''),
-        address: String(r.address || ''),
-        tag: String(r.tag || ''),
-        checks: Array.isArray(r.checks) ? r.checks : [],
-        snapshot: Boolean(r.snapshot), // критичный маршрут требует подписанный снимок
-        version: Number(r.version || VERSION),
-        fromFile: true,
-      })).filter((r) => r.pattern);
-      // файл дополняет встроенные: если в файле нет подходящего, работает встроенный
-      return own.concat(BUILTIN.map((r) => ({ ...r, address: r.address || '', tag: r.tag || '', version: VERSION, fromFile: false })));
-    }
-  } catch (e) {}
-  return BUILTIN.map((r) => ({ ...r, address: r.address || '', tag: r.tag || '', version: VERSION, fromFile: false }));
+    parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  } catch (e) {
+    LOAD_ERROR = 'файл маршрутов не читается: ' + String(e.message).slice(0, 60);
+    return [];
+  }
+  const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.routes) ? parsed.routes : null);
+  if (list === null) {
+    LOAD_ERROR = 'файл маршрутов испорчен: ожидался массив или {"routes": [...]}';
+    return [];
+  }
+  LOAD_ERROR = '';
+  const own = list.map((r, i) => ({
+    id: r.id || ('r' + (i + 1)),
+    pattern: String(r.pattern || ''),
+    stream: String(r.stream || 'tcp').toLowerCase(),
+    skill: String(r.skill || ''),
+    address: String(r.address || ''),
+    tag: String(r.tag || ''),
+    checks: Array.isArray(r.checks) ? r.checks : [],
+    snapshot: Boolean(r.snapshot), // критичный маршрут требует подписанный снимок
+    version: Number(r.version || VERSION),
+    fromFile: true,
+  })).filter((r) => r.pattern);
+  // файл дополняет встроенные: если в файле нет подходящего, работает встроенный
+  return own.concat(BUILTIN.map((r) => ({ ...r, address: r.address || '', tag: r.tag || '', version: VERSION, fromFile: false })));
 }
 
 // длиннее шаблон — точнее ответ; при равенстве id решает, чтобы не зависеть от порядка
@@ -123,6 +139,12 @@ function decide(text) {
   const t = String(text || '').toLowerCase();
   const cls = classifyFull(t);
   const all = loadRoutes();
+  if (LOAD_ERROR) {
+    const d = build(t, cls, null, false);
+    d.why = [LOAD_ERROR].concat(d.why || []);
+    d.broken = true;
+    return d;
+  }
   const own = all.filter((r) => r.fromFile);
   for (const pool of [own, all.filter((r) => !r.fromFile)]) {
     const found = pick(t, pool);

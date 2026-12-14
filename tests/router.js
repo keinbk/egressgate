@@ -124,6 +124,18 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   check('критичный маршрут требует снимок', Boolean(d && d.snapshot === true), d ? String(d.snapshot) : '');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// 8. битый файл маршрутов — не «нет своих маршрутов», а поломка (аудит #134):
+// раньше он молча подменялся встроенной таблицей, и задачи ехали не туда
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'routes-broken-'));
+  fs.writeFileSync(path.join(tmp, 'routes.json'), '{ это не json', 'utf8');
+  const probe = execFileSync(process.execPath, ['-e', "const r=require('" + path.join(ROOT, 'tools', 'router.js').replace(/\\/g, '/') + "');console.log(JSON.stringify(r.decide('сделай смету по акту')))"], { encoding: 'utf8', env: { ...process.env, EGRESSGATE_DATA: tmp } });
+  let d = null; try { d = JSON.parse(probe.trim().split('\n').pop()); } catch (e) { d = null; }
+  check('битый файл маршрутов не даёт маршрута', Boolean(d && d.matched === false && d.broken === true), d ? 'matched ' + d.matched : 'нет ответа');
+  check('причина названа: файл не читается', Boolean(d && (d.why || []).some((w) => /не читается/.test(String(w)))), d ? String((d.why || [])[0]).slice(0, 40) : '');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);

@@ -1,15 +1,22 @@
-// Набор «дыры аудита»: воспроизводит то, что нашёл внешний аудит 13.12.2026.
+// Набор «аудит 13.12.2026»: находки внешнего аудита, превращённые в проверки.
 //
 //   node tests/audit_holes.js
 //
-// Это НЕ обычный набор: пока дыры открыты — он красный (код 1), и в npm test его до
-// исправлений не включаем. Смысл: каждая находка аудита превращается в проверку,
-// которая сначала падает, а после починки становится зелёной и охраняет.
+// История набора: сначала он был красным намеренно — пока дыры открыты, прогон падал.
+// Сейчас дыр нет, и набор охраняет два разных обещания:
 //
-// Что проверяем (по отчёту Клода, воспроизведено на его стенде):
-//   1. агент выпускает удостоверение с правом danger:approve без всякой авторизации;
-//   2. подпись сметчика принимается от удостоверения, которое система не подписывала
-//      (свой ключ, свой файл identities) — checkSignature не проверяет удостоверение.
+//   1. ПОДПИСЬ СМЕТЧИКА. Подпись проверяется только у действующего удостоверения
+//      (подпись системы, срок, отзыв), права берутся из подписанных данных.
+//      Самодельный файл в data/identities с чужим ключом не даёт подписывать сметы.
+//
+//   2. КЛЮЧ ВЛАДЕЛЬЦА У АГЕНТА — ЭТО КОНЦЕПЦИЯ, А НЕ ДЫРА (решение владельца
+//      14.12.2026). Агент — администратор сети и помощник архитектора; ключ
+//      подтверждений у него. Шлюз — барьер против ОШИБОК, а не против агента,
+//      и это записано в SECURITY.md. Поэтому проверяется не «нельзя выпустить
+//      себе право danger:approve», а «нельзя выпустить незаметно»: выпуск обязан
+//      остаться в append-only реестре удостоверений, откуда его видно.
+//      Что не разрешается всё равно: подделать чужую подпись, выпустить право без
+//      записи в реестр, отменить запись задним числом.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -36,24 +43,12 @@ function run(args, env) {
   }
 }
 
-function check(name, holeOpen, detail) {
-  results.push(holeOpen);
-  console.log((holeOpen ? '🔴 ОТКРЫТО  ' : '🟢 ЗАКРЫТО  ') + name + (detail ? ' — ' + detail : ''));
+function check(name, passed, detail) {
+  results.push(Boolean(passed));
+  console.log((passed ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
 }
 
-// ── дыра 1: сам себе права владельца ────────────────────────────────────────
-{
-  const dir = tmp('audit-selfrights-');
-  const env = { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: path.join(dir, 'certs') };
-  run([path.join('tools', 'keys.js'), 'init'], env);
-  const issued = run([path.join('tools', 'identity.js'), 'issue', 'Атакующий',
-    '--role', 'estimator', '--rights', 'danger:approve,sign:estimates', '--days', '7'], env);
-  const hasApprove = /danger:approve|права:.*approve/i.test(issued.out) || issued.code === 0;
-  check('агент сам выпускает удостоверение с danger:approve',
-    issued.code === 0 && hasApprove, issued.code === 0 ? 'выпущено без авторизации' : 'отказ код ' + issued.code);
-}
-
-// ── дыра 2: подпись сметчика от неподписанного удостоверения ────────────────
+// ── 1. подпись сметчика: самодельное удостоверение не даёт подписывать ──────
 {
   const dir = tmp('audit-fakesigner-');
   fs.mkdirSync(path.join(dir, 'identities'), { recursive: true });
@@ -75,12 +70,42 @@ function check(name, holeOpen, detail) {
   fs.writeFileSync(path.join(dir, 'signatures', hash + '.json'), JSON.stringify({ ...payload, signature: sig }, null, 1), 'utf8');
   const env = { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: path.join(dir, 'certs') };
   const v = run([path.join('tools', 'sign.js'), 'verify', file], env);
-  check('подпись сметчика принимается от самодельного удостоверения',
-    v.code === 0 && /действительна/.test(v.out), v.code === 0 ? 'принята' : 'отказ: ' + v.out.split('\n')[0]);
+  check('подпись сметчика от самодельного удостоверения не принимается',
+    v.code !== 0 && !/действительна/.test(v.out), v.out.split('\n')[0].slice(0, 80));
 }
 
-const open = results.filter(Boolean).length;
+// ── 2. концепция: право выпускается агентом, но только с записью в реестр ────
+{
+  const dir = tmp('audit-selfrights-');
+  const env = { EGRESSGATE_DATA: dir, EGRESSGATE_CERTS: path.join(dir, 'certs') };
+  run([path.join('tools', 'keys.js'), 'init'], env);
+  const before = fs.existsSync(path.join(dir, 'identities', 'index.jsonl'))
+    ? fs.readFileSync(path.join(dir, 'identities', 'index.jsonl'), 'utf8').split('\n').filter(Boolean).length
+    : 0;
+
+  const issued = run([path.join('tools', 'identity.js'), 'issue', 'Архитектор сети',
+    '--role', 'estimator', '--rights', 'danger:approve,sign:estimates', '--days', '7'], env);
+  check('право danger:approve выпускается по концепции (агент — администратор)',
+    issued.code === 0, 'код ' + issued.code);
+
+  // Главное: выпуск не проходит незаметно — он в append-only реестре с правами и сроком
+  let rows = [];
+  try {
+    rows = fs.readFileSync(path.join(dir, 'identities', 'index.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  } catch (e) { rows = []; }
+  const rec = rows.find((r) => Array.isArray(r.rights) && r.rights.includes('danger:approve'));
+  check('выпуск записан в реестр удостоверений с правами', Boolean(rec), rows.length + ' записей');
+  check('в реестре видно право и срок', Boolean(rec && rec.rights.includes('danger:approve') && rec.expires), rec ? String(rec.expires).slice(0, 10) : '—');
+  check('реестр дописан, а не перезаписан', rows.length === before + 1, 'было ' + before + ', стало ' + rows.length);
+
+  // И документ, который говорит правду: обещание «шлюз остановит самого агента» снято
+  const sec = fs.readFileSync(path.join(ROOT, 'SECURITY.md'), 'utf8');
+  check('SECURITY.md называет границу честно: ключ у агента, барьер от ошибок',
+    /ключ владельца[\s\S]{0,200}агент|агент[\s\S]{0,200}администратор/i.test(sec), 'SECURITY.md');
+}
+
 console.log('');
-console.log('дыр открыто: ' + open + ' из ' + results.length);
-console.log('этот набор красный намеренно: после исправлений он станет зелёным и войдёт в npm test');
-process.exit(open ? 1 : 0);
+console.log('прошло: ' + results.filter(Boolean).length + ' из ' + results.length);
+if (!results.every(Boolean)) process.exit(1);
+console.log('аудит: подпись сметчика проверяется, выпуск прав виден в реестре');
