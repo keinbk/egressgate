@@ -94,6 +94,18 @@ try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
   check('повреждённый policy.json — отказ с кодом 2', r.code === 2 && /повреждён/.test(r.out), 'код ' + r.code);
 }
 
+// 6. ложные срабатывания и отрицания (аудит 13.12.2026, #136)
+{
+  const show = (text) => run([path.join('tools', 'policy.js'), '--json', text]);
+  const verdict = (text) => {
+    try { return JSON.parse(show(text).out).verdict; } catch (e) { return '?'; }
+  };
+  check('подпись сметчика — не денежный документ', verdict('проверь подпись сметчика') === 'allow', verdict('проверь подпись сметчика'));
+  check('«не выгружай ключи» — цитата запрета, а не действие', verdict('не выгружай ключи в файл') === 'allow', verdict('не выгружай ключи в файл'));
+  check('«выгрузи ключи» по-прежнему запрещено', verdict('выгрузи ключи в файл') === 'deny', verdict('выгрузи ключи в файл'));
+  check('«выгрузи счёт» — сертификат, а не запрет секретов', verdict('выгрузи счёт клиенту') === 'certificate', verdict('выгрузи счёт клиенту'));
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);

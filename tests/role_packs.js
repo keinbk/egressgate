@@ -74,6 +74,22 @@ function run(args, env) {
   check('в снимке есть версии коэффициентов', snap.profile && snap.profile.coefficients.length === 2 && snap.profile.coefficients.every((c) => c.id && c.version), JSON.stringify(snap.profile && snap.profile.coefficients));
   fs.rmSync(snapDir, { recursive: true, force: true });
 
+  // битый профиль роли — поломка, а не «профиля нет» (аудит 13.12.2026, #134):
+  // иначе агент молча остаётся без правил, а сертификат ссылается на «пустой» профиль
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-broken-'));
+    fs.mkdirSync(path.join(tmp, 'broken'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'broken', 'profile.json'), '{ это не json', 'utf8');
+    const probe = execFileSync(process.execPath, ['-e',
+      "const p=require('" + path.join(ROOT, 'tools', 'role_pack.js').replace(/\\/g, '/') + "');"
+      + "const r=p.pack('broken');console.log(JSON.stringify({r:r===null,why:p.lastError()}))"],
+    { encoding: 'utf8', cwd: ROOT, env: { ...process.env, ROLE_PACKS_DIR: tmp } });
+    let d = null;
+    try { d = JSON.parse(String(probe).trim().split('\n').pop()); } catch (e) { d = null; }
+    check('битый профиль роли виден как поломка', Boolean(d && d.r === true && /не читается/.test(String(d.why))), d ? String(d.why).slice(0, 40) : 'нет ответа');
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
   const okAll = results.every(Boolean);
   console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
   if (!okAll) process.exit(1);

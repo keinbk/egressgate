@@ -38,9 +38,29 @@ function sha(obj) {
 }
 
 // Собирает профиль: профиль + общая база. Хеш — от содержимого без прав/путей.
+//
+// Разница между «роли нет» и «профиль есть, но битый»: первое — законный случай
+// (сотруднику достанется общий набор), второе — поломка, и её нельзя выдавать за
+// «профиля нет»: иначе агент тихо останется без правил (аудит 13.12.2026, #134).
+let lastError = '';
+
 function pack(role) {
+  lastError = '';
   const base = path.join(DIR, role);
-  const own = readJson(path.join(base, 'profile.json'));
+  const profileFile = path.join(base, 'profile.json');
+  let own = null;
+  if (fs.existsSync(profileFile)) {
+    try {
+      own = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
+    } catch (e) {
+      lastError = 'профиль роли «' + role + '» не читается: ' + String(e.message).slice(0, 60);
+      return null;
+    }
+    if (!own || typeof own !== 'object' || Array.isArray(own)) {
+      lastError = 'профиль роли «' + role + '» испорчен: ожидался объект';
+      return null;
+    }
+  }
   if (!own) return null;
   const commonBase = path.join(DIR, 'common');
   const common = readJson(path.join(commonBase, 'profile.json')) || { rights: [], rules: [], knowledge: [] };
@@ -189,4 +209,4 @@ if (require.main === module) {
   process.exit(2);
 }
 
-module.exports = { pack, all, validate, markdown };
+module.exports = { pack, all, validate, markdown, lastError: () => lastError };

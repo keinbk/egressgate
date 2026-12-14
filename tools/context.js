@@ -254,7 +254,12 @@ function cmdAssemble() {
   const excluded = rules.filter((r) => losers.has(r.id));
   const dropped = [...droppedRules, ...droppedKnowledge];
 
+  // роли назвали, а пакет роли не читается — это поломка, а не «роль без правил»:
+  // сборка контекста обязана сказать, иначе решение принимается на неполных правилах
   const profile = roleName ? rolePack.pack(roleName) : null;
+  if (roleName && !profile && rolePack.lastError && rolePack.lastError()) {
+    return { error: rolePack.lastError() };
+  }
   let body = packMarkdown(task, cls, route, effective, knowledge, conflicts, dropped, excluded);
   if (profile) {
     body = body + '\nПрофиль: ' + profile.role + ' v' + profile.version + ' · хеш ' + profile.profile_hash

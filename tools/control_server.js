@@ -243,6 +243,11 @@ async function handler(req, res) {
         } catch (e) { proofOk = false; }
         if (!proofOk) return json(res, 403, { ok: false, why: 'подпись запроса не сходится' });
         const p2 = rolePack.pack(rec.role);
+        // профиль роли есть, но битый — это поломка, а не «нет профиля»: отказ, чтобы
+        // агент не остался молча без правил (аудит 13.12.2026, #134)
+        if (!p2 && rolePack.lastError && rolePack.lastError()) {
+          return json(res, 500, { ok: false, why: rolePack.lastError() });
+        }
         if (p2) {
           const bundle = Object.assign({}, base, {
             role: p2.role,
