@@ -34,7 +34,7 @@ a normal agent        "I was careful, I think I checked"   → sends
 an agent behind the gate  "here is a pass for a file with this hash" → and only then sends
 ```
 
-## Two jobs, one gate
+## Two jobs inside: routing and release
 
 ```
 routing   address server for rules, skills and knowledge (10.1 / 10.2 / 10.3, mask = importance)
