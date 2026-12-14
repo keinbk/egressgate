@@ -177,6 +177,19 @@ try {
 } catch (e) {}
 try { fs.unlinkSync(path.join(DATA, 'registry.jsonl')); } catch (e) {}
 
+// 8. битое состояние не превращается в пустое (аудит 13.12.2026, #134):
+// пишущие команды обязаны отказать, иначе первая же запись затрёт историю соединений
+{
+  const st = path.join(DATA, 'conntrack.json');
+  const before = fs.existsSync(st) ? fs.readFileSync(st, 'utf8') : '';
+  fs.writeFileSync(st, '{ состояние испорчено', 'utf8');
+  const open = run([path.join('tools', 'firewall.js'), 'open', 'проверка битого состояния']);
+  check('на битом состоянии пишущая команда отказывает (код 14)', open.code === 14, 'код ' + open.code);
+  check('отказ объясняет, что состояние повреждено', /состояние .*повреждено|не читается/i.test(open.out), (open.out.split('\n')[0] || '').slice(0, 60));
+  check('битый файл не перезаписан', fs.readFileSync(st, 'utf8') === '{ состояние испорчено', 'файл на месте');
+  if (before) fs.writeFileSync(st, before, 'utf8'); else fs.unlinkSync(st);
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);

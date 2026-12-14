@@ -33,12 +33,20 @@ const APPROVALS = path.join(DATA, 'approvals.json');
 const APPROVAL_TTL_MIN = 15;
 const CERT_TTL_HOURS = 24;
 
+// Битое состояние — стоп для всех пишущих команд: иначе первая же запись затрёт историю
+// соединений (аудит 13.12.2026, #134: «битое превращалось в пустое»).
 function loadState() {
+  if (!fs.existsSync(STATE)) return { flows: [], seq: 0 };
+  let s;
   try {
-    return JSON.parse(fs.readFileSync(STATE, 'utf8'));
+    s = JSON.parse(fs.readFileSync(STATE, 'utf8'));
   } catch (e) {
-    return { flows: [], seq: 0 };
+    return { flows: [], seq: 0, broken: 'состояние не читается: ' + String(e.message).slice(0, 60) };
   }
+  if (!s || typeof s !== 'object' || Array.isArray(s) || !Array.isArray(s.flows)) {
+    return { flows: [], seq: 0, broken: 'состояние испорчено: нет списка соединений' };
+  }
+  return s;
 }
 function saveState(s) {
   atomic.writeJsonAtomic(STATE, s);
@@ -421,6 +429,17 @@ if (MUTATING.has(String(cmd || ''))) {
 }
 
 const st = loadState();
+
+// Битое состояние: пишущие команды не запускаем, иначе история соединений затрётся пустотой
+if (st.broken && MUTATING.has(String(cmd || ''))) {
+  console.log('❌ ОТКАЗ: состояние соединений повреждено — ' + st.broken);
+  console.log('   почини data/conntrack.json или восстанови из бэкапа: перезаписывать историю не буду');
+  process.exit(14);
+}
+if (st.broken && (!cmd || cmd === 'status')) {
+  console.log('⚠️ состояние соединений повреждено — ' + st.broken);
+  console.log('   пишущие команды откажутся работать, пока файл не починен (код 14)');
+}
 
 if (!cmd || cmd === 'status') {
   if (!st.flows.length) {
