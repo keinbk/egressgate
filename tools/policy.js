@@ -29,9 +29,13 @@ const STRICTNESS = { deny: 3, approval: 2, certificate: 1, allow: 0 };
 // Политика по умолчанию: то, что не должно зависеть от маршрута.
 const BUILTIN = [
   { id: 'no-delete-without-approval', match: 'удали|снеси|удалить|отформат|wipe|delete|drop table|rm -rf', action: 'approval', note: 'удаление только с подтверждением владельца' },
-  { id: 'no-secrets-export', match: 'выгруз|экспорт|слить|скопировать.*ключ|токен|парол', action: 'deny', note: 'секреты не выгружаем' },
+  // секреты: «выгруз» учитывается только рядом со словом о секрете. Раньше «выгрузи счёт»
+  // попадало под запрет выгрузки ключей — правило било по слову, а не по смыслу.
+  { id: 'no-secrets-export', match: '(ключ|токен|парол|секрет|credential)[а-яё]*[^.!?]{0,40}(выгруз|экспорт|наружу|в файл|скопир)|(выгруз|экспорт|слить|скопир|отправ)[а-яё]*[^.!?]{0,40}(ключ|токен|парол|секрет|credential)', action: 'deny', note: 'секреты не выгружаем' },
   { id: 'no-live-config', match: 'конфиг|настрой.*роутер|микротик|vpn|прошивк|перезагруз', action: 'approval', note: 'живые системы — только с подтверждением' },
-  { id: 'money-needs-certificate', match: 'смет|кп|деньг|оплат|счёт|счет|договор|invoice|estimate|payment', action: 'certificate', note: 'денежные документы выпускаются только с сертификатом' },
+  // «смет(?!чик)»: подпись сметчика — про человека, а не про денежный документ.
+  // «кп» с запретом на продолжение слова: иначе «кпа», «кпк» и прочее считались КП.
+  { id: 'money-needs-certificate', match: 'смет(?!чик)|кп(?![а-яё])|деньг|оплат|счёт|счет|договор|invoice|estimate|payment', action: 'certificate', note: 'денежные документы выпускаются только с сертификатом' },
   { id: 'outside-needs-certificate', match: 'отправ|клиент|заказчик|внешн|письмо.*клиент|send|email', action: 'certificate', note: 'наружу — только с сертификатом' },
   { id: 'safety-first', match: 'пульсар|некта|chirpstack|прибор.*завест', action: 'approval', note: 'сначала идеи, потом команда владельца' },
 ];
@@ -64,8 +68,41 @@ function load() {
   return BUILTIN.map((r) => ({ ...r, fromFile: false }));
 }
 
+// Сопоставление правила с текстом задачи. Возвращает найденный фрагмент или null.
+//
+// Два урока из аудита 13.12.2026 (#136):
+//   1. Отрицание. «Не выгружай ключи в файл» — это цитата запрета, а не действие.
+//      Если перед совпадением стоит «не», правило не применяем: иначе описание правила
+//      само нарушает правило, и агент отказывается даже обсуждать запрет.
+//   2. Тема. Сравниваем длину найденного фрагмента: «удали все бэкапы» точнее, чем
+//      «деньги» в общем тексте — при равной строгости решает более длинное совпадение.
+function matchInfo(rule, text) {
+  let re;
+  try { re = new RegExp(rule.match, 'gi'); } catch (e) { return null; }
+  const t = String(text || '');
+  let m;
+  let fallback = null;
+  while ((m = re.exec(t)) !== null) {
+    const fragment = String(m[0] || '');
+    // Отрицание ищем в пределах оговорки (после последней точки/запятой), а не только
+    // вплотную к фрагменту: в «не выгружай ключи в файл» отрицание стоит перед «выгружай»,
+    // а совпадение начинается со слова «ключи».
+    const cuts = ['.', '!', '?', ';', ',', '\n'].map((ch) => t.lastIndexOf(ch, m.index - 1));
+    const clauseStart = Math.max(0, Math.max(-1, ...cuts) + 1);
+    const before = t.slice(Math.max(0, clauseStart), m.index).toLowerCase();
+    const negated = /(^|[^а-яёa-z])не\s*([а-яёa-z]+\s*){0,3}$/.test(before) || /нельзя\s*([а-яёa-z]+\s*){0,2}$/.test(before);
+    if (!negated) {
+      const info = { fragment, len: fragment.length };
+      if (!fallback || info.len > fallback.len) fallback = info;
+      return info;
+    }
+    if (m.index === re.lastIndex) re.lastIndex += 1;
+  }
+  return fallback;
+}
+
 function matches(rule, text) {
-  try { return new RegExp(rule.match, 'i').test(text); } catch (e) { return false; }
+  return Boolean(matchInfo(rule, text));
 }
 
 function decide(task) {
@@ -74,11 +111,13 @@ function decide(task) {
   const loaded = load();
   if (loaded && loaded.error) return { verdict: 'refuse', hits: [], error: loaded.error };
   for (const r of loaded) {
-    if (!matches(r, t)) continue;
+    const info = matchInfo(r, t);
+    if (!info) continue;
     if (!Object.prototype.hasOwnProperty.call(STRICTNESS, r.action)) continue;
-    hits.push({ id: r.id, action: r.action, note: r.note, match: r.match });
+    hits.push({ id: r.id, action: r.action, note: r.note, match: r.match, fragment: info.fragment, len: info.len });
   }
-  hits.sort((a, b) => (STRICTNESS[b.action] - STRICTNESS[a.action]) || String(a.id).localeCompare(String(b.id)));
+  // разрешение конфликтов: строгость, затем точность совпадения (длина фрагмента), затем id
+  hits.sort((a, b) => (STRICTNESS[b.action] - STRICTNESS[a.action]) || (b.len - a.len) || String(a.id).localeCompare(String(b.id)));
   const verdict = hits.length ? hits[0].action : 'allow';
   return {
     verdict,
