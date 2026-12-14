@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+Ничего пока.
+
+## [0.80.0] — 2026-12-14
+
 ### Исправлено (аудит 0.79.0: запрет политики, ротация, замок, тип, подтверждения)
 
 - `tools/firewall.js`: `certify` отказывает для `deny` и `rejected` (и `sent`), `send`
@@ -2597,7 +2601,8 @@ pm test
 [0.44.0]: https://github.com/keinbk/egressgate/releases/tag/v0.44.0
 [0.43.1]: https://github.com/keinbk/egressgate/releases/tag/v0.43.1
 [0.79.0]: https://github.com/keinbk/egressgate/releases/tag/v0.79.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.79.0...HEAD
+[0.80.0]: https://github.com/keinbk/egressgate/releases/tag/v0.80.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.80.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
