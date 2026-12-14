@@ -21,13 +21,25 @@ const ROOT = path.join(__dirname, '..', '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const DIR = path.join(DATA, 'identities');
 
+// Имя удостоверения — часть пути к файлу: только латиница, цифры, точка, дефис,
+// подчёркивание (как при выдаче). Без проверки id вида «../keys/private» уводил
+// чтение из каталога identities (аудит 0.79.0, EG-12).
+const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function validId(id) {
+  const s = String(id || '');
+  return ID_RE.test(s) && !s.includes('..');
+}
+
 function fileOf(id) {
+  if (!validId(id)) return '';
   return path.join(DIR, String(id) + '.json');
 }
 
 // load: читает файл. Битый или пропавший файл — это отказ с причиной, а не пустота.
 function load(id) {
   const p = fileOf(id);
+  if (!p) return { ok: false, why: 'недопустимый id удостоверения: ' + String(id), rec: null };
   if (!fs.existsSync(p)) return { ok: false, why: 'нет удостоверения ' + id, rec: null };
   let rec;
   try {
@@ -84,4 +96,4 @@ function hasRight(rec, right) {
   return rightsOf(rec).includes(right);
 }
 
-module.exports = { DIR, DATA, fileOf, load, verify, loadChecked, rightsOf, hasRight };
+module.exports = { DIR, DATA, ID_RE, validId, fileOf, load, verify, loadChecked, rightsOf, hasRight };

@@ -19,89 +19,105 @@ const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const WORKERS = path.join(DATA, 'workers.json');
 const ALIVE_MS = Number(process.env.WORKER_ALIVE_MS || 5 * 60 * 1000);
-// замок диспетчера: одновременно раздаёт задачи только один узел.
-// умерший узел перестаёт продлевать замок, и его перехватывает следующий.
-const LOCK_DIR = path.join(DATA, 'dispatch.lock.d');
-const LOCK_OWNER_FILE = path.join(LOCK_DIR, 'owner.json');
-const LOCK_LEASE_MS = Number(process.env.DISPATCH_LEASE_MS || 30000);
-const LOCK_OWNER = 'dispatch-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+const lockLib = require('./lib/lock');
+const atomic = require('./lib/atomic');
+// Замок диспетчера — общий с арендой задач (tools/lib/lock.js, tasks.lock.d):
+// отдельных собственных замков больше нет (аудит 0.79.0, EG-01). Два диспетчера
+// и CLI аренды сериализуются одним механизмом с PID и токеном владельца.
+const LOCK_DIR = path.join(DATA, 'tasks.lock.d');
 
+function loadWorkersChecked() {
+  if (!fs.existsSync(WORKERS)) return { ok: true, workers: [] };
+  let d;
+  try { d = JSON.parse(fs.readFileSync(WORKERS, 'utf8')); } catch (e) {
+    return { ok: false, broken: 'реестр работников не читается: ' + String(e.message).slice(0, 80), workers: [] };
+  }
+  const rows = Array.isArray(d) ? d : (d && Array.isArray(d.workers) ? d.workers : null);
+  if (!rows) return { ok: false, broken: 'реестр работников испорчен: нет списка работников', workers: [] };
+  return { ok: true, workers: rows };
+}
 function loadWorkers() {
-  try {
-    const d = JSON.parse(fs.readFileSync(WORKERS, 'utf8'));
-    return Array.isArray(d) ? d : (Array.isArray(d.workers) ? d.workers : []);
-  } catch (e) { return []; }
+  const r = loadWorkersChecked();
+  return r.ok ? r.workers : [];
 }
 function saveWorkers(rows) {
   fs.mkdirSync(path.dirname(WORKERS), { recursive: true });
-  fs.writeFileSync(WORKERS, JSON.stringify({ workers: rows }, null, 1), 'utf8');
+  atomic.writeJsonAtomic(WORKERS, { workers: rows });
+}
+function withWorkersLock(fn) {
+  const h = lockLib.acquire(DATA, 'workers', { waitMs: 10000, staleMs: 20000 });
+  if (!h.ok) return { ok: false, why: 'реестр работников занят другим процессом' };
+  try { return fn(); } finally { h.release(); }
 }
 function now() { return Date.now(); }
 function workerAdd(id, profile, capabilities) {
-  const rows = loadWorkers();
-  if (!id) return { ok: false, why: 'нужен --id' };
-  if (!profile) return { ok: false, why: 'нужен --profile' };
-  const caps = String(capabilities || '').split(',').map((x) => x.trim()).filter(Boolean);
-  if (!caps.length) return { ok: false, why: 'нужны --capabilities' };
-  const cur = rows.find((w) => w.id === id);
-  if (cur) {
-    cur.profile_id = profile;
-    cur.capabilities = caps;
-    cur.heartbeat = new Date().toISOString();
-  } else {
-    rows.push({ id, profile_id: profile, capabilities: caps, heartbeat: new Date().toISOString(), added: new Date().toISOString() });
-  }
-  saveWorkers(rows);
-  return { ok: true, worker: rows.find((w) => w.id === id) };
+  return withWorkersLock(() => {
+    const loaded = loadWorkersChecked();
+    if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — реестр не трогаю' };
+    const rows = loaded.workers;
+    if (!id) return { ok: false, why: 'нужен --id' };
+    if (!profile) return { ok: false, why: 'нужен --profile' };
+    const caps = String(capabilities || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!caps.length) return { ok: false, why: 'нужны --capabilities' };
+    const cur = rows.find((w) => w.id === id);
+    if (cur) {
+      cur.profile_id = profile;
+      cur.capabilities = caps;
+      cur.heartbeat = new Date().toISOString();
+    } else {
+      rows.push({ id, profile_id: profile, capabilities: caps, heartbeat: new Date().toISOString(), added: new Date().toISOString() });
+    }
+    saveWorkers(rows);
+    return { ok: true, worker: rows.find((w) => w.id === id) };
+  });
 }
 function heartbeat(id) {
-  const rows = loadWorkers();
-  const w = rows.find((x) => x.id === id);
-  if (!w) return { ok: false, why: 'нет работника ' + id };
-  w.heartbeat = new Date().toISOString();
-  saveWorkers(rows);
-  return { ok: true, worker: w };
+  return withWorkersLock(() => {
+    const loaded = loadWorkersChecked();
+    if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — реестр не трогаю' };
+    const rows = loaded.workers;
+    const w = rows.find((x) => x.id === id);
+    if (!w) return { ok: false, why: 'нет работника ' + id };
+    w.heartbeat = new Date().toISOString();
+    saveWorkers(rows);
+    return { ok: true, worker: w };
+  });
 }
 function alive(w) {
   return now() - new Date(w.heartbeat).getTime() <= ALIVE_MS;
 }
 function candidates(task) {
-  return loadWorkers().filter((w) => alive(w)
+  const loaded = loadWorkersChecked();
+  if (!loaded.ok) return [];
+  return loaded.workers.filter((w) => alive(w)
     && (!task.profile_id || w.profile_id === task.profile_id)
     && (task.required_capabilities || []).every((c) => (w.capabilities || []).includes(c)));
 }
 function lockAge() {
-  try { return Date.now() - fs.statSync(LOCK_DIR).mtimeMs; } catch (e) { return null; }
+  try { return Date.now() - fs.statSync(path.join(LOCK_DIR, 'owner.json')).mtimeMs; } catch (e) { return null; }
 }
 function lockHolder() {
-  try { return JSON.parse(fs.readFileSync(LOCK_OWNER_FILE, 'utf8')); } catch (e) { return null; }
+  try { return JSON.parse(fs.readFileSync(path.join(LOCK_DIR, 'owner.json'), 'utf8')); } catch (e) { return null; }
 }
+// Совместимость CLI/экспорта: замок берётся общим lib/lock и живёт только в процессе владельца.
 function lockAcquire() {
-  try {
-    fs.mkdirSync(LOCK_DIR, { recursive: false });
-  } catch (e) {
-    if (e.code !== 'EEXIST') return false;
-    const age = lockAge();
-    if (age === null || age <= LOCK_LEASE_MS) return false;
-    // прошлый диспетчер молчит дольше аренды — забираем замок
-    try { fs.rmSync(LOCK_DIR, { recursive: true, force: true }); } catch (e2) { return false; }
-    try { fs.mkdirSync(LOCK_DIR, { recursive: false }); } catch (e3) { return false; }
-  }
-  fs.writeFileSync(LOCK_OWNER_FILE, JSON.stringify({ owner: LOCK_OWNER, at: new Date().toISOString() }), 'utf8');
+  if (lockAcquire._held) return true;
+  const h = lockLib.acquire(DATA, 'tasks', { waitMs: 0, staleMs: 20000 });
+  if (!h.ok) return false;
+  lockAcquire._held = h;
   return true;
 }
-function lockHeartbeat() {
-  try { fs.utimesSync(LOCK_DIR, new Date(), new Date()); } catch (e) { /* замка уже нет */ }
-}
 function lockRelease() {
-  const cur = lockHolder();
-  if (cur && cur.owner !== LOCK_OWNER) return false;
-  try { fs.rmSync(LOCK_DIR, { recursive: true, force: true }); } catch (e) { return false; }
+  if (!lockAcquire._held) return false;
+  lockAcquire._held.release();
+  lockAcquire._held = null;
   return true;
 }
 
-function dispatch(taskId, leaseMs) {
-  const tasks = lease.load();
+function dispatchLocked(taskId, leaseMs) {
+  const loaded = lease.loadChecked();
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — задачу не выдаю' };
+  const tasks = loaded.tasks;
   const task = tasks.find((t) => t.task_id === taskId);
   if (!task) return { ok: false, why: 'нет задачи ' + taskId };
   if (task.status === 'done') return { ok: false, why: 'задача уже выполнена' };
@@ -117,27 +133,28 @@ function dispatch(taskId, leaseMs) {
   if (task.status === 'claimed' && task.lease_expires_at && new Date(task.lease_expires_at).getTime() > now()) {
     return { ok: false, why: 'задача занята: ' + task.lease_owner, lease_owner: task.lease_owner };
   }
-  if (!lockAcquire()) {
-    return { ok: false, why: 'диспетчер занят другим узлом — задача ждёт', busy: true };
-  }
-  try {
-    lockHeartbeat();
-    const list = candidates(task);
+  const wl = loadWorkersChecked();
+  if (!wl.ok) return { ok: false, why: 'ОТКАЗ: ' + wl.broken + ' — работника не выбираю' };
+  const list = wl.workers.filter((w) => alive(w)
+    && (!task.profile_id || w.profile_id === task.profile_id)
+    && (task.required_capabilities || []).every((c) => (w.capabilities || []).includes(c)));
   if (!list.length) return { ok: false, why: 'нет подходящего работника (профиль ' + (task.profile_id || '—') + ', операции ' + (task.required_capabilities || []).join(',') + ')' };
-  // меньше всего активных аренд — туда и отдаём
-  const active = lease.load().filter((t) => t.status === 'claimed');
+  const active = tasks.filter((t) => t.status === 'claimed');
   list.sort((a, b) => {
     const la = active.filter((t) => t.lease_owner === a.id).length;
     const lb = active.filter((t) => t.lease_owner === b.id).length;
     return la - lb || String(a.id).localeCompare(String(b.id));
   });
-    const w = list[0];
-    const r = lease.claim(taskId, w.id, leaseMs);
-    if (!r.ok) return r;
-    return { ok: true, worker: w.id, task: r.task };
-  } finally {
-    lockRelease();
-  }
+  const w = list[0];
+  const r = lease.claim(taskId, w.id, leaseMs);
+  if (!r.ok) return r;
+  return { ok: true, worker: w.id, task: r.task };
+}
+
+function dispatch(taskId, leaseMs) {
+  const r = lease.withLock(() => dispatchLocked(taskId, leaseMs), 250);
+  if (r && r.lockBusy) return { ok: false, busy: true, why: 'диспетчер занят другим узлом — задача ждёт' };
+  return r;
 }
 
 if (require.main === module) {
@@ -148,12 +165,16 @@ if (require.main === module) {
     if (sub === 'heartbeat') { const r = heartbeat(arg('--id')); console.log(r.ok ? 'жив: ' + r.worker.id : r.why); process.exit(r.ok ? 0 : 1); }
     if (sub === 'remove') {
       const id = arg('--id');
-      const rows = loadWorkers();
-      const left = rows.filter((w) => w.id !== id);
-      if (left.length === rows.length) { console.log('нет работника ' + id); process.exit(1); }
-      saveWorkers(left);
-      console.log('работник снят: ' + id);
-      process.exit(0);
+      const r = withWorkersLock(() => {
+        const loaded = loadWorkersChecked();
+        if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — реестр не трогаю' };
+        const left = loaded.workers.filter((w) => w.id !== id);
+        if (left.length === loaded.workers.length) return { ok: false, why: 'нет работника ' + id };
+        saveWorkers(left);
+        return { ok: true };
+      });
+      console.log(r.ok ? 'работник снят: ' + id : r.why);
+      process.exit(r.ok ? 0 : 1);
     }
     if (sub === 'list' || !sub) {
       const rows = loadWorkers();
@@ -171,7 +192,7 @@ if (require.main === module) {
     if (sub === 'status') {
       const age = lockAge();
       const h = lockHolder();
-      console.log(age === null ? 'замок свободен' : 'замок: ' + (h ? h.owner : '?') + ' · ' + Math.round(age / 1000) + ' с назад · аренда ' + Math.round(LOCK_LEASE_MS / 1000) + ' с');
+      console.log(age === null ? 'замок свободен' : 'замок: ' + (h ? (h.owner || ('pid ' + h.pid)) : '?') + ' · ' + Math.round(age / 1000) + ' с назад · замок общий с арендой задач');
       process.exit(0);
     }
     if (sub === 'release') {
@@ -180,10 +201,19 @@ if (require.main === module) {
       process.exit(ok ? 0 : 1);
     }
   }
-  if (cmd === 'reap') { const n = lease.reap(); console.log('освобождено: ' + n); process.exit(0); }
+  if (cmd === 'reap') {
+    const r = lease.withLock(() => lease.reap(), 10000);
+    if (!r || r.ok === false) { console.log((r && r.why) || 'не удалось взять замок задач'); process.exit(1); }
+    console.log('освобождено: ' + r.freed);
+    process.exit(0);
+  }
   if (cmd === 'status') {
-    const tasks = lease.load();
-    const rows = loadWorkers();
+    const tl = lease.loadChecked();
+    if (!tl.ok) { console.log('ОТКАЗ: ' + tl.broken); process.exit(14); }
+    const wl = loadWorkersChecked();
+    if (!wl.ok) { console.log('ОТКАЗ: ' + wl.broken); process.exit(14); }
+    const tasks = tl.tasks;
+    const rows = wl.workers;
     console.log('работников: ' + rows.length + ' · задач: ' + tasks.length);
     for (const t of tasks) console.log('  ' + t.task_id.padEnd(12) + t.status.padEnd(9) + (t.profile_id || '—').padEnd(12) + 'владелец: ' + (t.lease_owner || '—'));
     process.exit(0);
@@ -192,4 +222,4 @@ if (require.main === module) {
   process.exit(2);
 }
 
-module.exports = { dispatch, workerAdd, heartbeat, loadWorkers, saveWorkers, candidates, lockAge, lockHolder, lockAcquire, lockRelease, LOCK_DIR, LOCK_LEASE_MS };
+module.exports = { dispatch, workerAdd, heartbeat, loadWorkers, loadWorkersChecked, saveWorkers, candidates, lockAge, lockHolder, lockAcquire, lockRelease, LOCK_DIR };

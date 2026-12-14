@@ -114,6 +114,32 @@ control plane        /api/health не входит в лимит 120/мин (NAT
 Проверки: `tests/audit_079.js` (новый), `tests/approvals.js`, `tests/signing.js`,
 `tests/security.js`, `tests/control.js`.
 
+Исправлено по полному аудиту 0.79.0 (14.12.2026, P1):
+
+```
+задачи и диспетчер     один общий замок lib/lock (tasks.lock.d, PID+токен) для
+                       task_lease.js и dispatch.js; dispatch больше не обходит его;
+                       повреждённые tasks.json / workers.json — отказ, файл не затирается
+подтверждения          match() читает, проверяет и гасит «да» под общим замком:
+                       два процесса не потребляют одно подтверждение
+порты                  ports.run запускается без shell (splitCommand) и проходит
+                       danger-политику/подтверждение, как exec.js
+control plane          /api/presence и /api/relay требуют подпись ключом участника
+                       над сообщением с at (окно 5 минут, повтор отклоняется)
+обмен файлами          box/worker — только безопасные идентификаторы; пути
+                       проверяются на выход за SHARE; символические ссылки не берутся
+удостоверения          проверка id вынесена в tools/lib/identities.js (без ../)
+anycast                ошибка записи dead-letter не глотается — сохраняется в
+                       job.dead_letter_error рядом с задачей
+шина                   повреждённые таблицы/журнал — отказ, а не пустые данные;
+                       доставка одного процесса за раз (контракт at-least-once)
+CI                     audit_danger.js --strict обязателен, || true убран
+```
+
+Проверки: `tests/audit_p1.js` (новый), `tests/task_lease.js`, `tests/task_lease_race.js`,
+`tests/dispatch.js`, `tests/failures.js`, `tests/approvals.js`, `tests/ports.js`,
+`tests/share.js`, `tests/sign.js`, `tests/bus.js`, `tests/audit_079.js`.
+
 Проверки исправленных пунктов: `tests/audit_holes.js`, `tests/sign.js`, `tests/security.js`,
 `tests/formats.js`, `tests/approvals.js`, `tests/bus.js`, `tests/ports.js`, `tests/smoke.js`,
 `tests/state_race.js`, `tests/control.js`, `tests/signing.js`.

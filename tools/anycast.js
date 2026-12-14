@@ -45,7 +45,13 @@ function deadLetter(job, why) {
       worker: String((job.claim && job.claim.owner) || ''),
     };
     fs.writeFileSync(path.join(DEAD, String(job.id) + '.json'), JSON.stringify(rec, null, 1), 'utf8');
-  } catch (e) { /* каталог недоступен — отказ уже в журнале очереди */ }
+    return { ok: true };
+  } catch (e) {
+    // Ошибку записи dead-letter не глотаем: вызывающий сохранит её в задаче
+    // (job.dead_letter_error), чтобы причина отказа не потерялась вместе с файлом
+    // (аудит 0.79.0, EG-15).
+    return { ok: false, error: String(e.message || e).slice(0, 160) };
+  }
 }
 function deadList() {
   if (!fs.existsSync(DEAD)) return [];
@@ -65,6 +71,7 @@ function deadRetry(id) {
     job.why = '';
     job.attempts = 0;
     job.error = '';
+    delete job.dead_letter_error;
     delete job.claim;
     queueReplace(rows);
     try { fs.rmSync(path.join(DEAD, id + '.json'), { force: true }); } catch (e) { /* уже нет */ }
@@ -399,7 +406,12 @@ async function drain(opts) {
       const r = await askModel(ollamaUrl('local'), localModel, job.prompt || job.task, (opts && opts.timeoutMs) || 60000);
       if (r.ok) { job.done = true; job.delivered = 'local'; job.answer = r.text; delivered = true; }
     }
-      if (!delivered && job.attempts >= 3) { job.failed = true; job.why = 'три попытки, никто не взял'; deadLetter(job, job.why); }
+      if (!delivered && job.attempts >= 3) {
+        job.failed = true;
+        job.why = 'три попытки, никто не взял';
+        const dl = deadLetter(job, job.why);
+        if (!dl.ok) job.dead_letter_error = dl.error;
+      }
       delete job.claim;
       busPublish('anycast.выполнено', doneEvent(job.task, job.delivered || 'no', job.model, {
         job: job.id,
@@ -615,9 +627,10 @@ function jobFail(id, why, worker) {
     job.failed = true;
     job.status = 'failed';
     job.error = String(why || '').slice(0, 200);
+    const dl = deadLetter(job, why);
+    if (!dl.ok) job.dead_letter_error = dl.error;
     queueReplace(rows);
-    deadLetter(job, why);
-    return { job };
+    return { job, dead_letter: dl.ok ? 'ok' : ('error: ' + dl.error) };
   });
 }
 

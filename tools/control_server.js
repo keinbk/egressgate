@@ -6,7 +6,8 @@
 //   GET  /api/health              жив ли, какая версия, сколько участников
 //   POST /api/lease               {id, nonce, proof} → аренда: права из роли, срок 72 ч
 //   GET  /api/rules               подписанный набор правил со сроком
-//   POST /api/relay               {id, text} → сообщение владельцу
+//   POST /api/presence            {id, event, at, proof} → отметка рабочего времени
+//   POST /api/relay               {id, text, at, proof} → сообщение владельцу
 //
 // Принцип: сотрудник присылает подпись своим ключом, сервер сверяет с публичным ключом
 // из удостоверения. Приватный ключ сотрудника никогда не покидает его машину.
@@ -55,6 +56,35 @@ function loadIdentity(id) {
   const s = String(id || '');
   if (!ID_RE.test(s)) return null;
   return identities.load(s).rec;
+}
+
+// Подписанный запрос от имени участника: at + proof, сообщение известно серверу,
+// подпись проверяется публичным ключом из удостоверения; повтор в окне 5 минут —
+// отказ (аудит 0.79.0, EG-10: presence и relay больше не верят одному id).
+function signedRequest(rec, at, proof, message, seenKey) {
+  const atMs = Date.parse(at);
+  if (!at || !proof) return { ok: false, code: 401, why: 'нужна подпись запроса: at и proof' };
+  if (!Number.isFinite(atMs) || Math.abs(Date.now() - atMs) > 5 * 60000) {
+    return { ok: false, code: 401, why: 'подпись запроса устарела (окно 5 минут)' };
+  }
+  let proofOk = false;
+  try {
+    proofOk = crypto.verify(null, Buffer.from(String(message), 'utf8'),
+      crypto.createPublicKey(rec.pubkey), Buffer.from(String(proof), 'base64'));
+  } catch (e) { proofOk = false; }
+  if (!proofOk) return { ok: false, code: 403, why: 'подпись запроса не сходится' };
+  const now = Date.now();
+  for (const [k, exp] of RULES_SEEN) if (now > exp) RULES_SEEN.delete(k);
+  if (RULES_SEEN.has(seenKey)) {
+    return { ok: false, code: 409, why: 'подписанный запрос уже использован — получи новый at' };
+  }
+  RULES_SEEN.set(seenKey, atMs + 5 * 60000);
+  while (RULES_SEEN.size > 5000) {
+    const old = RULES_SEEN.keys().next();
+    if (old.done) break;
+    RULES_SEEN.delete(old.value);
+  }
+  return { ok: true };
 }
 
 // Просроченные nonce убираем при каждой выдаче: без этого карта росла вечно.
@@ -336,13 +366,20 @@ async function handler(req, res) {
       return json(res, 200, { ok: true, hash: payload.hash, by: rec.name });
     }
 
-    if (p === '/api/presence' && req.method === 'POST') {      let body;
+    if (p === '/api/presence' && req.method === 'POST') {
+      let body;
       try { body = JSON.parse(await readBody(req)); } catch (e) { return json(res, 400, { ok: false, error: 'не JSON' }); }
       const rec = loadIdentity(String(body.id || ''));
       const v = validIdentity(rec);
       if (!v.ok) return json(res, 403, { ok: false, error: v.why });
       const event = String(body.event || '').toLowerCase();
       if (event !== 'start' && event !== 'stop') return json(res, 400, { ok: false, error: 'event: start или stop' });
+      const at = String(body.at || '');
+      const proof = String(body.proof || '');
+      const sig = signedRequest(rec, at, proof,
+        'presence:' + rec.id + ':' + event + ':' + at,
+        'presence:' + rec.id + ':' + at + ':' + crypto.createHash('sha256').update(proof).digest('hex').slice(0, 16));
+      if (!sig.ok) return json(res, sig.code, { ok: false, error: sig.why });
       const rights = roles.rightsOf(rec.role) || rec.rights || [];
       if (!rights.includes('track:time')) return json(res, 403, { ok: false, error: 'нет права track:time' });
       append(PRESENCE, { at: new Date().toISOString(), id: rec.id, name: rec.name, event });
@@ -355,11 +392,17 @@ async function handler(req, res) {
       const rec = loadIdentity(String(body.id || ''));
       const v = validIdentity(rec);
       if (!v.ok) return json(res, 403, { ok: false, error: v.why });
+      const text = String(body.text || '').slice(0, 2000).trim();
+      if (!text) return json(res, 400, { ok: false, error: 'пусто' });
+      const at = String(body.at || '');
+      const proof = String(body.proof || '');
+      const sig = signedRequest(rec, at, proof,
+        'relay:' + rec.id + ':' + text + ':' + at,
+        'relay:' + rec.id + ':' + at + ':' + crypto.createHash('sha256').update(proof).digest('hex').slice(0, 16));
+      if (!sig.ok) return json(res, sig.code, { ok: false, error: sig.why });
       if (!(rec.rights || []).includes('message') && !(roles.rightsOf(rec.role) || []).includes('message')) {
         return json(res, 403, { ok: false, error: 'нет права message' });
       }
-      const text = String(body.text || '').slice(0, 2000).trim();
-      if (!text) return json(res, 400, { ok: false, error: 'пусто' });
       append(RELAY, { at: new Date().toISOString(), id: rec.id, name: rec.name, text });
       return json(res, 200, { ok: true });
     }

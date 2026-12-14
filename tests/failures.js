@@ -74,18 +74,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const ndir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodefail-'));
   runIn(LEASE, ['add', '--task-id', 'T5', '--route', 'procurement', '--profile', 'buyer', '--snapshot', 'ctx-5', '--capabilities', 'price_lookup'], ndir);
   runIn(DISPATCH, ['worker', 'add', '--id', 'buyer-a', '--profile', 'buyer', '--capabilities', 'price_lookup'], ndir);
-  const lockDir = path.join(ndir, 'dispatch.lock.d');
+  const lockDir = path.join(ndir, 'tasks.lock.d');
   fs.mkdirSync(lockDir, { recursive: true });
-  fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ owner: 'dead-node', at: new Date().toISOString() }), 'utf8');
+  // живой владелец (pid тестового процесса) держит общий замок задач
+  fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'busy-node', at: new Date().toISOString() }), 'utf8');
   const busy = runIn(DISPATCH, ['dispatch', 'T5'], ndir);
   const t5 = JSON.parse(fs.readFileSync(path.join(ndir, 'tasks.json'), 'utf8')).tasks.find((t) => t.task_id === 'T5');
   check('A9: занятый узел не раздаёт задачи', busy.code === 1 && /диспетчер занят/.test(busy.out) && t5.status === 'pending', busy.out);
-  // узел молчит дольше аренды — замок перехватывается
-  const old = new Date(Date.now() - 60000);
-  fs.utimesSync(lockDir, old, old);
+  // владелец замка умер (pid не существует) — замок перехватывается сразу
+  fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: 2147483646, token: 'dead-node', at: new Date().toISOString() }), 'utf8');
   const took = runIn(DISPATCH, ['dispatch', 'T5'], ndir);
   const t5b = JSON.parse(fs.readFileSync(path.join(ndir, 'tasks.json'), 'utf8')).tasks.find((t) => t.task_id === 'T5');
-  check('A9: после молчания узла замок перехвачен', took.code === 0 && /buyer-a/.test(took.out) && t5b.status === 'claimed', took.out);
+  check('A9: после гибели узла замок перехвачен', took.code === 0 && /buyer-a/.test(took.out) && t5b.status === 'claimed', took.out);
   fs.rmSync(ndir, { recursive: true, force: true });
 
   fs.rmSync(dir, { recursive: true, force: true });

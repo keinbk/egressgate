@@ -21,6 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const atomic = require('./atomic');
 const signing = require('./signing');
+const lock = require('./lock');
 
 const TTL_MIN = 15;
 
@@ -148,28 +149,36 @@ function maskMatches(approved, cmd) {
 // match: находит непросроченное подтверждение и гасит его.
 // Проверка подписи и целостности файла обязательна: правка approvals.json без
 // ключа владельца (и подписи системы над файлом) не сработает.
+// Чтение, проверка и гашение — под одним общим замком: два процесса не могут
+// одновременно потребить одно и то же «да» (аудит 0.79.0, EG-03).
 function match(file, cmd, resolve) {
-  const loaded = loadVerified(file);
-  if (!loaded.ok) return { ok: false, why: loaded.why };
-  const now = Date.now();
-  const all = loaded.list;
-  const fresh = all.filter((a) => {
-    if (!a || a.used) return false;
-    const ts = Number(a.ts);
-    return Number.isFinite(ts) && ts > 0 && now - ts >= -60000 && now - ts < TTL_MIN * 60000;
-  });
-  const hit = fresh.find((a) => maskMatches(String(a.cmd || ''), String(cmd)));
-  if (!hit) return { ok: false, why: '' };
-  const v = verifyRecord(hit, resolve);
-  if (!v.ok) return { ok: false, why: 'подтверждение недействительно: ' + v.why };
-  hit.used = true;
-  hit.used_at = new Date().toISOString();
+  const held = lock.acquire(path.dirname(file), 'approvals', { waitMs: 15000, staleMs: 20000 });
+  if (!held.ok) return { ok: false, why: 'подтверждение занято другим процессом — повтори' };
   try {
-    save(file, all);
-  } catch (e) {
-    return { ok: false, why: 'не удалось погасить подтверждение: ' + String(e.message).slice(0, 80) };
+    const loaded = loadVerified(file);
+    if (!loaded.ok) return { ok: false, why: loaded.why };
+    const now = Date.now();
+    const all = loaded.list;
+    const fresh = all.filter((a) => {
+      if (!a || a.used) return false;
+      const ts = Number(a.ts);
+      return Number.isFinite(ts) && ts > 0 && now - ts >= -60000 && now - ts < TTL_MIN * 60000;
+    });
+    const hit = fresh.find((a) => maskMatches(String(a.cmd || ''), String(cmd)));
+    if (!hit) return { ok: false, why: '' };
+    const v = verifyRecord(hit, resolve);
+    if (!v.ok) return { ok: false, why: 'подтверждение недействительно: ' + v.why };
+    hit.used = true;
+    hit.used_at = new Date().toISOString();
+    try {
+      save(file, all);
+    } catch (e) {
+      return { ok: false, why: 'не удалось погасить подтверждение: ' + String(e.message).slice(0, 80) };
+    }
+    return { ok: true, rec: hit, by: v.rec };
+  } finally {
+    held.release();
   }
-  return { ok: true, rec: hit, by: v.rec };
 }
 
 module.exports = { TTL_MIN, message, load, loadVerified, save, add, match, verifyRecord };

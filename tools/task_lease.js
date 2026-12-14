@@ -23,15 +23,34 @@ const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const FILE = path.join(DATA, 'tasks.json');
 const DEFAULT_LEASE_MS = Number(process.env.TASK_LEASE_MS || 60000);
-
-function load() {
-  try {
-    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : []);
-  } catch (e) { return []; }
-}
 const { writeJsonAtomic } = require('./lib/atomic');
+const lockLib = require('./lib/lock');
 const LOCK_DIR = path.join(DATA, 'tasks.lock.d');
+
+// Загрузка с различением «файла нет» и «файл повреждён»: повреждённый tasks.json
+// нельзя молча превращать в пустой список — следующая запись затёрла бы историю
+// (аудит 0.79.0, EG-02).
+function loadChecked() {
+  if (!fs.existsSync(FILE)) return { ok: true, tasks: [] };
+  let raw;
+  try { raw = fs.readFileSync(FILE, 'utf8'); } catch (e) {
+    return { ok: false, broken: 'файл задач не читается: ' + String(e.message).slice(0, 80), tasks: [] };
+  }
+  let d;
+  try { d = JSON.parse(raw); } catch (e) {
+    return { ok: false, broken: 'состояние задач не читается: ' + String(e.message).slice(0, 80), tasks: [] };
+  }
+  const rows = Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : null);
+  if (!rows) return { ok: false, broken: 'состояние задач испорчено: нет списка задач', tasks: [] };
+  return { ok: true, tasks: rows };
+}
+
+// только для чтения/совместимости: при повреждении возвращает пустой список,
+// но изменяющие операции обязаны звать loadChecked()
+function load() {
+  const r = loadChecked();
+  return r.ok ? r.tasks : [];
+}
 
 // запись атомарная (tmp + rename), иначе параллельный claim может прочитать
 // файл, который другой процесс ещё пишет
@@ -40,23 +59,14 @@ function save(rows) {
   writeJsonAtomic(FILE, { tasks: rows });
 }
 
-function sleepSync(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) {} }
-
-// одна критическая секция на всех: без неё два claim подряд читают одно
-// состояние и оба считают задачу свободной
-function locked(fn, waitMs) {
-  fs.mkdirSync(path.dirname(LOCK_DIR), { recursive: true });
-  const deadline = Date.now() + Number(waitMs || 10000);
-  let taken = false;
-  while (!taken) {
-    try { fs.mkdirSync(LOCK_DIR); taken = true; }
-    catch (e) {
-      if (Date.now() > deadline) return { ok: false, why: 'задача занята другим процессом' };
-      sleepSync(15);
-    }
-  }
-  try { return fn(); } finally { try { fs.rmdirSync(LOCK_DIR); } catch (e) {} }
+// один общий замок lib/lock.js для CLI аренды и диспетчера: PID, токен владельца,
+// восстановление после падения, а не собственный mkdir/rmdir без владельца
+function withLock(fn, waitMs) {
+  const held = lockLib.acquire(DATA, 'tasks', { waitMs: waitMs == null ? 10000 : waitMs, staleMs: 20000 });
+  if (!held.ok) return { ok: false, lockBusy: true, why: 'задача занята другим процессом (' + (held.why || 'замок') + ')' };
+  try { return fn(); } finally { held.release(); }
 }
+function locked(fn, waitMs) { return withLock(fn, waitMs); }
 function now() { return Date.now(); }
 function iso(ms) { return new Date(ms).toISOString(); }
 function arg(name, def) {
@@ -66,7 +76,9 @@ function arg(name, def) {
 function flag(name) { return process.argv.includes(name); }
 
 function add(o) {
-  const rows = load();
+  const loaded = loadChecked();
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — новую задачу не пишу, файл не трогаю' };
+  const rows = loaded.tasks;
   const idem = String(o.idem || '');
   if (idem) {
     const same = rows.find((r) => r.idem === idem);
@@ -96,7 +108,9 @@ function add(o) {
 }
 
 function claim(id, owner, leaseMs) {
-  const rows = load();
+  const loaded = loadChecked();
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — аренду не выдаю, файл не трогаю' };
+  const rows = loaded.tasks;
   const t = rows.find((r) => r.task_id === id);
   if (!t) return { ok: false, why: 'нет задачи ' + id };
   if (!owner) return { ok: false, why: 'нужен --owner' };
@@ -114,7 +128,9 @@ function claim(id, owner, leaseMs) {
 }
 
 function release(id, owner, status, gen) {
-  const rows = load();
+  const loaded = loadChecked();
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — состояние не трогаю' };
+  const rows = loaded.tasks;
   const t = rows.find((r) => r.task_id === id);
   if (!t) return { ok: false, why: 'нет задачи ' + id };
   if (t.lease_owner !== owner) return { ok: false, why: 'аренда принадлежит ' + (t.lease_owner || 'никому') + ', не ' + owner };
@@ -137,7 +153,9 @@ function release(id, owner, status, gen) {
 }
 
 function reap() {
-  const rows = load();
+  const loaded = loadChecked();
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — состояние не трогаю' };
+  const rows = loaded.tasks;
   let freed = 0;
   for (const t of rows) {
     if (t.status === 'claimed' && t.lease_expires_at && new Date(t.lease_expires_at).getTime() <= now()) {
@@ -149,7 +167,7 @@ function reap() {
     }
   }
   save(rows);
-  return freed;
+  return { ok: true, freed };
 }
 
 if (require.main === module) {
@@ -173,13 +191,15 @@ if (require.main === module) {
     process.exit(r.ok ? 0 : 1);
   }
   if (cmd === 'reap') {
-    const n = locked(() => reap());
-    if (n === null || n === undefined) { console.log('не удалось взять замок задач'); process.exit(1); }
-    console.log('освобождено просроченных: ' + n);
+    const r = locked(() => reap());
+    if (!r || r.ok === false) { console.log((r && r.why) || 'не удалось взять замок задач'); process.exit(1); }
+    console.log('освобождено просроченных: ' + r.freed);
     process.exit(0);
   }
   if (cmd === 'show') {
-    const rows = load();
+    const loaded = loadChecked();
+    if (!loaded.ok) { console.log('ОТКАЗ: ' + loaded.broken); process.exit(14); }
+    const rows = loaded.tasks;
     if (flag('--json')) { console.log(JSON.stringify(rows)); process.exit(0); }
     console.log('задач: ' + rows.length);
     for (const t of rows) console.log('  ' + t.task_id.padEnd(16) + String(t.status).padEnd(9) + (t.profile_id || '—').padEnd(12) + 'аренда: ' + (t.lease_owner || '—') + (t.lease_expires_at ? ' до ' + t.lease_expires_at : '') + (t.lease_gen ? ' · поколение ' + t.lease_gen : ''));
@@ -189,4 +209,4 @@ if (require.main === module) {
   process.exit(2);
 }
 
-module.exports = { load, save, add, claim, release, reap, DEFAULT_LEASE_MS };
+module.exports = { load, loadChecked, save, add, claim, release, reap, withLock, locked, DEFAULT_LEASE_MS, FILE };

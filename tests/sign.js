@@ -144,20 +144,33 @@ async function waitHealth(url) {
     check('сервис для учёта времени поднялся', alive, url);
     if (alive) {
       fs.writeFileSync(CONFIG, JSON.stringify({ url }, null, 1), 'utf8');
+      const presenceBody = (id, event) => {
+        const at = new Date().toISOString();
+        const key = crypto.createPrivateKey(fs.readFileSync(path.join(DIR, id + '.key'), 'utf8'));
+        const proof = crypto.sign(null, Buffer.from('presence:' + id + ':' + event + ':' + at, 'utf8'), key).toString('base64');
+        return { id, event, at, proof };
+      };
       const noRight = await (await fetch(url + '/api/presence', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: idOther, event: 'start' }),
+        body: JSON.stringify(presenceBody(idOther, 'start')),
       })).json();
       check('без track:time отметка не ставится', noRight.ok === false, noRight.error);
 
-      const withRight = await (await fetch(url + '/api/presence', {
+      // неподписанная отметка не принимается даже с правом track:time
+      const unsignedPresence = await (await fetch(url + '/api/presence', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: idSigner, event: 'start' }),
+      })).json();
+      check('presence без подписи ключом отклоняется', unsignedPresence.ok === false, unsignedPresence.error);
+
+      const withRight = await (await fetch(url + '/api/presence', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(presenceBody(idSigner, 'start')),
       })).json();
       check('с track:time отметка ставится', withRight.ok === true, withRight.event);
       await (await fetch(url + '/api/presence', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: idSigner, event: 'stop' }),
+        body: JSON.stringify(presenceBody(idSigner, 'stop')),
       })).json();
       const rows = fs.existsSync(PRESENCE) ? fs.readFileSync(PRESENCE, 'utf8').split('\n').filter(Boolean) : [];
       check('события пишутся в журнал', rows.length >= 2, rows.length + ' записей');
