@@ -483,16 +483,21 @@ snapshot     the context snapshot is part of the signed certificate and its own
 journal      a failed signing or journal append aborts assembly (code 3)
 ```
 
-`tests/guarantees.js` — 17 checks, one per promise.
+`tests/guarantees.js` — 20 checks, one per promise.
 
 ## Tests
 
 ```bash
-node tests/smoke.js
+npm test     # 789 checks in 59 suites (as of 14.12.2026)
 ```
 
 Covers classification, routing, certificate lifecycle (issue / tamper / expire),
-approvals, deletion guard, audit log, bus delivery and rate limiting.
+approvals, deletion guard, audit log, bus delivery, rate limiting, node leases,
+receipts, passports, provenance, the office smeta chain, the adapters and the SDK.
+
+`security`, `approvals` and `fuzz` are negative suites: they must break attempts to
+bypass the gate. `tests/audit_holes.js` is the audit reproduction set — red on purpose
+until the last hole (#139) is fixed, and not part of `npm test` yet.
 
 ## Design notes
 
