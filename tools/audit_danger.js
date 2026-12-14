@@ -58,7 +58,7 @@ for (const r of report) {
 }
 
 console.log('\nфайлов с опасными операциями: ' + riskyFiles + ' · удаление без замка: ' + unguarded);
-console.log('замок: node tools/firewall.js approve "<действие>" --comment "что сказал владелец"');
+console.log('замок: node tools/firewall.js approve "<действие>" --as <id> --proof <base64> --ts <мс или ISO> --comment "что сказал владелец"');
 console.log('выполнение опасных команд — только через node tools/exec.js');
 
 if (STRICT && unguarded > 0) process.exit(1);

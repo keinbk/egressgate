@@ -74,7 +74,7 @@ function main() {
       } else {
         console.log('✋ НУЖНО ПОДТВЕРЖДЕНИЕ: ' + v.what);
       }
-      console.log('   подписывает владелец: node tools/firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
+      console.log('   подписывает владелец: node tools/firewall.js approve "<команда>" --as <id> --proof <base64> --ts <мс или ISO> --comment "что он сказал"');
       return 7;
     }
     console.log('разрешено владельцем ' + ((ap.by && ap.by.name) || '') + ' в ' + ((ap.rec && ap.rec.at_local) || '') + ': «' + ((ap.rec && ap.rec.comment) || '') + '»');

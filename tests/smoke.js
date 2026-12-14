@@ -92,11 +92,12 @@ run([path.join('tools', 'roles.js'), 'add', 'approver', '--rights', 'danger:appr
 const issuer = run([path.join('tools', 'identity.js'), 'issue', 'Smoke owner', '--role', 'approver', '--days', '3']);
 const ownerId = (issuer.out.match(/id:\s+(\w+)/) || [])[1];
 const ownerKey = crypto.createPrivateKey(fs.readFileSync(path.join(TMP, 'identities', ownerId + '.key'), 'utf8'));
-const proof = crypto.sign(null, Buffer.from('approve:' + danger, 'utf8'), ownerKey).toString('base64');
+const approveTs = Date.now();
+const proof = crypto.sign(null, Buffer.from('approve:' + danger + ':' + approveTs, 'utf8'), ownerKey).toString('base64');
 const unsigned = run([path.join('tools', 'firewall.js'), 'approve', danger, '--comment', 'агент сам разрешил']);
 check('unsigned approval refused', unsigned.code === 6, 'code ' + unsigned.code);
 
-run([path.join('tools', 'firewall.js'), 'approve', danger, '--as', ownerId, '--proof', proof, '--comment', 'smoke test']);
+run([path.join('tools', 'firewall.js'), 'approve', danger, '--as', ownerId, '--proof', proof, '--ts', String(approveTs), '--comment', 'smoke test']);
 const a2 = run([path.join('tools', 'firewall.js'), 'acl', danger]);
 check('after approval allowed', a2.code === 0, (a2.out.split('\n')[0] || '').slice(0, 40));
 

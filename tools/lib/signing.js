@@ -3,8 +3,10 @@
 //   node tools/keys.js init      создать пару ключей
 //   node tools/keys.js info      показать отпечаток публичного ключа
 //
-// Смысл: сертификат — это JSON-файл, его можно подделать руками. Подпись делает
-// подделку невозможной без приватного ключа, а проверка при отправке — обязательной.
+// Смысл: сертификат — это JSON-файл, его можно подделать руками. Подпись привязывает
+// документ к ключу и не проверяется без приватного ключа; проверка при отправке обязательна.
+// Пока ключ владельца лежит у агента, это барьер против ошибок, а не против самого
+// агента — граница доверия описана в SECURITY.md.
 
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +18,11 @@ const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) :
 const DIR = path.join(DATA, 'keys');
 const PRIV = path.join(DIR, 'private.pem');
 const PUB = path.join(DIR, 'public.pem');
+// Доверие к старым публичным ключам после ротации: подписанный текущим ключом
+// список старых ключей и хешей уже существовавших документов. Старый ключ не может
+// выпустить новый документ — его подпись принимается только для того, что было
+// на диске в момент ротации.
+const TRUST = path.join(DATA, 'key-trust.json');
 
 function ensureKeys() {
   if (fs.existsSync(PRIV) && fs.existsSync(PUB)) return true;
@@ -64,42 +71,90 @@ function sign(obj) {
   return crypto.sign(null, canonical(obj), key).toString('base64');
 }
 
-// Публичные ключи для проверки: текущий и отложенные после ротации (data/keys.old).
-// Раньше verify читал ровно один public.pem, поэтому после `mv keys keys.old` все ранее
-// выданные сертификаты и удостоверения переставали проверяться (аудит 13.12.2026, #135).
-// Старые ключи проверяют только то, что подписано до ротации; подписывает всегда текущий.
-function publicKeys() {
+// Варианты канонического вида: новый канон и старый порядок (форматы v1 заморожены).
+function canonicalVariants(obj) {
   const out = [];
-  const add = (p) => {
-    try {
-      if (fs.existsSync(p)) out.push(crypto.createPublicKey(fs.readFileSync(p, 'utf8')));
-    } catch (e) { /* битый ключ не принимаем, но и не падаем */ }
-  };
-  add(PUB);
-  add(path.join(DATA, 'keys.old', 'public.pem'));
-  add(path.join(DATA, 'keys.old.prev', 'public.pem'));
+  try {
+    const a = canonical(obj);
+    out.push(a);
+    const b = legacyCanonical(obj);
+    if (!a.equals(b)) out.push(b);
+  } catch (e) {
+    out.push(legacyCanonical(obj));
+  }
   return out;
+}
+
+function signedHashes(obj) {
+  const m = new Map();
+  for (const data of canonicalVariants(obj)) {
+    const h = crypto.createHash('sha256').update(data).digest('hex');
+    if (!m.has(h)) m.set(h, data);
+  }
+  return m;
+}
+
+function fingerprintOfPem(pem) {
+  try {
+    const der = crypto.createPublicKey(pem).export({ type: 'spki', format: 'der' });
+    return crypto.createHash('sha256').update(der).digest('hex').slice(0, 16);
+  } catch (e) {
+    return '';
+  }
+}
+
+function verifyWithPem(pem, obj, signature) {
+  try {
+    if (!signature) return false;
+    const key = crypto.createPublicKey(String(pem));
+    const buf = Buffer.from(String(signature), 'base64');
+    return canonicalVariants(obj).some((data) => crypto.verify(null, data, key, buf));
+  } catch (e) {
+    return false;
+  }
+}
+
+// Доверие к старым ключам: файл подписан ТЕКУЩИМ ключом. Если он битый/чужой —
+// старые ключи не принимаются вовсе (fail-closed), а не «проверяем как получится».
+function readTrust() {
+  if (!fs.existsSync(TRUST)) return { ok: false, missing: true, keys: [] };
+  let t;
+  try {
+    t = JSON.parse(fs.readFileSync(TRUST, 'utf8'));
+  } catch (e) {
+    return { ok: false, why: 'key-trust.json не читается', keys: [] };
+  }
+  if (!t || typeof t !== 'object' || Array.isArray(t) || !Array.isArray(t.keys)) {
+    return { ok: false, why: 'key-trust.json испорчен', keys: [] };
+  }
+  if (!fs.existsSync(PUB)) return { ok: false, why: 'нет текущего публичного ключа', keys: [] };
+  const body = { ...t };
+  const sig = body.signature;
+  delete body.signature;
+  if (!verifyWithPem(fs.readFileSync(PUB, 'utf8'), body, sig)) {
+    return { ok: false, why: 'подпись key-trust.json не сходится', keys: [] };
+  }
+  return { ok: true, keys: body.keys };
 }
 
 function verify(obj, signature) {
   try {
     if (!signature) return false;
-    const buf = Buffer.from(String(signature), 'base64');
-    // Сначала новый канон (canon), потом старый порядок — документы, подписанные
-    // до перехода на canon, обязаны проверяться (форматы v1 заморожены).
-    const variants = [];
-    try {
-      const a = canonical(obj);
-      variants.push(a);
-      const b = legacyCanonical(obj);
-      if (!a.equals(b)) variants.push(b);
-    } catch (e) {
-      variants.push(legacyCanonical(obj));
+    // Новый документ всегда проверяется текущим ключом.
+    if (fs.existsSync(PUB)) {
+      const cur = fs.readFileSync(PUB, 'utf8');
+      if (verifyWithPem(cur, obj, signature)) return true;
     }
-    for (const key of publicKeys()) {
-      for (const data of variants) {
-        if (crypto.verify(null, data, key, buf)) return true;
-      }
+    // Старый ключ — только для документа, который существовал в момент ротации:
+    // его хеш есть в подписанном списке доверия. Подписать этим ключом НОВЫЙ
+    // документ нельзя (аудит 0.79.0: ротация не отзывала старый ключ).
+    const trust = readTrust();
+    if (!trust.ok) return false;
+    const hashes = signedHashes(obj);
+    for (const entry of trust.keys) {
+      if (!entry || !entry.pem || !Array.isArray(entry.allowed)) continue;
+      if (!entry.allowed.some((h) => hashes.has(String(h)))) continue;
+      if (verifyWithPem(entry.pem, obj, signature)) return true;
     }
     return false;
   } catch (e) {
@@ -113,7 +168,10 @@ function fingerprint() {
   return crypto.createHash('sha256').update(der).digest('hex').slice(0, 16);
 }
 
-module.exports = { ensureKeys, sign, verify, canonical, fingerprint, PRIV, PUB, DIR };
+module.exports = {
+  ensureKeys, sign, verify, canonical, fingerprint, PRIV, PUB, DIR,
+  TRUST, readTrust, signedHashes, fingerprintOfPem, verifyWithPem,
+};
 
 if (require.main === module) {
   const cmd = (process.argv[2] || 'info').toLowerCase();

@@ -44,6 +44,14 @@ function load(id) {
 // verify: единственная проверка записи. Возвращает { ok, why }.
 function verify(rec) {
   if (!rec || typeof rec !== 'object') return { ok: false, why: 'нет удостоверения' };
+  // Тег типа обязателен: подпись системы под снимком контекста или сертификатом
+  // не должна приниматься как удостоверение (аудит 0.79.0, вопрос 2).
+  if (rec.type !== 'identity') {
+    return { ok: false, why: 'документ не является удостоверением (type=' + String(rec.type || 'нет') + ')' };
+  }
+  if (!rec.pubkey || typeof rec.pubkey !== 'string') {
+    return { ok: false, why: 'в удостоверении нет публичного ключа' };
+  }
   const copy = { ...rec };
   const sig = copy.signature;
   delete copy.signature;
@@ -59,6 +67,9 @@ function verify(rec) {
 function loadChecked(id) {
   const l = load(id);
   if (!l.ok) return l;
+  if (String(l.rec.id || '') !== String(id)) {
+    return { ok: false, why: 'id внутри удостоверения не совпадает с именем файла', rec: l.rec };
+  }
   const v = verify(l.rec);
   if (!v.ok) return { ok: false, why: v.why, rec: l.rec };
   return { ok: true, why: '', rec: l.rec };

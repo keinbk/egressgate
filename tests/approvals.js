@@ -53,8 +53,11 @@ const sign = (msg) => crypto.sign(null, Buffer.from(msg, 'utf8'), ownerKey).toSt
 const acl = (cmd) => run([path.join('tools', 'firewall.js'), 'acl', cmd]);
 const approve = (cmd, comment, opts) => {
   const o = opts || {};
+  const ts = o.ts || Date.now();
   const args = [path.join('tools', 'firewall.js'), 'approve', cmd,
-    '--as', o.actor || ownerId, '--proof', o.proof || sign('approve:' + cmd), '--comment', comment == null ? 'подтверждаю' : comment];
+    '--as', o.actor || ownerId, '--ts', String(ts),
+    '--proof', o.proof || sign('approve:' + cmd + ':' + ts),
+    '--comment', comment == null ? 'подтверждаю' : comment];
   return run(args);
 };
 const execDry = (cmd) => run([path.join('tools', 'exec.js'), cmd, '--dry']);
@@ -172,6 +175,32 @@ const execDry = (cmd) => run([path.join('tools', 'exec.js'), cmd, '--dry']);
   approve(approved);
   const wider = execDry(approved + ' ' + path.join(DATA, 'важное'));
   check('exec.js не принимает подстроку вместо команды', wider.code === 7, 'код ' + wider.code);
+}
+
+// 14. подписанное «да» нельзя повторить правкой used/ts в файле (аудит 0.79.0)
+{
+  const cmd = 'rm -rf ' + path.join(DATA, '_approve_replay');
+  approve(cmd);
+  const first = acl(cmd);
+  const raw = JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
+  for (const r of raw) if (r.cmd === cmd) { r.used = false; r.ts = Date.now(); }
+  fs.writeFileSync(APPROVALS, JSON.stringify(raw, null, 1), 'utf8');
+  const second = acl(cmd);
+  check('повтор подтверждения правкой used/ts не проходит', first.code === 0 && second.code === 7,
+    'первый ' + first.code + ', второй ' + second.code);
+}
+
+// 15. маска «*» не покрывает «..» и вложенный путь (аудит 0.79.0)
+{
+  // после намеренной порчи файла в тесте 14 новый файл должен создаваться с чистого листа
+  try { fs.unlinkSync(APPROVALS); } catch (e) {}
+  try { fs.unlinkSync(APPROVALS + '.sig'); } catch (e) {}
+  const base = path.join(DATA, '_mask_trav');
+  approve('rm -rf ' + base + '*');
+  const evil = acl('rm -rf ' + base + '/../важное');
+  check('маска * не покрывает .. и вложенный путь', evil.code === 7, 'код ' + evil.code);
+  const direct = acl('rm -rf ' + base + '_1');
+  check('маска * по-прежнему разрешает прямой вариант', direct.code === 0, 'код ' + direct.code);
 }
 
 // уборка: удаляем только свой временный каталог

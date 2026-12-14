@@ -349,7 +349,7 @@ async function main() {
     const ap = approved(action) || approved('broadcast *');
     if (!ap) {
       console.log('✋ broadcast требует подтверждения владельца:');
-      console.log('   firewall.js approve "broadcast ' + text.slice(0, 40) + '" --as <id> --proof <base64> --comment "что сказал владелец"');
+      console.log('   firewall.js approve "broadcast ' + text.slice(0, 40) + '" --as <id> --proof <base64> --ts <мс или ISO> --comment "что сказал владелец"');
       return 7;
     }
     const list = subs()['объявление'] || [];

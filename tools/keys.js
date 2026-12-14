@@ -53,23 +53,67 @@ if (cmd === 'rotate') {
     console.log('нет текущего ключа — создай: node tools/keys.js init');
     process.exit(3);
   }
+  const ROOT = path.join(__dirname, '..');
   const dataDir = path.dirname(signing.DIR);
   const oldDir = path.join(dataDir, 'keys.old');
   const prevDir = path.join(dataDir, 'keys.old.prev');
   const beforeFp = signing.fingerprint();
-  // если старый архив уже есть — отодвинем его в prev (один прошлый ключ держим для проверки)
-  if (fs.existsSync(oldDir)) {
-    try { fs.rmSync(prevDir, { recursive: true, force: true }); } catch (e) { /* нечего удалять */ }
-    fs.renameSync(oldDir, prevDir);
+  const oldPubPem = fs.readFileSync(signing.PUB, 'utf8');
+
+  // Что было подписано до ротации: фиксируем хеши существующих документов.
+  // После ротации старый публичный ключ принимается ТОЛЬКО для этих документов
+  // (аудит 0.79.0: старый ключ оставался доверенным бессрочно и мог выписать
+  // новое удостоверение задним числом).
+  const dirs = [path.join(dataDir, 'identities'), path.join(dataDir, 'context'), path.join(dataDir, 'certs')];
+  if (process.env.EGRESSGATE_CERTS) dirs.push(String(process.env.EGRESSGATE_CERTS));
+  else dirs.push(path.join(ROOT, 'certs'));
+  const seen = new Set();
+  const allowed = new Set();
+  for (const d of dirs) {
+    let names;
+    try { names = fs.readdirSync(d); } catch (e) { continue; }
+    for (const n of names) {
+      if (!n.endsWith('.json')) continue;
+      const p = path.resolve(d, n);
+      if (seen.has(p)) continue;
+      seen.add(p);
+      let obj;
+      try { obj = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { continue; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !obj.signature) continue;
+      if (!signing.verifyWithPem(oldPubPem, obj, obj.signature)) continue;
+      for (const h of signing.signedHashes(obj).keys()) allowed.add(h);
+    }
   }
+
+  // Старые записи доверия переносим, новую — добавляем для уходящего ключа.
+  const prevTrust = signing.readTrust();
+  const entries = (prevTrust.ok ? prevTrust.keys : []).filter((k) => k && k.fingerprint !== beforeFp);
+  entries.push({
+    fingerprint: beforeFp,
+    pem: oldPubPem,
+    retired: new Date().toISOString(),
+    allowed: [...allowed],
+  });
+
+  // Старый приватный ключ уничтожаем: компрометация после ротации не должна давать
+  // новых подписей. Prev-архив больше не храним (третий доверенный ключ не нужен).
+  try { fs.rmSync(prevDir, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(oldDir, { recursive: true, force: true }); } catch (e) {}
   fs.renameSync(signing.DIR, oldDir);
+  try { fs.rmSync(path.join(oldDir, 'private.pem'), { force: true }); } catch (e) {}
   signing.ensureKeys();
   const afterFp = signing.fingerprint();
+
+  const trustBody = { type: 'key-trust', updated: new Date().toISOString(), keys: entries };
+  const trustSig = signing.sign(trustBody);
+  fs.writeFileSync(signing.TRUST, JSON.stringify({ ...trustBody, signature: trustSig }, null, 1), 'utf8');
+
   console.log('ключ системы ротирован');
   console.log('  старый отпечаток: ' + beforeFp + ' → ' + oldDir);
   console.log('  новый отпечаток:  ' + afterFp);
-  console.log('  старые подписи проверяются, новые подписываются новым ключом');
-  console.log('  скажи команде новый отпечаток; перевыпусти сертификаты, которые ещё в работе');
+  console.log('  старый приватный ключ удалён');
+  console.log('  старые подписи принимаются только для ' + allowed.size + ' уже существовавших документов');
+  console.log('  новые подписи — только новым ключом; перевыпусти сертификаты, которые ещё в работе');
   process.exit(0);
 }
 

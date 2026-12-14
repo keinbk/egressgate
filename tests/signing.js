@@ -104,27 +104,38 @@ try { fs.unlinkSync(path.join(DATA, 'conntrack.json')); } catch (e) {}
 
 // 6. ротация ключа: старые подписи проверяются, новые — новым ключом (#135)
 {
-  const filesBefore = fs.readdirSync(CERTS || DATA).length;
-  const beforeCount = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'conntrack.json'), 'utf8')).flows.length; } catch (e) { return 0; } })();
+  const crypto = require('crypto');
+  // Документ, подписанный до ротации: он должен остаться действительным.
+  const preIssue = run([path.join('tools', 'identity.js'), 'issue', 'До ротации', '--role', 'staff', '--rights', 'files', '--days', '30']);
+  const preId = (preIssue.out.match(/id:\s+(\w+)/) || [])[1];
+  const oldPrivPem = fs.readFileSync(path.join(DATA, 'keys', 'private.pem'), 'utf8');
   const rot = run([path.join('tools', 'keys.js'), 'rotate']);
   check('ротация ключа выполняется', rot.code === 0 && /ротирован/.test(rot.out), (rot.out.split('\n')[1] || '').slice(0, 50));
-  // выданное до ротации удостоверение продолжает действовать
-  let idBefore = null;
-  try {
-    const idx = fs.readFileSync(path.join(DATA, 'identities', 'index.jsonl'), 'utf8').split('\n').filter(Boolean);
-    idBefore = idx.length ? JSON.parse(idx[0]).id : null;
-  } catch (e) { idBefore = null; }
-  if (idBefore) {
-    const show = run([path.join('tools', 'identity.js'), 'show', idBefore]);
-    check('старое удостоверение проверяется после ротации', /проверка: действует/.test(show.out), (show.out.split('\n').pop() || '').slice(0, 50));
-  } else {
-    // в этом наборе удостоверения может не быть — проверяем по подписи объекта
-    const signing = require(path.join(ROOT, 'tools', 'lib', 'signing.js'));
-    const obj = { id: 'probe', at: new Date().toISOString() };
-    const sig = signing.sign(obj);
-    check('подпись ключа проверяется', signing.verify(obj, sig), 'свежая подпись');
-  }
-  check('старый ключ сохранён отдельно', fs.existsSync(path.join(DATA, 'keys.old', 'public.pem')), 'keys.old/public.pem');
+  check('старый приватный ключ удалён', !fs.existsSync(path.join(DATA, 'keys.old', 'private.pem')), 'keys.old/private.pem');
+  check('старый публичный ключ сохранён отдельно', fs.existsSync(path.join(DATA, 'keys.old', 'public.pem')), 'keys.old/public.pem');
+
+  const show = run([path.join('tools', 'identity.js'), 'show', preId]);
+  check('старое удостоверение проверяется после ротации', /проверка: действует/.test(show.out), (show.out.split('\n').pop() || '').slice(0, 50));
+
+  // Новое удостоверение, подписанное старым (скомпрометированным) ключом, не принимается:
+  // доверие старому ключу ограничено хешами документов, существовавших на момент ротации.
+  const ghost = {
+    type: 'identity', id: 'ghost', name: 'Призрак', role: 'admin',
+    rights: ['danger:approve', 'admin'],
+    issued: new Date().toISOString(),
+    expires: new Date(Date.now() + 7 * 86400000).toISOString(),
+    pubkey: crypto.generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }),
+    revoked: false,
+  };
+  const sorted = {};
+  for (const k of Object.keys(ghost).sort()) sorted[k] = ghost[k];
+  const ghostSig = crypto.sign(null, Buffer.from(JSON.stringify(sorted), 'utf8'), crypto.createPrivateKey(oldPrivPem)).toString('base64');
+  ghost.signature = ghostSig;
+  fs.writeFileSync(path.join(DATA, 'identities', 'ghost.json'), JSON.stringify(ghost, null, 1), 'utf8');
+  const g = run([path.join('tools', 'identity.js'), 'show', 'ghost']);
+  check('новое удостоверение старым ключом отклоняется', g.code !== 0 && !/проверка: действует/.test(g.out), (g.out.split('\n').slice(-1)[0] || '').slice(0, 60));
+  const signing = require(path.join(ROOT, 'tools', 'lib', 'signing.js'));
+  check('произвольный документ старым ключом не проверяется', signing.verify({ id: 'ghost2', at: new Date().toISOString() }, ghostSig) === false, 'отказ');
 }
 
 // 7. совместимость канонизации: подпись, сделанная старым порядком (без canon),
