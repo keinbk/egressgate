@@ -54,6 +54,15 @@ function envFor(dir) {
     '--capabilities', 'price_lookup', '--identity', 'node-a', '--at', badAt, '--proof', 'неверно'], env);
   check('регистрация с неверной подписью отклоняется', badAdd.code !== 0, badAdd.out);
 
+  // без подписанного паспорта привязанный работник не выбирается
+  run([tool('task_lease.js'), 'add', '--task-id', 'T0', '--profile', 'buyer', '--capabilities', 'price_lookup'], env);
+  const d0 = run([tool('dispatch.js'), 'dispatch', 'T0'], env);
+  check('привязанный работник без паспорта не выбирается', d0.code !== 0 && /паспорт/i.test(d0.out), d0.out);
+  const passFile = path.join(dir, 'node-a-passport.json');
+  const made = run([tool('passport.js'), 'make', '--node', 'node-a', '--out', passFile], env);
+  const published = run([tool('passport.js'), 'publish', passFile], env);
+  check('паспорт узла собирается и публикуется', made.code === 0 && published.code === 0, published.out.split('\n')[0]);
+
   const hbNo = run([tool('dispatch.js'), 'worker', 'heartbeat', '--id', 'node-a'], env);
   check('heartbeat привязанного работника без подписи отклоняется', hbNo.code !== 0, hbNo.out);
   const hbAt = new Date().toISOString();
