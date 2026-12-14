@@ -25,7 +25,47 @@ const FILE = path.join(DATA, 'tasks.json');
 const DEFAULT_LEASE_MS = Number(process.env.TASK_LEASE_MS || 60000);
 const { writeJsonAtomic } = require('./lib/atomic');
 const lockLib = require('./lib/lock');
+const signing = require('./lib/signing');
+const router = require('./router');
+const profileRoute = require('./profile_route');
+const crypto = require('crypto');
 const LOCK_DIR = path.join(DATA, 'tasks.lock.d');
+
+function sha256Text(s) {
+  return crypto.createHash('sha256').update(String(s == null ? '' : s), 'utf8').digest('hex');
+}
+
+// Решение маршрутизации — единый объект задачи (аудит 0.79.0, EG-13).
+// Записывается при создании и подписывается ключом системы: диспетчер сверяет
+// подпись, профиль, capabilities, снимок контекста и хеш текста задачи, поэтому
+// задачу нельзя незаметно переписать под другого исполнителя.
+function routeDecisionFor(task) {
+  const text = String(task.task_text || '');
+  const route = router.decide(text);
+  const prof = text ? profileRoute.resolve(text) : null;
+  const decision = {
+    type: 'route-decision',
+    task_id: String(task.task_id),
+    route_id: String(route.id || ''),
+    route_version: Number(route.version || 1),
+    route_source: String(route.source || ''),
+    stream: String(route.stream || ''),
+    skill: String(route.skill || ''),
+    address: String(route.address || ''),
+    checks: Array.isArray(route.checks) ? route.checks.slice() : [],
+    snapshot_required: Boolean(route.snapshot),
+    requested_route_id: String(task.route_id || ''),
+    profile: String(task.profile_id || ''),
+    route_profile: prof ? String(prof.role) : '',
+    route_profile_pattern: prof ? String(prof.pattern) : '',
+    required_capabilities: (task.required_capabilities || []).slice(),
+    context_snapshot: String(task.context_snapshot || ''),
+    task_sha256: sha256Text(text),
+    decided_at: new Date().toISOString(),
+  };
+  decision.signature = signing.sign(decision);
+  return decision;
+}
 
 // Загрузка с различением «файла нет» и «файл повреждён»: повреждённый tasks.json
 // нельзя молча превращать в пустой список — следующая запись затёрла бы историю
@@ -102,6 +142,11 @@ function add(o) {
     created_at: iso(now()),
     updated_at: iso(now()),
   };
+  try {
+    task.route_decision = routeDecisionFor(task);
+  } catch (e) {
+    return { ok: false, why: 'не удалось подписать решение маршрутизации: ' + String(e.message).slice(0, 100) + ' — задача не создана' };
+  }
   rows.push(task);
   save(rows);
   return { ok: true, task };

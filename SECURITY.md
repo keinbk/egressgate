@@ -148,11 +148,17 @@ CI                     audit_danger.js --strict обязателен, || true у
                           подписывается (heartbeat:<id>:<at>); dispatch не выбирает работника
                           с отозванным/истёкшим удостоверением. Без --identity — прежний
                           локальный режим стенда (capabilities из workers.json доверяются)
+RouteDecision             task_lease.add записывает в задачу подписанный ключом системы
+                          route_decision (маршрут, версия, профиль, capabilities, снимок,
+                          требования проверок, хеш текста); dispatch сверяет подпись и поля —
+                          подмена текста/профиля/решения или старая задача без решения
+                          отклоняются. После ротации ключа решения существующих задач
+                          сохраняются в key-trust.json
 манифест обмена           повреждённый manifest.jsonl — отказ, а не пустой журнал;
                           новые записи в повреждённый манифест не дописываются
 ```
 
-Проверки: `tests/audit_p2.js` (новый).
+Проверки: `tests/audit_p2.js`, `tests/route_decision.js` (новые).
 
 Проверки исправленных пунктов: `tests/audit_holes.js`, `tests/sign.js`, `tests/security.js`,
 `tests/formats.js`, `tests/approvals.js`, `tests/bus.js`, `tests/ports.js`, `tests/smoke.js`,

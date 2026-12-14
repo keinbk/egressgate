@@ -64,12 +64,10 @@ function routes(env, extra) {
     check('show на повреждённом tasks.json — отказ', show.code !== 0, 'код ' + show.code);
     check('повреждённый tasks.json не затёрт', fs.readFileSync(path.join(dir, 'tasks.json'), 'utf8') === bad, 'файл на месте');
 
+    // убираем повреждённый tasks.json и создаём нормальную задачу: проверяем именно реестр работников
+    try { fs.unlinkSync(path.join(dir, 'tasks.json')); } catch (e) {}
+    run([tool('task_lease.js'), 'add', '--task-id', 'T1', '--profile', 'buyer', '--capabilities', 'price_lookup'], env);
     run([tool('dispatch.js'), 'worker', 'add', '--id', 'w1', '--profile', 'buyer', '--capabilities', 'price_lookup'], env);
-    // возвращаем корректный tasks.json: проверяем именно повреждённый реестр работников
-    fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{
-      task_id: 'T1', status: 'pending', profile_id: 'buyer', required_capabilities: ['price_lookup'],
-      lease_owner: null, lease_expires_at: null, lease_gen: 0, attempts: 0,
-    }] }, null, 1), 'utf8');
     const badW = '{ тоже не json';
     fs.writeFileSync(path.join(dir, 'workers.json'), badW, 'utf8');
     const d = run([tool('dispatch.js'), 'dispatch', 'T1'], env);

@@ -22,6 +22,7 @@ const ALIVE_MS = Number(process.env.WORKER_ALIVE_MS || 5 * 60 * 1000);
 const lockLib = require('./lib/lock');
 const atomic = require('./lib/atomic');
 const identities = require('./lib/identities');
+const signing = require('./lib/signing');
 const crypto = require('crypto');
 // Замок диспетчера — общий с арендой задач (tools/lib/lock.js, tasks.lock.d):
 // отдельных собственных замков больше нет (аудит 0.79.0, EG-01). Два диспетчера
@@ -164,6 +165,33 @@ function lockRelease() {
   return true;
 }
 
+function textHash(s) {
+  return crypto.createHash('sha256').update(String(s == null ? '' : s), 'utf8').digest('hex');
+}
+
+// Проверка RouteDecision: объект подписан системой при создании задачи; сверяем
+// подпись и все поля, по которым выбирается исполнитель (аудит 0.79.0, EG-13).
+function checkRouteDecision(task) {
+  const rd = task && task.route_decision;
+  if (!rd || typeof rd !== 'object' || Array.isArray(rd)) {
+    return 'задача без решения маршрутизации — пересоздайте её через task_lease.js add';
+  }
+  if (rd.type !== 'route-decision') return 'решение маршрутизации неверного типа';
+  const body = { ...rd };
+  const sig = body.signature;
+  delete body.signature;
+  if (!signing.verify(body, sig)) return 'подпись решения маршрутизации не сходится — задачу правили';
+  if (String(rd.task_id || '') !== String(task.task_id || '')) return 'решение маршрутизации относится к другой задаче';
+  if (String(rd.task_sha256 || '') !== textHash(task.task_text || '')) return 'текст задачи изменён после решения маршрутизации';
+  if (String(rd.profile || '') !== String(task.profile_id || '')) return 'профиль задачи не совпадает с решением маршрутизации';
+  if (String(rd.requested_route_id || '') !== String(task.route_id || '')) return 'route_id задачи не совпадает с решением маршрутизации';
+  if (String(rd.context_snapshot || '') !== String(task.context_snapshot || '')) return 'снимок контекста не совпадает с решением маршрутизации';
+  if ((rd.required_capabilities || []).join(',') !== (task.required_capabilities || []).join(',')) {
+    return 'capabilities задачи не совпадают с решением маршрутизации';
+  }
+  return '';
+}
+
 function dispatchLocked(taskId, leaseMs) {
   const loaded = lease.loadChecked();
   if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — задачу не выдаю' };
@@ -171,6 +199,8 @@ function dispatchLocked(taskId, leaseMs) {
   const task = tasks.find((t) => t.task_id === taskId);
   if (!task) return { ok: false, why: 'нет задачи ' + taskId };
   if (task.status === 'done') return { ok: false, why: 'задача уже выполнена' };
+  const rdErr = checkRouteDecision(task);
+  if (rdErr) return { ok: false, why: rdErr };
   // режим B: маршрут выбирает профиль до диспетчера; подмена специализации запрещена
   if (task.task_text) {
     const r = profileRoute.resolve(task.task_text);
