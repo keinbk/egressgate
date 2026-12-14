@@ -267,6 +267,7 @@ function cmdAssemble() {
       + ' · поставщиков ' + profile.suppliers.length + '\n';
   }
   const snapshot = {
+    type: 'context-snapshot',
     id: snapshotId(),
     at: new Date().toISOString(),
     task,
