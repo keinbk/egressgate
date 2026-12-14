@@ -23,6 +23,8 @@ const lockLib = require('./lib/lock');
 const atomic = require('./lib/atomic');
 const identities = require('./lib/identities');
 const signing = require('./lib/signing');
+const nodeRegistry = require('./lib/node_registry');
+const scheduler = require('./scheduler');
 const crypto = require('crypto');
 // Замок диспетчера — общий с арендой задач (tools/lib/lock.js, tasks.lock.d):
 // отдельных собственных замков больше нет (аудит 0.79.0, EG-01). Два диспетчера
@@ -130,12 +132,15 @@ function alive(w) {
 }
 function workersReady() {
   const loaded = loadWorkersChecked();
-  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — работника не выбираю', workers: [] };
-  const list = loaded.workers.filter((w) => {
-    if (!w.identity) return true;
-    return identities.loadChecked(w.identity).ok;
-  });
-  return { ok: true, workers: list };
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — работника не выбираю', workers: [], rejected: [] };
+  const list = [];
+  const rejected = [];
+  for (const w of loaded.workers) {
+    const chk = nodeRegistry.checkWorker(w);
+    if (chk.ok) list.push(w);
+    else rejected.push({ id: w.id, why: chk.why });
+  }
+  return { ok: true, workers: list, rejected };
 }
 function candidates(task) {
   const r = workersReady();
@@ -218,14 +223,16 @@ function dispatchLocked(taskId, leaseMs) {
   const list = wl.workers.filter((w) => alive(w)
     && (!task.profile_id || w.profile_id === task.profile_id)
     && (task.required_capabilities || []).every((c) => (w.capabilities || []).includes(c)));
-  if (!list.length) return { ok: false, why: 'нет подходящего работника (профиль ' + (task.profile_id || '—') + ', операции ' + (task.required_capabilities || []).join(',') + ')' };
+  if (!list.length) {
+    const whyRejected = (wl.rejected || []).length ? ' · отклонены реестром: ' + wl.rejected.map((x) => x.id + ' (' + x.why + ')').join('; ') : '';
+    return { ok: false, why: 'нет подходящего работника (профиль ' + (task.profile_id || '—') + ', операции ' + (task.required_capabilities || []).join(',') + ')' + whyRejected };
+  }
   const active = tasks.filter((t) => t.status === 'claimed');
-  list.sort((a, b) => {
-    const la = active.filter((t) => t.lease_owner === a.id).length;
-    const lb = active.filter((t) => t.lease_owner === b.id).length;
-    return la - lb || String(a.id).localeCompare(String(b.id));
-  });
-  const w = list[0];
+  // выбор исполнителя — отдельный слой (scheduler.js): активные аренды, свежесть
+  // heartbeat и заявленные узлом метрики загрузки/стоимости; без метрик порядок
+  // прежний — меньше активных аренд, затем id
+  const ranked = scheduler.rank(list, active, task);
+  const w = ranked[0].worker;
   const r = lease.claim(taskId, w.id, leaseMs);
   if (!r.ok) return r;
   return { ok: true, worker: w.id, task: r.task };
