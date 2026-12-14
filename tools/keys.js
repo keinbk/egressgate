@@ -85,6 +85,23 @@ if (cmd === 'rotate') {
     }
   }
 
+  // RouteDecision в задачах подписан системой — фиксируем его хеши так же, как
+  // удостоверения/сертификаты, иначе после ротации старые задачи перестанут
+  // проходить проверку подписи маршрута.
+  try {
+    const tFile = path.join(dataDir, 'tasks.json');
+    if (fs.existsSync(tFile)) {
+      const doc = JSON.parse(fs.readFileSync(tFile, 'utf8'));
+      const tasks = Array.isArray(doc) ? doc : (Array.isArray(doc.tasks) ? doc.tasks : []);
+      for (const t of tasks) {
+        const rd = t && t.route_decision;
+        if (!rd || typeof rd !== 'object' || !rd.signature) continue;
+        if (!signing.verifyWithPem(oldPubPem, rd, rd.signature)) continue;
+        for (const h of signing.signedHashes(rd).keys()) allowed.add(h);
+      }
+    }
+  } catch (e) { /* повреждённый tasks.json не повод ронять ротацию ключей */ }
+
   // Старые записи доверия переносим, новую — добавляем для уходящего ключа.
   const prevTrust = signing.readTrust();
   const entries = (prevTrust.ok ? prevTrust.keys : []).filter((k) => k && k.fingerprint !== beforeFp);
