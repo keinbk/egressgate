@@ -73,6 +73,19 @@ function baseUrl() {
   return '';
 }
 
+// Ответ сервиса о живости подписан его ключом. Клиент верит только подписи:
+// файл mode.json правит кто угодно, а подпись — нет (аудит 13.12.2026, #142).
+function verifyHealth(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ok: false, why: 'ответ сервиса не разобран' };
+  const copy = { ...d };
+  const sig = copy.signature;
+  delete copy.signature;
+  if (!sig) return { ok: false, why: 'ответ сервиса без подписи' };
+  return signing.verify(copy, sig)
+    ? { ok: true, why: '' }
+    : { ok: false, why: 'подпись ответа не сходится (ключ сервиса не закреплён или ответ подменён)' };
+}
+
 async function health(timeoutMs) {
   const base = baseUrl();
   if (!base) return { ok: false, error: 'адрес сервиса не задан' };
@@ -82,7 +95,8 @@ async function health(timeoutMs) {
     const r = await fetch(base + '/api/health', { signal: ctrl.signal });
     clearTimeout(t);
     const d = await r.json();
-    return { ok: Boolean(d && d.ok), data: d };
+    const v = verifyHealth(d);
+    return { ok: Boolean(d && d.ok) && v.ok, data: d, why: v.why };
   } catch (e) {
     return { ok: false, error: String(e.message).slice(0, 80) };
   }
@@ -94,7 +108,11 @@ function mode() {
     const m = h.ok ? 'online' : 'local-only';
     try {
       fs.mkdirSync(DATA, { recursive: true });
-      fs.writeFileSync(path.join(DATA, 'mode.json'), JSON.stringify({ mode: m, at: new Date().toISOString(), url: baseUrl() }, null, 1), 'utf8');
+      // храним подписанный ответ, а не своё слово о режиме: без подписи отметка не годится
+      fs.writeFileSync(path.join(DATA, 'mode.json'), JSON.stringify({
+        mode: m, at: new Date().toISOString(), url: baseUrl(), health: h.data || null,
+        why: h.ok ? '' : (h.why || h.error || ''),
+      }, null, 1), 'utf8');
     } catch (e) {}
     return m;
   });
@@ -125,7 +143,16 @@ function modeSync(maxAgeMs) {
   }
   try {
     const m = JSON.parse(fs.readFileSync(path.join(DATA, 'mode.json'), 'utf8'));
-    const age = Date.now() - new Date(m.at).getTime();
+    // отметка о связи действительна только для того же адреса сервиса
+    if (String(m.url || '').replace(/\/$/, '') !== String(base).replace(/\/$/, '')) {
+      return { mode: 'local-only', why: 'отметка о связи с другим адресом сервиса (' + String(m.url || '—') + ')' };
+    }
+    // и только если в ней подписанный ответ сервиса: правка mode.json не даёт online
+    const v = verifyHealth(m.health);
+    if (!v.ok) return { mode: 'local-only', why: v.why };
+    const at = new Date((m.health && m.health.at) || m.at).getTime();
+    const age = Date.now() - at;
+    if (!Number.isFinite(age)) return { mode: 'local-only', why: 'в отметке нет времени' };
     if (age <= (maxAgeMs || 120000)) return { mode: m.mode, age };
     return { mode: 'local-only', why: 'нет свежей проверки связи (' + Math.round(age / 1000) + ' с)' };
   } catch (e) {
@@ -211,9 +238,19 @@ async function trust(urlArg, pin, tofu) {
 async function rules(id) {  const base = baseUrl();
   if (!base) return { ok: false, error: 'адрес сервиса не задан' };
   if (!(await health(1500)).ok) return { ok: false, error: 'сервис недоступен' };
-  // с id сервис отдаёт пакет профиля роли: права, правила, коэффициенты, поставщики
+  // с id сервис отдаёт пакет профиля роли: права, правила, коэффициенты, поставщики.
+  // Пакет не отдаётся по одному id: запрос подписывается ключом сотрудника (аудит #144).
   const me = String(id || '').trim();
-  const r = await fetch(base + '/api/rules' + (me ? '?id=' + encodeURIComponent(me) : ''));
+  let url = base + '/api/rules';
+  if (me) {
+    const keyFile = path.join(DIR, me + '.key');
+    if (!fs.existsSync(keyFile)) return { ok: false, error: 'нет ключа ' + me + ' — подписать запрос правил нечем' };
+    const at = new Date().toISOString();
+    const priv = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
+    const proof = crypto.sign(null, Buffer.from('rules:' + me + ':' + at, 'utf8'), priv).toString('base64');
+    url += '?id=' + encodeURIComponent(me) + '&at=' + encodeURIComponent(at) + '&proof=' + encodeURIComponent(proof);
+  }
+  const r = await fetch(url);
   const d = await r.json();
   if (!d.ok) return { ok: false, error: d.error || (d.why || 'правил нет') };
   const b = { ...d.bundle };

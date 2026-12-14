@@ -46,8 +46,48 @@ function arg(name, def) {
   return i >= 0 ? process.argv[i + 1] : def;
 }
 
+// Имя удостоверения — только буквы, цифры, точка, дефис, подчёркивание (как при выдаче).
+// Без этой проверки id вида «../keys/private» уводил чтение из каталога identities
+// (аудит 13.12.2026, #144).
+const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
 function loadIdentity(id) {
-  return identities.load(id).rec;
+  const s = String(id || '');
+  if (!ID_RE.test(s)) return null;
+  return identities.load(s).rec;
+}
+
+// Просроченные nonce убираем при каждой выдаче: без этого карта росла вечно.
+// Плюс потолок, чтобы память не исчерпал поток запросов.
+function sweepNonces() {
+  const now = Date.now();
+  for (const [k, v] of nonces) if (!v || now > v.exp) nonces.delete(k);
+  while (nonces.size > 5000) {
+    const oldest = nonces.keys().next();
+    if (oldest.done) break;
+    nonces.delete(oldest.value);
+  }
+}
+
+// Ограничение частоты по адресу: 120 запросов в минуту на клиента.
+// Офису хватает с запасом, а перебор nonce и подбор подписи становится дорогим.
+const RATE = new Map();
+const RATE_WINDOW_MS = 60000;
+const RATE_MAX = 120;
+
+function rateOk(ip) {
+  const key = String(ip || '?');
+  const now = Date.now();
+  const cur = RATE.get(key);
+  if (!cur || now - cur.start > RATE_WINDOW_MS) {
+    RATE.set(key, { start: now, count: 1 });
+    if (RATE.size > 2000) {
+      for (const [k, v] of RATE) if (now - v.start > RATE_WINDOW_MS) RATE.delete(k);
+    }
+    return true;
+  }
+  cur.count += 1;
+  return cur.count <= RATE_MAX;
 }
 
 // Одна проверка на весь проект: подпись системы, срок обязателен, отзыв.
@@ -96,12 +136,25 @@ async function handler(req, res) {
     const parsed = url.parse(req.url, true);
     const p = parsed.pathname;
 
+    // Частота: одна проверка на все /api. Живой офис не замечает, перебор — упирается.
+    if (String(p || '').startsWith('/api/') && !rateOk(req.socket && req.socket.remoteAddress)) {
+      return json(res, 429, { ok: false, error: 'слишком много запросов: не больше 120 в минуту с одного адреса' });
+    }
+
     if (p === '/api/health') {
       const people = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).length : 0;
       // версия — из package.json: раньше в ответе жило захардкоженное «0.12.0»
       let version = '0.0.0';
       try { version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || version; } catch (e) { /* без версии */ }
-      return json(res, 200, { ok: true, service: 'egressgate-control', version, participants: people, lease_hours: LEASE_HOURS });
+      // Ответ подписан ключом системы (аудит 13.12.2026, #142): режим связи нельзя
+      // подтверждать файлом mode.json — его правит кто угодно. Клиент проверяет подпись
+      // закреплённым ключом (data/keys/public.pem, его ставит control.js trust).
+      const health = {
+        ok: true, service: 'egressgate-control', version, participants: people,
+        lease_hours: LEASE_HOURS, at: new Date().toISOString(),
+      };
+      health.signature = signing.sign(health);
+      return json(res, 200, health);
     }
 
     // выдача nonce: клиент подписывает его и просит аренду
@@ -111,6 +164,7 @@ async function handler(req, res) {
       if (!rec) return json(res, 404, { ok: false, error: 'нет удостоверения' });
       const nonce = crypto.randomBytes(24).toString('hex');
       nonces.set(id, { nonce, exp: Date.now() + 120000 });
+      sweepNonces();
       return json(res, 200, { ok: true, nonce });
     }
 
@@ -166,10 +220,28 @@ async function handler(req, res) {
         ttl_hours: RULES_TTL_HOURS,
       };
 
-      // с id — пакет роли сотрудника: правила, знания, маршруты, проверки, права
+      // с id — пакет роли сотрудника: правила, знания, маршруты, проверки, права.
+      // Пакет содержит коэффициенты и поставщиков, поэтому одной проверки id мало:
+      // клиент подписывает «rules:<id>:<at>» своим ключом, сервер сверяет подпись и время.
+      // Без id остаётся общий набор правил — он и так публичен.
       if (q.id) {
         const rec = loadIdentity(String(q.id));
         if (!rec) return json(res, 404, { ok: false, why: 'нет удостоверения' });
+        const v = validIdentity(rec);
+        if (!v.ok) return json(res, 403, { ok: false, why: 'удостоверение не действует: ' + v.why });
+        const at = String(q.at || '');
+        const proof = String(q.proof || '');
+        const atMs = Date.parse(at);
+        if (!at || !proof) return json(res, 401, { ok: false, why: 'нужна подпись запроса: at и proof' });
+        if (!Number.isFinite(atMs) || Math.abs(Date.now() - atMs) > 5 * 60000) {
+          return json(res, 401, { ok: false, why: 'подпись запроса устарела (окно 5 минут)' });
+        }
+        let proofOk = false;
+        try {
+          proofOk = crypto.verify(null, Buffer.from('rules:' + rec.id + ':' + at, 'utf8'),
+            crypto.createPublicKey(rec.pubkey), Buffer.from(proof, 'base64'));
+        } catch (e) { proofOk = false; }
+        if (!proofOk) return json(res, 403, { ok: false, why: 'подпись запроса не сходится' });
         const p2 = rolePack.pack(rec.role);
         if (p2) {
           const bundle = Object.assign({}, base, {

@@ -157,10 +157,17 @@ async function main() {
   const bundles = {};
   for (const a of agents) {
     const url = run([tool('control.js'), 'url', URL], agentEnv(a.dir));
-    expect(a.role + ': адрес сервиса записан', url.code === 0 && /online/.test(url.out), firstLine(url.out));
+    // код 3 — «адрес записан, но режим ещё не online»: без закреплённого ключа
+    // подписанного ответа сервиса нет, и это правильное поведение (#142)
+    expect(a.role + ': адрес сервиса записан',
+      /адрес сервиса записан/.test(url.out) && (url.code === 0 || url.code === 3), firstLine(url.out));
     // ключ системы агент принимает сам, сверяя отпечаток с тем, что сказал владелец
     const trust = run([tool('control.js'), 'trust', URL, '--pin', systemFingerprint], agentEnv(a.dir));
     expect(a.role + ': ключ системы принят (отпечаток сверен)', trust.code === 0 && /сверен/.test(trust.out), firstLine(trust.out));
+    // режим online — только после закрепления ключа: ответ сервиса должен быть подписан
+    // и проверен (аудит 13.12.2026, #142). До trust любая связь — локальный режим.
+    const modeAfterTrust = run([tool('control.js'), 'mode'], agentEnv(a.dir));
+    expect(a.role + ': режим online после закрепления ключа', /online/.test(modeAfterTrust.out), firstLine(modeAfterTrust.out));
     const leaseRes = run([tool('control.js'), 'lease', a.id], agentEnv(a.dir));
     expect(a.role + ': аренда выдана и подпись проверена', leaseRes.code === 0, firstLine(leaseRes.out));
     const hours = (leaseRes.out.match(/\((\d+) ч\)/) || [])[1];
