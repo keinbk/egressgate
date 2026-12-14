@@ -71,7 +71,11 @@ function acquire(dir, name, opts) {
     }
     if (created) {
       try {
-        fs.writeFileSync(ownerFile, owner, 'utf8');
+        // пишем через временный файл и rename: читатель не должен увидеть половину JSON
+        // (на медленной машине 20 процессов стартуют разом и читают именно в этот момент)
+        const tmpOwner = path.join(lockDir, 'owner.tmp.' + token);
+        fs.writeFileSync(tmpOwner, owner, 'utf8');
+        fs.renameSync(tmpOwner, ownerFile);
         mine = true;
         break;
       } catch (e2) {
@@ -79,14 +83,17 @@ function acquire(dir, name, opts) {
         if (e2.code !== 'ENOENT' && e2.code !== 'EEXIST') throw e2;
       }
     } else {
+      // Файл владельца есть, но не разобрался (читали в момент записи) — НЕ бросок:
+      // ждём. Иначе под нагрузкой можно «увидеть» пустой файл и забрать живой замок.
+      const ownerFilePresent = fs.existsSync(path.join(lockDir, 'owner.json'));
       const prev = readOwner(lockDir);
       const prevAlive = prev ? alive(prev) : false;
-      // Бросок: владелец мёртв — забираем сразу (его никто не отпустит).
-      // Файла владельца ещё нет — либо только что созданный замок (ждём), либо мусор
-      // после аварии (забираем по возрасту). Пустой замок моложе двух секунд не трогаем.
       const age = ageOf(lockDir);
       const graceMs = Math.min(staleMs, 2000);
-      const abandoned = prev ? !prevAlive : (age == null || age > graceMs);
+      // Бросок: владельца нет в живых — забираем сразу (его никто не отпустит).
+      // Файла владельца ещё нет — либо только что созданный замок (ждём), либо мусор
+      // после аварии (забираем по возрасту). Пустой замок моложе двух секунд не трогаем.
+      const abandoned = ownerFilePresent ? (prev ? !prevAlive : false) : (age == null || age > graceMs);
       if (abandoned) {
         try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch (e3) { /* не трогаем чужой замок */ }
         continue;
