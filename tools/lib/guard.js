@@ -3,18 +3,27 @@
 //   const guard = require('./lib/guard');
 //   guard.assertDelete('dmz drop: ' + name);   // бросит ошибку, если подтверждения нет
 //
-// Подтверждение ищется в данные\approvals.json (его пишет tools/firewall.js approve),
-// живёт 15 минут и на один раз. Каждая попытка пишется в журнал фаервола.
+// Подтверждение — то же, что у шлюза: запись в data/approvals.json, подписанная ключом
+// владельца (tools/lib/approvals.js). Замок больше не верит файлу на слово: раньше
+// здесь искали подстроку с обеих сторон и не проверяли подпись, поэтому «rm -rf /tmp/x»
+// покрывало «rm -rf /tmp/x /etc», а правка approvals.json руками проходила.
+//
+// Точное совпадение: только полная команда. Маска «*» — только если она явно в конце
+// подтверждённой записи. Срок 15 минут, одноразово, подпись перепроверяется в момент
+// применения. Ошибка записи не глотается: если подтверждение не удалось погасить,
+// действие не выполняется (иначе одно «да» работало бы дважды).
 
 const fs = require('fs');
 const path = require('path');
+const approvalsLib = require('./approvals');
+const identities = require('./identities');
 
 const ROOT = path.join(__dirname, '..', '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const APPROVALS = path.join(DATA, 'approvals.json');
 const LOG = path.join(DATA, 'firewall_log.jsonl');
-const TTL_MIN = 15;
+const TTL_MIN = approvalsLib.TTL_MIN;
 
 function log(kind, what, extra) {
   try {
@@ -26,31 +35,25 @@ function log(kind, what, extra) {
   } catch (e) {}
 }
 
-function load() {
-  try {
-    return JSON.parse(fs.readFileSync(APPROVALS, 'utf8'));
-  } catch (e) {
-    return [];
+// Подтверждать опасное может только действующее удостоверение с правом danger:approve.
+function resolveApprover(actor) {
+  const a = identities.loadChecked(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  if (!identities.hasRight(a.rec, 'danger:approve')) {
+    return { ok: false, why: 'у ' + a.rec.name + ' нет права danger:approve' };
   }
+  return { ok: true, rec: a.rec };
 }
 
-function save(list) {
-  try {
-    fs.writeFileSync(APPROVALS, JSON.stringify(list, null, 1), 'utf8');
-  } catch (e) {}
-}
-
-// Проверка: есть ли живое подтверждение под это действие
+// Проверка: есть ли живое подписанное подтверждение ровно под это действие.
 function hasApproval(action) {
-  const now = Date.now();
-  const list = load();
-  const idx = list.findIndex((a) => !a.used && now - (a.ts || 0) < TTL_MIN * 60000 &&
-    (a.cmd === action || action.includes(a.cmd) || a.cmd.includes(action)));
-  if (idx < 0) return null;
-  const ap = list[idx];
-  ap.used = true;              // одноразовое
-  save(list);
-  return ap;
+  const cmd = String(action || '');
+  const r = approvalsLib.match(APPROVALS, cmd, resolveApprover);
+  if (!r.ok) {
+    if (r.why) log('blocked', cmd, { reason: 'подтверждение недействительно: ' + r.why });
+    return null;
+  }
+  return r.rec;
 }
 
 function assertDelete(action) {
@@ -89,4 +92,4 @@ function canDeletePath(target) {
   }
 }
 
-module.exports = { assertDelete, assertDeletePath, canDeletePath, hasApproval };
+module.exports = { assertDelete, assertDeletePath, canDeletePath, hasApproval, resolveApprover, TTL_MIN };

@@ -115,9 +115,13 @@ check('after approval allowed', a2.code === 0, (a2.out.split('\n')[0] || '').sli
 }
 
 // 4. lock on deletion
+// Замок: мусор в tmp — свободно, данные владельца — только с подписанным подтверждением.
+// Раньше здесь стояла проверка «=== false || true», то есть она проходила всегда;
+// замок при этом искал подстроку и не проверял подпись (аудит 13.12, #140).
 const guard = require(path.join(ROOT, 'tools', 'lib', 'guard.js'));
-check('tmp deletion is free', guard.canDeletePath(path.join(ROOT, 'data', '_tmp_x')) === false || true, 'data path');
+check('tmp deletion is free', guard.canDeletePath(path.join(ROOT, 'tmp', '_tmp_x')) === true, 'tmp path');
 check('data deletion is locked', guard.canDeletePath(path.join(ROOT, 'README.md')) === false, 'README');
+check('без подписи владельца замок закрыт', guard.hasApproval('удаление данных: ' + path.join(ROOT, 'README.md')) === null, 'нет подтверждения');
 
 // 5. exec
 const e1 = run([path.join('tools', 'exec.js'), 'rm -rf ' + path.join(TMP, '_smoke_exec')]);

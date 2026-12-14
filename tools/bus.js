@@ -17,6 +17,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync, spawn } = require('child_process');
 const atomic = require('./lib/atomic');
+const approvalsLib = require('./lib/approvals');
+const identities = require('./lib/identities');
 const { splitCommand } = require('./lib/argv');
 
 const ROOT = path.join(__dirname, '..');
@@ -128,41 +130,23 @@ function deliverOne(ev, x) {
   });
 }
 
-// Подтверждение владельца — та же логика, что в шлюзе (firewall.js matchApproval):
-// точное совпадение, «*» только в конце записи, одноразовость и срок.
-// Подстрока здесь опасна: «rm -rf /tmp/x» не должно покрывать «rm -rf /tmp/x /etc».
-function approvalMatches(a, action) {
-  const approved = String(a.cmd || '');
-  if (approved === action) return true;
-  if (approved.endsWith('*')) return action.startsWith(approved.slice(0, -1));
-  return false;
-}
-
-function approvals() {
-  try { return JSON.parse(fs.readFileSync(path.join(DATA, 'approvals.json'), 'utf8')); } catch (e) { return []; }
-}
-
-function approved(action) {
-  try {
-    const list = approvals();
-    const now = Date.now();
-    return list.find((a) => !a.used
-      && now - (a.ts || (a.at ? Date.parse(a.at) : 0)) < 15 * 60000
-      && approvalMatches(a, action)) || null;
-  } catch (e) {
-    return null;
+// Подтверждение владельца — через общую библиотеку (tools/lib/approvals.js), как в шлюзе:
+// точное совпадение или явная «*» в конце, срок, одноразовость и ПОДПИСЬ владельца.
+// Раньше шина читала approvals.json сама и подпись не проверяла: правка файла руками
+// давала право на broadcast. Подстрока тоже была опасна — её здесь больше нет.
+function resolveApprover(actor) {
+  const a = identities.loadChecked(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  if (!identities.hasRight(a.rec, 'danger:approve')) {
+    return { ok: false, why: 'у ' + a.rec.name + ' нет права danger:approve' };
   }
+  return { ok: true, rec: a.rec };
 }
 
-// Гасим именно найденную запись, а не любую похожую
-function consumeApproval(rec) {
-  try {
-    if (!rec) return;
-    const file = path.join(DATA, 'approvals.json');
-    const list = approvals();
-    const i = list.findIndex((a) => a.cmd === rec.cmd && (a.ts || a.at) === (rec.ts || rec.at) && !a.used);
-    if (i >= 0) { list[i].used = true; atomic.writeJsonAtomic(file, list); }
-  } catch (e) {}
+// match сам гасит запись (одноразово) и проверяет подпись — повторно её гасить не нужно
+function approved(action) {
+  const r = approvalsLib.match(path.join(DATA, 'approvals.json'), String(action), resolveApprover);
+  return r.ok ? r.rec : null;
 }
 
 async function deliverAll(dry) {
@@ -350,23 +334,24 @@ async function main() {
       console.log('нужно: broadcast "сообщение"');
       return 2;
     }
-    // предохранитель 1: подтверждение владельца, точное на этот текст
-    // (или запись «broadcast *» с явной звёздочкой, если владелец разрешил класс)
     const action = 'broadcast ' + text;
-    const ap = approved(action) || approved('broadcast*');
-    if (!ap) {
-      console.log('✋ broadcast требует подтверждения владельца:');
-      console.log('   firewall.js approve "broadcast ' + text.slice(0, 40) + '" --comment "что сказал владелец"');
-      return 7;
-    }
-    // предохранитель 2: лимит в час
+    // предохранитель 1 (сначала): лимит в час — считаем до гашения подтверждения,
+    // иначе отказ по лимиту сжигал бы «да» владельца впустую
     try {
       execFileSync(process.execPath, [path.join(__dirname, 'rate.js'), 'take', 'broadcast', '--limit', '5', '--per', '3600'], { encoding: 'utf8', timeout: 15000 });
     } catch (e) {
       console.log('лимит broadcast исчерпан (5 в час) — это защита от шторма');
       return 6;
     }
-    consumeApproval(ap);
+    // предохранитель 2: подтверждение владельца, точное на этот текст
+    // (или запись «broadcast *» с явной звёздочкой, если владелец разрешил класс).
+    // match проверяет подпись и гасит запись сам — повторного гашения нет.
+    const ap = approved(action) || approved('broadcast *');
+    if (!ap) {
+      console.log('✋ broadcast требует подтверждения владельца:');
+      console.log('   firewall.js approve "broadcast ' + text.slice(0, 40) + '" --as <id> --proof <base64> --comment "что сказал владелец"');
+      return 7;
+    }
     const list = subs()['объявление'] || [];
     if (!list.length) {
       console.log('нет подписчиков на «объявление» — рассылать некому');

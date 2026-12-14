@@ -117,7 +117,23 @@ check('raw: слишком большой отбрасывается', p4.allow 
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// 5. битый конфиг портов — отказ, а не тихие настройки по умолчанию (аудит 13.12)
+{
+  const dir = tmpDir();
+  const env = { EGRESSGATE_DATA: dir };
+  fs.writeFileSync(path.join(dir, 'ports.json'), '{ это не json', 'utf8');
+  const list = run([path.join('tools', 'ports.js'), 'list'], env);
+  check('битый ports.json не подменяется настройками по умолчанию', list.code === 13 && /ОТКАЗ/.test(list.out), 'код ' + list.code);
+  const disp = run([path.join('tools', 'ports.js'), 'dispatch', 'mail:acts', '--text', 'акт 213-Н'], env);
+  check('на битом конфиге dispatch закрыт', disp.code === 13, 'код ' + disp.code);
+
+  // «файла нет» — это не битый файл: работают значения по умолчанию
+  fs.rmSync(path.join(dir, 'ports.json'), { force: true });
+  const fresh = run([path.join('tools', 'ports.js'), 'list'], env);
+  check('без файла портов работают значения по умолчанию', fresh.code === 0 && /портов: \d+/.test(fresh.out), 'код ' + fresh.code);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 const okAll = results.every(Boolean);
-console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
-if (!okAll) process.exit(1);
+console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);if (!okAll) process.exit(1);
 console.log('порты, метки и raw работают');
