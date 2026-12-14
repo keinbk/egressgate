@@ -143,6 +143,20 @@ async function waitHealth(url, tries = 40) {
     const rules = run([path.join('tools', 'control.js'), 'rules']);
     check('правила забираются и проверяются', rules.code === 0 && /подпись проверена/.test(rules.out), rules.out.split('\n')[0].slice(0, 40));
 
+    // 5б. пакет роли без подписи запроса не отдаётся (#144) — коэффициенты и поставщики
+    {
+      let noProof = { status: 0, body: {} };
+      try {
+        const r = await fetch(url + '/api/rules?id=' + encodeURIComponent(id));
+        noProof = { status: r.status, body: await r.json() };
+      } catch (e) { /* сервис мог не ответить */ }
+      check('пакет роли без подписи запроса закрыт', noProof.status === 401 && /подпись/.test(JSON.stringify(noProof.body)), 'статус ' + noProof.status);
+
+      let badId = 0;
+      try { const r = await fetch(url + '/api/nonce?id=..%2F..%2Fkeys%2Fprivate'); badId = r.status; } catch (e) { badId = 0; }
+      check('id с путём не читается', badId === 404, 'статус ' + badId);
+    }
+
     // 6. со связью выпуск разрешён
     const doc = path.join(DATA, 'ctrl_doc.txt');
     fs.writeFileSync(doc, 'документ для проверки режима', 'utf8');
@@ -167,6 +181,21 @@ async function waitHealth(url, tries = 40) {
     // 8. работа со своими файлами при этом не ломается
     const show = run([path.join('tools', 'identity.js'), 'show', id]);
     check('при обрыве удостоверение и файлы доступны', show.code === 0 && /действует/.test(show.out), 'show работает');
+
+    // 9. подделка mode.json не открывает выпуск (#142): режим подтверждает подпись сервиса,
+    // а не слово в файле. Пишем «online» с выдуманной подписью — шлюз остаётся локальным.
+    {
+      fs.writeFileSync(MODE, JSON.stringify({
+        mode: 'online', url, at: new Date().toISOString(),
+        health: { ok: true, at: new Date().toISOString(), signature: 'ZmFrZQ==' },
+      }, null, 1), 'utf8');
+      const open3 = run([path.join('tools', 'firewall.js'), 'open', 'подделка режима связи']);
+      const flow3 = (open3.out.match(/соединение (\w+) открыто/) || [])[1];
+      run([path.join('tools', 'firewall.js'), 'certify', flow3, doc]);
+      const sendForged = run([path.join('tools', 'firewall.js'), 'send', flow3]);
+      check('подделка mode.json не открывает выпуск (код 9)', sendForged.code === 9, 'код ' + sendForged.code);
+      check('отказ называет причину: подпись ответа', /подпис|сервис/i.test(sendForged.out), (sendForged.out.split('\n')[0] || '').slice(0, 70));
+    }
   } finally {
     try { srv.kill(); } catch (e) {}
   }
