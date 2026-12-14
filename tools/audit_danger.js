@@ -2,41 +2,73 @@
 //
 //   node tools/audit_danger.js            показать все места, где код удаляет или меняет данные
 //   node tools/audit_danger.js --strict   код выхода 1, если есть места без замка
+//   node tools/audit_danger.js --root <каталог>  проверить другой каталог инструментов
 //
 // Ищем: fs.unlink / fs.rm / rmSync / unlinkSync / rmdirSync / exec / spawn / execSync.
-// «Замок» — рядом в файле есть require('./lib/guard') или tools/exec.js.
+// Опасным считается КАЖДОЕ удаление (по строке), а не файл целиком: строка проходит,
+// только если она совпала с явным шаблоном технического удаления своего файла
+// (временный файл, каталог замка, ротация ключей). Наличие require('./lib/guard')
+// где угодно в файле больше не засчитывает весь файл как защищённый (аудит 0.79.0, EG-04).
 // Это статическая проверка: она не мешает выполнению, но показывает, где дыры.
 
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.join(__dirname, '..');
+const argv = process.argv.slice(2);
+function arg(name, def) {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : def;
+}
+const ROOT = path.resolve(arg('--root', path.join(__dirname, '..')));
 const TOOLS = path.join(ROOT, 'tools');
-const STRICT = process.argv.includes('--strict');
+const STRICT = argv.includes('--strict');
 
 const HIGH = /fs\.(unlink|rm|rmdir)\w*|unlinkSync|rmSync|rmdirSync/;
 const MED = /execSync|execFileSync|child_process/;
-const GUARDED = /lib\/guard|require\(['"]\.\/exec|tools\/exec/;
 
-// Явные исключения для технических удалений (свой временный файл, каталог замка,
-// ротация ключей, временные файлы тестовых/служебных прогонов). Новый файл с
-// удалением пользовательских данных в список не попадает и роняет --strict.
-const SAFE_FILES = new Map([
-  ['tools/act_parse.js', 'временные файлы разбора PDF/DOCX'],
-  ['tools/anycast.js', 'очередь и dead-letter: только свои служебные записи'],
-  ['tools/demo.js', 'временные файлы демонстрации'],
-  ['tools/firewall.js', 'своя временная копия для проверки (.certify-*)'],
-  ['tools/keys.js', 'ротация: удаление старого приватного ключа и prev-архива'],
-  ['tools/lib/atomic.js', 'удаление своего временного файла при сбое rename'],
-  ['tools/lib/danger.js', 'regex-правила опасных команд, а не удаление'],
-  ['tools/lib/lock.js', 'каталог замка: снимает только владелец по токену'],
-  ['tools/release_attest.js', 'временный каталог release-аттестации'],
-  ['tools/sandbox_two_agents.js', 'временный каталог песочницы'],
-  ['tools/share.js', 'удаление только своего временного файла при отказе укладки'],
+// Разрешённые ИМЕННО вызовы технического удаления — по регулярному шаблону строки.
+// Всё, что не совпало (новый вызов в том же файле), снова считается непроверенным.
+const SAFE_PATTERNS = new Map([
+  ['tools/act_parse.js', { reason: 'временный файл разбора PDF/DOCX', patterns: [/fs\.unlinkSync\(out\)/] }],
+  ['tools/anycast.js', { reason: 'очередь, dead-letter и собственный замок', patterns: [
+    /fs\.rmSync\(path\.join\(DEAD, id \+ '\.json'\)/,
+    /fs\.rmSync\(tomb/,
+    /fs\.rmSync\(LOCK_DIR/,
+    /fs\.unlinkSync\(tmp\)/,
+  ] }],
+  ['tools/demo.js', { reason: 'временные файлы демонстрации', patterns: [
+    /fs\.unlinkSync\(path\.join\(DATA, f\)\)/,
+    /fs\.unlinkSync\(DOC\)/,
+    /fs\.unlinkSync\(f\)/,
+  ] }],
+  ['tools/firewall.js', { reason: 'своя временная копия для проверки (.certify-*)', patterns: [/fs\.rmSync\(tmpPath/] }],
+  ['tools/keys.js', { reason: 'ротация: удаление старого приватного ключа и prev-архива', patterns: [
+    /fs\.rmSync\(prevDir/,
+    /fs\.rmSync\(oldDir/,
+    /fs\.rmSync\(path\.join\(oldDir, 'private\.pem'\)/,
+  ] }],
+  ['tools/lib/atomic.js', { reason: 'удаление своего временного файла при сбое rename', patterns: [/fs\.rmSync\(tmp/] }],
+  ['tools/lib/danger.js', { reason: 'regex-правила опасных команд, а не удаление', patterns: [/remove-item/] }],
+  ['tools/lib/lock.js', { reason: 'каталог замка: снимает только владелец по токену', patterns: [/fs\.rmSync\(lockDir/] }],
+  ['tools/release_attest.js', { reason: 'временный каталог release-аттестации', patterns: [
+    /fs\.rmSync\(tmp/,
+    /fs\.rmSync\(path\.dirname\(a\.file\)/,
+  ] }],
+  ['tools/sandbox_two_agents.js', { reason: 'временный каталог песочницы', patterns: [/fs\.rmSync\(SB/] }],
+  ['tools/share.js', { reason: 'удаление только своего временного файла при отказе укладки', patterns: [/fs\.unlinkSync\(tmp\)/] }],
+  ['tools/audit_danger.js', { reason: 'сам сканер: определение HIGH и его таблица шаблонов', patterns: [
+    /const HIGH =/,
+    /^\s*\['tools\//,
+    /^\s*\/\^/,
+    /^\s*\/fs\\/,
+    /^\s*\/rmSync\\/,
+  ] }],
 ]);
 
 function walk(dir, acc = []) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return acc; }
+  for (const e of entries) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
       if (e.name === 'node_modules') continue;
@@ -55,30 +87,43 @@ const report = [];
 for (const file of walk(TOOLS)) {
   const src = fs.readFileSync(file, 'utf8');
   const lines = src.split('\n');
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+  const safeDef = SAFE_PATTERNS.get(rel) || null;
   const hits = [];
-  let level = '';
+  const highUnsafe = [];
+  let hasHigh = false;
+  let hasMed = false;
   lines.forEach((line, i) => {
     if (/^\s*\/\//.test(line)) return;
-    if (HIGH.test(line)) { level = 'high'; hits.push({ line: i + 1, text: line.trim().slice(0, 90) }); }
-    else if (MED.test(line) && level !== 'high') { level = 'med'; hits.push({ line: i + 1, text: line.trim().slice(0, 90) }); }
+    const text = line.trim().slice(0, 100);
+    if (HIGH.test(line)) {
+      hasHigh = true;
+      const ok = Boolean(safeDef && safeDef.patterns.some((re) => re.test(line)));
+      hits.push({ line: i + 1, text, safe: ok });
+      if (!ok) highUnsafe.push({ line: i + 1, text });
+    } else if (MED.test(line)) {
+      hasMed = true;
+      hits.push({ line: i + 1, text, safe: true, med: true });
+    }
   });
   if (!hits.length) continue;
   riskyFiles++;
-  const rel = path.relative(ROOT, file).replace(/\\/g, '/');
-  const safeReason = SAFE_FILES.get(rel) || '';
-  const guarded = GUARDED.test(src) || Boolean(safeReason);
-  if (level === 'high' && !guarded) unguarded++;
-  report.push({ file: rel, guarded, safeReason, level, hits });
+  if (highUnsafe.length) unguarded++;
+  report.push({ file: rel, rows: hits, highUnsafe, hasHigh, hasMed, safeDef });
 }
 
 for (const r of report) {
-  const mark = r.level === 'high' ? (r.guarded ? '✓ ' : '⚠ ') : '· ';
-  const how = r.safeReason ? ' (техническое удаление: ' + r.safeReason + ')' : (r.guarded ? ' (удаление через замок)' : '');
-  console.log(mark + r.file + (r.level === 'high' ? (r.guarded ? how : ' — УДАЛЕНИЕ БЕЗ ЗАМКА') : ' (запуск процессов)'));
-  for (const h of r.hits.slice(0, 3)) console.log('    ' + h.line + ': ' + h.text);
+  const mark = r.hasHigh ? (r.highUnsafe.length ? '⚠ ' : '✓ ') : '· ';
+  const how = r.hasHigh
+    ? (r.highUnsafe.length ? ' — УДАЛЕНИЕ БЕЗ ЯВНОГО РАЗРЕШЕНИЯ' : (r.safeDef ? ' (техническое удаление: ' + r.safeDef.reason + ')' : ' (все удаления в разрешённых шаблонах)'))
+    : ' (запуск процессов)';
+  console.log(mark + r.file + how);
+  const shown = r.highUnsafe.length ? r.highUnsafe : r.rows.filter((x) => x.safe).slice(0, 3);
+  for (const h of shown.slice(0, 5)) console.log('    ' + h.line + ': ' + h.text);
 }
 
-console.log('\nфайлов с опасными операциями: ' + riskyFiles + ' · удаление без замка: ' + unguarded);
+console.log('\nфайлов с опасными операциями: ' + riskyFiles + ' · удалений без явного разрешения: ' + unguarded);
+console.log('разрешённые технические удаления перечислены в SAFE_PATTERNS (по строке, а не по файлу целиком)');
 console.log('замок: node tools/firewall.js approve "<действие>" --as <id> --proof <base64> --ts <мс или ISO> --comment "что сказал владелец"');
 console.log('выполнение опасных команд — только через node tools/exec.js');
 
