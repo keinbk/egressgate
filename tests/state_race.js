@@ -68,6 +68,14 @@ function state() { return JSON.parse(fs.readFileSync(path.join(HUB, 'conntrack.j
     fs.writeFileSync(path.join(dead, 'owner.json'), JSON.stringify({ pid: 999999, token: 'x', at: new Date().toISOString() }), 'utf8');
     const taken = tryChild(HUB, 'dead', 300, 60000);
     check('замок мёртвого процесса забирается сразу', taken === 'acquired', taken);
+
+    // release не должен снимать чужой замок: если между нашим завершением и release
+    // замок успел перейти другому процессу, каталог остаётся его
+    const stolen = lock.acquire(HUB, 'stolen', { waitMs: 0, staleMs: 50 });
+    fs.writeFileSync(path.join(stolen.lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'чужой', at: new Date().toISOString() }), 'utf8');
+    stolen.release();
+    check('release не снимает чужой замок', fs.existsSync(stolen.lockDir), 'stolen.lock.d на месте');
+    fs.rmSync(stolen.lockDir, { recursive: true, force: true });
   }
 
   fs.rmSync(HUB, { recursive: true, force: true });

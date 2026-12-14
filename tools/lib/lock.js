@@ -10,10 +10,12 @@
 // молча теряла замок через 20 секунд, и второй процесс забирал его как брошенный —
 // то есть два писателя одновременно. Теперь:
 //   • пока процесс владельца жив, замок не отбирается по возрасту вообще;
-//   • мёртвый процесс (pid не отвечает) освобождает замок сразу и без ожидания;
-//   • снимает замок только его владелец — по токену, а не «первый, кто удалил»;
-//   • у владельца есть отметка времени, её можно продлевать (heartbeat) для
-//     долгих операций; при живой отметке возраст не важен.
+//   • мёртвый процесс (pid не отвечает) освобождает замок сразу;
+//   • снимает замок только его владелец — по токену. Раньше release удалял каталог
+//     по факту своего завершения: если в этот момент другой процесс только что создал
+//     замок и ещё не записал owner.json, его замок стирался, и в состояние писали двое;
+//   • окно между mkdir и записью владельца не считается брошенным (моложе двух секунд);
+//   • для долгих операций есть touch() — продлить отметку.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -26,8 +28,8 @@ function readOwner(lockDir) {
   }
 }
 
-// Жив ли владелец замка. Чужой pid на другой машине/в другом контейнере не отличить —
-// тогда считаем живым: ошибиться в сторону «не трогать» безопаснее, чем в сторону «забрать».
+// Жив ли владелец замка. Чужой pid в другом контейнере не отличить — тогда считаем живым:
+// ошибиться в сторону «не трогать» безопаснее, чем в сторону «забрать».
 function alive(owner) {
   const pid = Number(owner && owner.pid);
   if (!Number.isFinite(pid) || pid <= 0) return false;
@@ -40,6 +42,13 @@ function alive(owner) {
   }
 }
 
+function ageOf(lockDir) {
+  try { return Date.now() - fs.statSync(path.join(lockDir, 'owner.json')).mtimeMs; } catch (e) {
+    // owner.json ещё не записан — смотрим возраст каталога
+    try { return Date.now() - fs.statSync(lockDir).mtimeMs; } catch (e2) { return null; }
+  }
+}
+
 function acquire(dir, name, opts) {
   const o = opts || {};
   const waitMs = o.waitMs == null ? 10000 : o.waitMs;
@@ -49,35 +58,42 @@ function acquire(dir, name, opts) {
   const deadline = Date.now() + waitMs;
   const token = crypto.randomBytes(8).toString('hex');
   const owner = JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() });
+  const ownerFile = path.join(lockDir, 'owner.json');
 
+  let mine = false;
   for (;;) {
+    let created = false;
     try {
       fs.mkdirSync(lockDir);
-      fs.writeFileSync(path.join(lockDir, 'owner.json'), owner, 'utf8');
-      break;
+      created = true;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
     }
-    const prev = readOwner(lockDir);
-    const prevAlive = prev ? alive(prev) : false;
-    // Бросок: владелец мёртв — забираем сразу (его никто не отпустит).
-    // Файла владельца ещё нет — это либо только что созданный замок (ждём), либо мусор
-    // после аварии (забираем по возрасту). Пустой замок моложе двух секунд не трогаем.
-    const age = (() => {
-      try { return Date.now() - fs.statSync(path.join(lockDir, 'owner.json')).mtimeMs; } catch (e2) {
-        // owner.json ещё не записан (окно между mkdir и записью) — смотрим возраст каталога
-        try { return Date.now() - fs.statSync(lockDir).mtimeMs; } catch (e3) { return null; }
+    if (created) {
+      try {
+        fs.writeFileSync(ownerFile, owner, 'utf8');
+        mine = true;
+        break;
+      } catch (e2) {
+        // каталог успели снять между mkdir и записью — это гонка, пробуем снова
+        if (e2.code !== 'ENOENT' && e2.code !== 'EEXIST') throw e2;
       }
-    })();
-    const graceMs = Math.min(staleMs, 2000);
-    const abandoned = prev
-      ? !prevAlive
-      : (age == null || age > graceMs);
-    if (abandoned) {
-      try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch (e3) { /* не трогаем чужой замок */ }
-      continue;
+    } else {
+      const prev = readOwner(lockDir);
+      const prevAlive = prev ? alive(prev) : false;
+      // Бросок: владелец мёртв — забираем сразу (его никто не отпустит).
+      // Файла владельца ещё нет — либо только что созданный замок (ждём), либо мусор
+      // после аварии (забираем по возрасту). Пустой замок моложе двух секунд не трогаем.
+      const age = ageOf(lockDir);
+      const graceMs = Math.min(staleMs, 2000);
+      const abandoned = prev ? !prevAlive : (age == null || age > graceMs);
+      if (abandoned) {
+        try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch (e3) { /* не трогаем чужой замок */ }
+        continue;
+      }
     }
     if (Date.now() > deadline) {
+      const prev = readOwner(lockDir);
       return { ok: false, why: 'замок занят процессом ' + ((prev && prev.pid) || '?'), lockDir, owner: prev };
     }
     try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } catch (e4) { /* без ожидания */ }
@@ -90,14 +106,15 @@ function acquire(dir, name, opts) {
     token,
     // heartbeat: продлить отметку, если операция длинная
     touch() {
-      try { fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }), 'utf8'); } catch (e) { /* замок уже не наш */ }
+      try { fs.writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }), 'utf8'); } catch (e) { /* замок уже не наш */ }
     },
     release() {
       if (released) return;
       released = true;
+      // Снимаем ТОЛЬКО свой замок: если owner.json нет или в нём чужой токен — не трогаем.
+      // Иначе можно стереть замок процесса, который взял его сразу после нас.
       const now = readOwner(lockDir);
-      // снимаем только свой замок: если он уже перешёл к другому процессу — не трогаем
-      if (now && now.token && now.token !== token) return;
+      if (!now || now.token !== token) return;
       try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch (e) { /* уже снят */ }
     },
   };
