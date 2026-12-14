@@ -114,9 +114,11 @@ run([path.join('tools', 'keys.js'), 'init']);
 
 // 3. испорченный сертификат: подпись должна не сойтись
 {
+  // роль создаём до выдачи: права попадают в подписанную запись удостоверения
+  // (проверка при подписи берёт права оттуда, а не из roles.json — аудит 13.12.2026)
+  run([path.join('tools', 'roles.js'), 'add', 'smetchik', '--rights', 'sign:estimates,files,estimates:write']);
   const a = run([path.join('tools', 'identity.js'), 'issue', 'Подписант', '--role', 'smetchik', '--days', '3']);
   const signerId = (a.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
-  run([path.join('tools', 'roles.js'), 'add', 'smetchik', '--rights', 'sign:estimates,files,estimates:write']);
 
   const doc = path.join(DATA, '_fuzz_estimate.xlsx');
   fs.writeFileSync(doc, 'смета, итого 1,00', 'utf8');

@@ -14,8 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const signing = require('./lib/signing');
-const roles = require('./roles');
+const ids = require('./lib/identities');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: примеры и тесты работают во временном каталоге
@@ -36,14 +35,12 @@ function sha256(file) {
   }
 }
 
-function loadIdentity(id) {
-  const p = path.join(DIR, id + '.json');
-  if (!fs.existsSync(p)) return null;
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
-}
-
+// Права берутся из подписанной записи удостоверения, а не из roles.json.
+// Роль — заготовка при выдаче: сменили права роли — выданное удостоверение
+// остаётся с теми, что подписаны; чтобы получить новые, его надо перевыпустить
+// (identity.js renew), и это будет видно в подписанных данных.
 function rightsOf(rec) {
-  return roles.rightsOf(rec.role) || rec.rights || [];
+  return ids.rightsOf(rec);
 }
 
 function sigFile(hash) {
@@ -62,17 +59,15 @@ async function cmdSign() {
     console.log('файла нет: ' + file);
     return 2;
   }
-  const rec = loadIdentity(id);
-  if (!rec) {
-    console.log('нет удостоверения: ' + id);
+  const found = ids.load(id);
+  if (!found.ok) {
+    console.log('ОТКАЗ: ' + found.why);
     return 4;
   }
-  const copy = { ...rec };
-  const s = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, s)) { console.log('ОТКАЗ: подпись удостоверения не сходится'); return 5; }
-  if (rec.revoked) { console.log('ОТКАЗ: удостоверение отозвано'); return 5; }
-  if (new Date(rec.expires) < new Date()) { console.log('ОТКАЗ: срок удостоверения истёк'); return 5; }
+  const rec = found.rec;
+  // одна проверка удостоверения на весь проект: подпись системы, срок, отзыв
+  const chk = ids.verify(rec);
+  if (!chk.ok) { console.log('ОТКАЗ: ' + chk.why); return 5; }
 
   const keyFile = path.join(DIR, id + '.key');
   if (!fs.existsSync(keyFile)) {
@@ -137,19 +132,23 @@ function checkSignature(hash) {
   if (!fs.existsSync(f)) return { ok: false, why: 'нет подписи' };
   let rec;
   try { rec = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return { ok: false, why: 'подпись не читается' }; }
-  const identity = loadIdentity(rec.by);
-  if (!identity) return { ok: false, why: 'подписавший неизвестен' };
+  if (!rec || !rec.by) return { ok: false, why: 'в подписи не указан автор' };
+  // удостоверение проверяем тем же кодом, что и весь проект: подпись системы,
+  // обязательный срок, отзыв. Самодельный файл в data/identities без подписи
+  // системы не действует — ключ в нём чужой, и подпись ничего не доказывает.
+  const ident = ids.loadChecked(rec.by);
+  if (!ident.ok) return { ok: false, why: 'удостоверение подписавшего: ' + ident.why };
   const payload = { hash: rec.hash, file: rec.file, by: rec.by, name: rec.name, role: rec.role, at: rec.at, purpose: rec.purpose };
   let ok = false;
   try {
-    ok = crypto.verify(null, Buffer.from(JSON.stringify(payload), 'utf8'), crypto.createPublicKey(identity.pubkey), Buffer.from(rec.signature || '', 'base64'));
+    ok = crypto.verify(null, Buffer.from(JSON.stringify(payload), 'utf8'), crypto.createPublicKey(ident.rec.pubkey), Buffer.from(rec.signature || '', 'base64'));
   } catch (e) {
     ok = false;
   }
   if (!ok) return { ok: false, why: 'подпись не сходится' };
-  const rights = rightsOf(identity);
-  if (!rights.includes('sign:estimates')) return { ok: false, why: 'у подписавшего нет права sign:estimates' };
-  return { ok: true, by: rec.name, role: rec.role, at: rec.at };
+  // права — из подписанной записи удостоверения, а не из roles.json
+  if (!ids.hasRight(ident.rec, 'sign:estimates')) return { ok: false, why: 'у подписавшего нет права sign:estimates' };
+  return { ok: true, by: ident.rec.name, role: ident.rec.role, at: rec.at };
 }
 
 function cmdVerify() {

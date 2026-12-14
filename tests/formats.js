@@ -142,7 +142,10 @@ let cert = {};
 
 // 7. подпись сметы
 {
+  // права — из подписанной записи удостоверения (аудит 13.12.2026): смена прав роли
+  // не переписывает выданное удостоверение молча, его надо перевыпустить.
   run([path.join('tools', 'roles.js'), 'set', 'fmt_role', '--rights', 'files,track:time,sign:estimates']);
+  run([path.join('tools', 'identity.js'), 'renew', id, '--days', '2']);
   const sign = run([path.join('tools', 'sign.js'), 'sign', doc, '--as', id]);
   const hash = crypto.createHash('sha256').update(fs.readFileSync(doc)).digest('hex');
   const rec = JSON.parse(fs.readFileSync(path.join(SIGS, hash + '.json'), 'utf8'));

@@ -23,6 +23,7 @@ const { execFileSync } = require('child_process');
 const dangerLib = require('./lib/danger');
 const approvalsLib = require('./lib/approvals');
 const signing = require('./lib/signing');
+const identities = require('./lib/identities');
 const { splitCommand } = require('./lib/argv');
 
 const ROOT = path.join(__dirname, '..');
@@ -43,17 +44,10 @@ function log(kind, cmd, extra) {
 }
 
 function resolveApprover(actor) {
-  let rec = null;
-  try { rec = JSON.parse(fs.readFileSync(path.join(IDENTITIES, actor + '.json'), 'utf8')); } catch (e) {}
-  if (!rec) return { ok: false, why: 'нет удостоверения ' + actor };
-  const copy = { ...rec };
-  const sig = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
-  if (rec.revoked) return { ok: false, why: 'удостоверение отозвано' };
-  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
-  if (!(rec.rights || []).includes('danger:approve')) return { ok: false, why: 'нет права danger:approve' };
-  return { ok: true, rec };
+  const a = identities.loadChecked(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  if (!identities.hasRight(a.rec, 'danger:approve')) return { ok: false, why: 'нет права danger:approve' };
+  return { ok: true, rec: a.rec };
 }
 
 function main() {

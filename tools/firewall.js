@@ -119,6 +119,7 @@ function logEvent(kind, flow, extra) {
 // каким инструментом выполняют команду.
 const danger = require('./lib/danger');
 const approvalsLib = require('./lib/approvals');
+const ids = require('./lib/identities');
 const lock = require('./lib/lock');
 
 function aclVerdict(cmd) {
@@ -151,26 +152,18 @@ function find(st, id) {
   return (st.flows || []).find((f) => String(f.id) === String(id));
 }
 
-// Действующее удостоверение: подпись системы, не отозвано, не истекло.
+// Действующее удостоверение: одна проверка на весь проект (tools/lib/identities.js).
 function loadActor(actor) {
-  const file = path.join(DATA, 'identities', actor + '.json');
-  let rec = null;
-  try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
-  if (!rec) return { ok: false, why: 'нет удостоверения ' + actor };
-  const copy = { ...rec };
-  const sig = copy.signature;
-  delete copy.signature;
-  if (!signing.verify(copy, sig)) return { ok: false, why: 'подпись системы не сходится' };
-  if (rec.revoked) return { ok: false, why: 'удостоверение отозвано' };
-  if (new Date(rec.expires) < new Date()) return { ok: false, why: 'срок истёк' };
-  return { ok: true, rec };
+  const a = ids.loadChecked(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  return { ok: true, rec: a.rec };
 }
 
 // Право danger:approve обязательно: подтверждать опасное может только владелец роли.
 function loadApprover(actor) {
   const a = loadActor(actor);
   if (!a.ok) return a;
-  if (!(a.rec.rights || []).includes('danger:approve')) {
+  if (!ids.hasRight(a.rec, 'danger:approve')) {
     return { ok: false, why: 'у ' + a.rec.name + ' нет права danger:approve' };
   }
   return a;
@@ -205,8 +198,8 @@ function resolveProducer(opts) {
   const workers = Array.isArray(w) ? w : (Array.isArray(w.workers) ? w.workers : []);
   const worker = workers.find((x) => x.id === node) || null;
 
-  let ident = readJson(path.join(DATA, 'identities', node + '.json'), null);
-  if (ident && (ident.revoked || new Date(ident.expires) < new Date())) ident = null;
+  const identChecked = ids.loadChecked(node);
+  const ident = identChecked.ok ? identChecked.rec : null;
   if (!worker && !ident) {
     return { refused: 'производитель «' + node + '» неизвестен: нет ни работника в workers.json, ни действующего удостоверения' };
   }
@@ -282,6 +275,31 @@ function certify(st, flow, target, ctxId, producer) {
   const checks = [];
   let ok = true;
 
+  // Порядок доказательства (аудит 13.12.2026, дыра «проверяли одно, подписали другое»):
+  //   1) хеш файла ДО проверок;
+  //   2) проверки — на копии рядом с оригиналом (проверяющие скрипты ищут акт и фото
+  //      в той же папке, а сам файл во время проверок не трогаем);
+  //   3) повторный хеш копии и оригинала ДОЛЖЕН совпасть с первым — иначе файл
+  //      менялся, и сертификат на такой хеш ничего не доказывает.
+  const targetHash = sha256(target);
+  if (!targetHash) {
+    return { refused: 'файл не читается: ' + path.basename(String(target || '')) + ' — проверять нечего' };
+  }
+  const tmpPath = path.join(path.dirname(path.resolve(target)),
+    '.certify-' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + path.extname(target));
+  try {
+    fs.copyFileSync(target, tmpPath);
+  } catch (e) {
+    return { refused: 'не удалось сделать копию для проверки: ' + String(e.message).slice(0, 60) + ' — сертификат не выдаю' };
+  }
+  const checkFile = tmpPath; // проверки видят копию, сертификат получает хеш оригинала
+  const dropCopy = () => { try { fs.rmSync(tmpPath, { force: true }); } catch (e) {} };
+
+  if (sha256(tmpPath) !== targetHash) {
+    dropCopy();
+    return { refused: 'файл менялся во время копирования — прогоните certify ещё раз' };
+  }
+
   for (const check of flow.required || []) {
     // проверка — либо внешняя команда ("command:node tools/checks/x.js"),
     // либо файл tools/checks/<имя>.js, иначе считается ручной
@@ -298,7 +316,7 @@ function certify(st, flow, target, ctxId, producer) {
       if (checkName.startsWith('command:')) {
         argv = splitCommand(checkName.slice(8));
       } else if (safeName && fs.existsSync(path.join(__dirname, 'checks', safeName + '.js'))) {
-        argv = [process.execPath, path.join(__dirname, 'checks', safeName + '.js'), String(target)];
+        argv = [process.execPath, path.join(__dirname, 'checks', safeName + '.js'), String(checkFile)];
       }
       if (argv && argv.length && argv[0] === 'node') argv[0] = process.execPath;
       if (!argv || !argv.length) {
@@ -334,10 +352,16 @@ function certify(st, flow, target, ctxId, producer) {
     checks.push({ check: 'маршрут', pass: false, note: 'проверок нет: маршрут не определён или пуст — нужен ручной разбор' });
     ok = false;
   }
-  // хеш — основа доказательства: файла нет или он не читается — сертификат не выдаём
-  const targetHash = sha256(target);
-  if (!targetHash) {
-    return { refused: 'файл не читается: ' + path.basename(String(target || '')) + ' — проверять нечего' };
+  // Повторный хеш после проверок: проверка могла изменить копию, а пользователь —
+  // сам файл. В обоих случаях подписывать прежний хеш нельзя.
+  const copyHashAfter = sha256(tmpPath);
+  const targetHashAfter = sha256(target);
+  dropCopy();
+  if (!copyHashAfter || copyHashAfter !== targetHash) {
+    return { refused: 'проверка изменила файл — результат проверки не относится к подписываемому файлу, прогоните certify заново' };
+  }
+  if (!targetHashAfter || targetHashAfter !== targetHash) {
+    return { refused: 'файл изменился во время проверки (хеш не совпал) — прогоните certify заново' };
   }
 
   const cert = {
@@ -371,6 +395,9 @@ function certify(st, flow, target, ctxId, producer) {
   fs.mkdirSync(CERT_DIR, { recursive: true });
   fs.writeFileSync(path.join(CERT_DIR, id + '.json'), JSON.stringify(cert, null, 1), 'utf8');
   // путь нужен на send, чтобы проверить хеш после проверки; в сертификат он не идёт
+  // состояние потока двигается вместе с вердиктом: send принимает только certified,
+  // иначе «сертификат не пройден» можно обойти повторной отправкой
+  flow.state = ok ? 'certified' : 'failed';
   flow.file = target;
   flow.certificate = path.join('certs', id + '.json');
   flow.verdict = ok ? 'certified' : 'failed';
@@ -453,25 +480,13 @@ if (cmd === 'acl') {
   }
   const c = rest.join(' ');
   if (actor) {
-    const file = path.join(DATA, 'identities', actor + '.json');
-    let rec = null;
-    try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
-    if (!rec) {
-      console.log('ОТКАЗ: нет удостоверения ' + actor);
+    const a = ids.loadChecked(actor);
+    if (!a.ok) {
+      console.log('ОТКАЗ: удостоверение ' + actor + ' не действует — ' + a.why);
       process.exit(9);
     }
-    const copy = { ...rec };
-    const sig = copy.signature;
-    delete copy.signature;
-    let okId = signing.verify(copy, sig);
-    let why = okId ? '' : 'подпись системы не сходится';
-    if (okId && rec.revoked) { okId = false; why = 'отозвано'; }
-    if (okId && new Date(rec.expires) < new Date()) { okId = false; why = 'срок истёк'; }
-    if (!okId) {
-      console.log('ОТКАЗ: удостоверение ' + actor + ' не действует — ' + why);
-      process.exit(9);
-    }
-    if (!(rec.rights || []).includes('danger:approve')) {
+    const rec = a.rec;
+    if (!ids.hasRight(rec, 'danger:approve')) {
       console.log('ОТКАЗ: у ' + rec.name + ' нет права danger:approve');
       process.exit(9);
     }
@@ -769,6 +784,20 @@ if (cmd === 'send') {
 
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
+  // Выпуск только из certified и только один раз: раньше send не смотрел на
+  // состояние, и по одному соединению файл можно было отправить повторно.
+  if (flow.state === 'sent') {
+    logEvent('reject', flow, { reason: 'повторная отправка', code: 5 });
+    console.log('❌ ОТКАЗ: соединение уже выпущено (состояние sent) — повторно не отправляю');
+    console.log('   новый выпуск — новое соединение: firewall.js open "<задача>"');
+    process.exit(5);
+  }
+  if (flow.state !== 'certified') {
+    logEvent('reject', flow, { reason: 'не сертифицировано: ' + flow.state, code: 4 });
+    console.log('❌ ОТКАЗ: соединение в состоянии «' + flow.state + '», выпускать можно только из certified');
+    console.log('   сначала certify на актуальной версии файла');
+    process.exit(4);
+  }
   if (!flow.certificate) {
     flow.state = 'rejected';
     saveState(st);
