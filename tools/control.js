@@ -335,9 +335,14 @@ async function main() {
     const base = baseUrl();
     if (!base) { console.log('адрес сервиса не задан'); return 3; }
     if (!(await health(1500)).ok) { console.log('сервис недоступен — отметку не ставим'); return 3; }
+    const keyFile = path.join(DIR, me + '.key');
+    if (!fs.existsSync(keyFile)) { console.log('нет ключа ' + me + ' — подписать отметку нечем'); return 3; }
+    const at = new Date().toISOString();
+    const proof = crypto.sign(null, Buffer.from('presence:' + me + ':' + event + ':' + at, 'utf8'),
+      crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'))).toString('base64');
     const r = await fetch(base + '/api/presence', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: me, event }),
+      body: JSON.stringify({ id: me, event, at, proof }),
     });
     const d = await r.json();
     if (!d.ok) { console.log('ОТКАЗ: ' + d.error); return 3; }

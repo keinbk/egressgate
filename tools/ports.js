@@ -16,6 +16,17 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const router = require('./router');
+const dangerLib = require('./lib/danger');
+const approvalsLib = require('./lib/approvals');
+const identities = require('./lib/identities');
+const { splitCommand } = require('./lib/argv');
+
+function resolveApprover(actor) {
+  const a = identities.loadChecked(actor);
+  if (!a.ok) return { ok: false, why: a.why };
+  if (!identities.hasRight(a.rec, 'danger:approve')) return { ok: false, why: 'нет права danger:approve' };
+  return { ok: true, rec: a.rec };
+}
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты работают во временном каталоге
@@ -248,11 +259,31 @@ function main() {
       if (dry) {
         console.log('обработчик: ' + port.run + '  (--dry, не запускаю)');
       } else {
+        // Обработчик порта — тот же опасный запуск: без шелла (splitCommand),
+        // с проверкой danger-политики. Раньше здесь была произвольная shell-строка
+        // cmd.exe /c, обходившая exec.js и подтверждения владельца (аудит 0.79.0, EG-09).
+        const dv = dangerLib.verdict(port.run);
+        if (dv.verdict === 'never') {
+          rec.handler_exit = 8;
+          fs.appendFileSync(LOG, JSON.stringify({ at: rec.at, port: name, handler: port.handler, exit: 8, refused: dv.what }) + '\n', 'utf8');
+          console.log('ОТКАЗ: обработчик порта запрещён политикой — ' + dv.what);
+          return 8;
+        }
+        if (dv.verdict === 'approval') {
+          const ap = approvalsLib.match(path.join(DATA, 'approvals.json'), port.run, resolveApprover);
+          if (!ap.ok) {
+            rec.handler_exit = 7;
+            fs.appendFileSync(LOG, JSON.stringify({ at: rec.at, port: name, handler: port.handler, exit: 7, refused: 'нужно подтверждение владельца' }) + '\n', 'utf8');
+            console.log('ОТКАЗ: обработчик порта требует подтверждения владельца (' + (ap.why || dv.what) + ')');
+            return 7;
+          }
+        }
         try {
-          // cmd.exe есть только в Windows; на других платформах — обычный shell
-          const shell = process.platform === 'win32' ? ['cmd.exe', ['/c', port.run]] : ['/bin/sh', ['-c', port.run]];
-          const out = execFileSync(shell[0], shell[1], {
-            cwd: ROOT, encoding: 'utf8', timeout: 300000,
+          const argv = splitCommand(port.run);
+          if (!argv.length) { console.log('ОТКАЗ: пустая команда обработчика'); return 2; }
+          if (argv[0] === 'node') argv[0] = process.execPath;
+          const out = execFileSync(argv[0], argv.slice(1), {
+            cwd: ROOT, shell: false, encoding: 'utf8', timeout: 300000,
             env: {
               ...process.env,
               PORT_NAME: name,

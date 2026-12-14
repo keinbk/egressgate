@@ -29,6 +29,35 @@
 - `tests/audit_079.js` — новый регрессионный набор; обновлены `tests/approvals.js`,
   `tests/bus.js`, `tests/signing.js`, `package.json`.
 
+### Исправлено (полный аудит 0.79.0, P1: целостность ядра и сети)
+
+- `tools/task_lease.js`, `tools/dispatch.js`: общий замок `tools/lib/lock.js`
+  (`tasks.lock.d`, PID+токен) для CLI аренды и диспетчера; собственный
+  `dispatch.lock.d` удалён. Повреждённые `tasks.json`/`workers.json` — отказ (файл не
+  затирается), загрузчик различает «файла нет» и «файл повреждён».
+- `tools/lib/approvals.js`: атомарное потребление подтверждения под общим замком —
+  два процесса не получают одно «да» одновременно.
+- `tools/ports.js`: `--run` запускается без shell через `splitCommand`, проходит
+  `lib/danger` и подписанное подтверждение (как `exec.js`).
+- `tools/control_server.js`, `tools/control.js`: `/api/presence` и `/api/relay`
+  требуют подпись ключом участника над сообщением с `at` (окно 5 минут, повтор 409);
+  `control.js presence` подписывает запрос сам.
+- `tools/share.js`: `box`/`worker` — безопасные идентификаторы, пути проверяются на
+  выход за `SHARE`, символические ссылки не берутся; опасные `done`/`fail` с чужими
+  полями записи не трогают файлы вне шары.
+- `tools/lib/identities.js`: валидация id перенесена в общий слой (`../` не читает
+  чужие файлы).
+- `tools/anycast.js`: ошибка записи dead-letter не подавляется — возвращается и
+  сохраняется в `job.dead_letter_error` рядом с задачей.
+- `tools/bus.js`: повреждённые `bus_subs.json`/`bus_delivered.json`/`bus_failed.json`
+  и журнал — отказ, а не пустые данные; параллельная доставка блокируется замком
+  (контракт доставки — at-least-once).
+- `.github/workflows/test.yml`, `tools/audit_danger.js`: `--strict` обязателен,
+  `|| true` убран; явный список технических удалений заменяет прежнее «require guard
+  где угодно».
+- `tests/audit_p1.js` — новый набор; обновлены `tests/failures.js`, `tests/sign.js`,
+  `docs/TASK-LEASE.md`, `SECURITY.md`, README, `package.json`.
+
 ## [0.79.0] — 2026-12-14
 
 ### Исправлено (аудит 13.12: одна канонизация и тег типа документа — #135)

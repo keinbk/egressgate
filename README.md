@@ -160,8 +160,8 @@ GET  /api/health    alive, how many participants
 GET  /api/nonce     a string to sign (2 minutes)
 POST /api/lease     a 72 h lease by signature, rights from the role
 GET  /api/rules     a signed rule bundle with an expiry
-POST /api/presence  work time marks (start/stop)
-POST /api/relay     a message to the owner
+POST /api/presence  work time marks (start/stop, signed request)
+POST /api/relay     a message to the owner (signed request)
 ```
 
 How it works:
@@ -627,14 +627,16 @@ node tools/control.js rules                  # signed rule bundle with TTL
 ```
 
 ```
-GET  /api/health   liveness and counts
+GET  /api/health   liveness and counts (not rate-limited: NAT offices stay online)
 POST /api/lease    {id, proof over nonce} → signed lease, 72 h, rights from the role
-GET  /api/rules    signed rule bundle, 72 h TTL
-POST /api/relay    {id, text} → message to the owner
+GET  /api/rules    signed rule bundle, 72 h TTL (signed request; replay rejected)
+POST /api/presence {id, event, at, proof over `presence:<id>:<event>:<at>`}
+POST /api/relay    {id, text, at, proof over `relay:<id>:<text>:<at>`}
 ```
 
 The worker's private key never leaves its machine: it signs a nonce, the service verifies
-against the public key from the identity.
+against the public key from the identity. `at` must be within 5 minutes; the same signed
+request cannot be replayed.
 
 ### Same network (LAN)
 

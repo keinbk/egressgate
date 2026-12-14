@@ -26,8 +26,8 @@ jobs:
         run: npm test
       - name: нет личных и конфиденциальных данных (Р-234)
         run: node tools/leak_check.js
-      - name: аудит опасных мест
-        run: node tools/audit_danger.js || true
+      - name: аудит опасных мест (обязательный)
+        run: node tools/audit_danger.js --strict
 
   release-check:
     runs-on: ubuntu-latest

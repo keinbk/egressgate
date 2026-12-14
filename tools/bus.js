@@ -19,6 +19,7 @@ const { execFileSync, spawn } = require('child_process');
 const atomic = require('./lib/atomic');
 const approvalsLib = require('./lib/approvals');
 const identities = require('./lib/identities');
+const lock = require('./lib/lock');
 const { splitCommand } = require('./lib/argv');
 
 const ROOT = path.join(__dirname, '..');
@@ -32,19 +33,38 @@ const DEDUPE_TTL_MS = Number(process.env.BUS_DEDUPE_TTL_MS || 24 * 60 * 60 * 100
 const SUB_TIMEOUT_MS = Number(process.env.BUS_SUB_TIMEOUT_MS || 60000);
 const CONCURRENCY = Math.max(1, Number(process.env.BUS_CONCURRENCY || 4));
 
+// Состояние шины: «файла нет» — нормальная инициализация, «файл есть, но
+// повреждён» — отказ, а не пустая таблица (аудит 0.79.0, EG-06: иначе сбой
+// filesystem превращался в повторную доставку или потерю всех подписок).
+function readState(file, what) {
+  if (!fs.existsSync(file)) return {};
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+    throw new Error(what + ' не читается: ' + String(e.message).slice(0, 80));
+  }
+  let d;
+  try { d = JSON.parse(raw); } catch (e) {
+    throw new Error(what + ' повреждён: ' + String(e.message).slice(0, 80));
+  }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(what + ' испорчен: ожидался объект');
+  return d;
+}
+
 function readJsonl(file) {
   if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => {
-    try { return JSON.parse(l); } catch (e) { return null; }
-  }).filter(Boolean);
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    try { out.push(JSON.parse(lines[i])); } catch (e) {
+      throw new Error('журнал шины повреждён в строке ' + (i + 1) + ': ' + String(e.message).slice(0, 60));
+    }
+  }
+  return out;
 }
 
 function subs() {
-  try {
-    return JSON.parse(fs.readFileSync(SUBS, 'utf8'));
-  } catch (e) {
-    return {};
-  }
+  const d = readState(SUBS, 'файл подписчиков bus_subs.json');
+  return d;
 }
 
 function saveSubs(s) {
@@ -52,11 +72,7 @@ function saveSubs(s) {
 }
 
 function sent() {
-  try {
-    return JSON.parse(fs.readFileSync(SENT, 'utf8'));
-  } catch (e) {
-    return {};
-  }
+  return readState(SENT, 'таблица доставок bus_delivered.json');
 }
 
 
@@ -70,13 +86,11 @@ function allConsumers() {
 }
 
 function failedTable() {
-  try { return JSON.parse(fs.readFileSync(FAILED, 'utf8')); } catch (e) { return {}; }
+  return readState(FAILED, 'таблица ошибок bus_failed.json');
 }
 
 function saveFailed(t) {
-  try {
-    atomic.writeJsonAtomic(FAILED, t);
-  } catch (e) {}
+  atomic.writeJsonAtomic(FAILED, t);
 }
 
 function markFailed(ev, x, reason) {
@@ -170,28 +184,38 @@ async function deliverAll(dry) {
     return { ran: 0, failed: 0, skipped, dry: true };
   }
 
-  let next = 0;
-  let ran = 0;
-  let failed = 0;
-  async function worker() {
-    while (next < jobs.length) {
-      const j = jobs[next++];
-      const r = await deliverOne(j.ev, j.x);
-      if (r.ok) {
-        delivered[j.ev.id].push(j.x.consumer);
-        clearFailed(j.ev.id, j.x.consumer);
-        ran += 1;
-      } else {
-        failed += 1;
-        markFailed(j.ev, j.x, r.error);
-        console.log('ошибка у ' + j.x.consumer + ': ' + String(r.error).slice(0, 120));
+  // Одновременно доставляет только один процесс: иначе два deliver запустят
+  // одного подписчика на одно событие (аудит 0.79.0, EG-05). Гарантия доставки
+  // остаётся at-least-once: после падения между внешним действием и записью
+  // отметки событие может прийти повторно, подписчик должен быть идемпотентным.
+  const held = lock.acquire(DATA, 'bus-deliver', { waitMs: 0, staleMs: 30000 });
+  if (!held.ok) return { ran: 0, failed: 0, skipped, dry: false, busy: true };
+  try {
+    let next = 0;
+    let ran = 0;
+    let failed = 0;
+    async function worker() {
+      while (next < jobs.length) {
+        const j = jobs[next++];
+        const r = await deliverOne(j.ev, j.x);
+        if (r.ok) {
+          delivered[j.ev.id].push(j.x.consumer);
+          clearFailed(j.ev.id, j.x.consumer);
+          ran += 1;
+        } else {
+          failed += 1;
+          markFailed(j.ev, j.x, r.error);
+          console.log('ошибка у ' + j.x.consumer + ': ' + String(r.error).slice(0, 120));
+        }
       }
     }
+    const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, () => worker());
+    await Promise.all(workers);
+    atomic.writeJsonAtomic(SENT, delivered);
+    return { ran, failed, skipped, dry: false };
+  } finally {
+    held.release();
   }
-  const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, () => worker());
-  await Promise.all(workers);
-  atomic.writeJsonAtomic(SENT, delivered);
-  return { ran, failed, skipped, dry: false };
 }
 
 async function main() {
@@ -403,6 +427,7 @@ async function main() {
   if (cmd === 'deliver') {
     const dry = rest.includes('--dry');
     const r = await deliverAll(dry);
+    if (r.busy) { console.log('доставка уже идёт другим процессом — жди'); return 3; }
     if (!dry) console.log('доставлено: ' + r.ran + ' · ошибок: ' + r.failed + ' · без подписчиков: ' + r.skipped);
     return r.failed ? 1 : 0;
   }

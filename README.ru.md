@@ -126,8 +126,8 @@ GET  /api/health    жив ли, сколько участников
 GET  /api/nonce     строка для подписи (2 минуты)
 POST /api/lease     аренда 72 ч по подписи, права из роли
 GET  /api/rules     подписанный набор правил со сроком
-POST /api/presence  отметка рабочего времени (start/stop)
-POST /api/relay     сообщение владельцу
+POST /api/presence  отметка рабочего времени (start/stop, с подписью запроса)
+POST /api/relay     сообщение владельцу (с подписью запроса)
 ```
 
 Принципы работы сервиса:
@@ -303,10 +303,12 @@ node tools/control.js lease <id>
 GET  /api/health    жив ли, сколько участников
 GET  /api/nonce     строка для подписи (2 минуты)
 POST /api/lease     аренда 72 ч по подписи, права из роли
-GET  /api/rules     подписанный набор правил со сроком
-POST /api/presence  отметка рабочего времени (start/stop)
-POST /api/relay     сообщение владельцу
+GET  /api/rules     подписанный набор правил со сроком (подписанный запрос, повтор отклоняется)
+POST /api/presence  {id, event, at, proof над `presence:<id>:<event>:<at>`} — отметка времени
+POST /api/relay     {id, text, at, proof над `relay:<id>:<text>:<at>`} — сообщение владельцу
 ```
+
+`at` — в пределах 5 минут, тот же подписанный запрос второй раз не принимается.
 
 ### Шифрование канала
 
