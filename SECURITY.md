@@ -140,6 +140,20 @@ CI                     audit_danger.js --strict обязателен, || true у
 `tests/dispatch.js`, `tests/failures.js`, `tests/approvals.js`, `tests/ports.js`,
 `tests/share.js`, `tests/sign.js`, `tests/bus.js`, `tests/audit_079.js`.
 
+Дополнительно по P2 (14.12.2026):
+
+```
+работник и удостоверение  dispatch.js worker add --identity <id> --at <iso> --proof <b64>
+                          (подпись над worker:<id>:<profile>:<caps>:<at>), heartbeat тоже
+                          подписывается (heartbeat:<id>:<at>); dispatch не выбирает работника
+                          с отозванным/истёкшим удостоверением. Без --identity — прежний
+                          локальный режим стенда (capabilities из workers.json доверяются)
+манифест обмена           повреждённый manifest.jsonl — отказ, а не пустой журнал;
+                          новые записи в повреждённый манифест не дописываются
+```
+
+Проверки: `tests/audit_p2.js` (новый).
+
 Проверки исправленных пунктов: `tests/audit_holes.js`, `tests/sign.js`, `tests/security.js`,
 `tests/formats.js`, `tests/approvals.js`, `tests/bus.js`, `tests/ports.js`, `tests/smoke.js`,
 `tests/state_race.js`, `tests/control.js`, `tests/signing.js`.

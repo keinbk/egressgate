@@ -21,6 +21,8 @@ const WORKERS = path.join(DATA, 'workers.json');
 const ALIVE_MS = Number(process.env.WORKER_ALIVE_MS || 5 * 60 * 1000);
 const lockLib = require('./lib/lock');
 const atomic = require('./lib/atomic');
+const identities = require('./lib/identities');
+const crypto = require('crypto');
 // Замок диспетчера — общий с арендой задач (tools/lib/lock.js, tasks.lock.d):
 // отдельных собственных замков больше нет (аудит 0.79.0, EG-01). Два диспетчера
 // и CLI аренды сериализуются одним механизмом с PID и токеном владельца.
@@ -50,7 +52,20 @@ function withWorkersLock(fn) {
   try { return fn(); } finally { h.release(); }
 }
 function now() { return Date.now(); }
-function workerAdd(id, profile, capabilities) {
+function signedBy(rec, message, proof) {
+  try {
+    if (!proof) return false;
+    return crypto.verify(null, Buffer.from(String(message), 'utf8'),
+      crypto.createPublicKey(rec.pubkey), Buffer.from(String(proof), 'base64'));
+  } catch (e) { return false; }
+}
+
+// Работник может быть привязан к удостоверению (аудит 0.79.0, EG-07):
+// регистрация capabilities/profile и heartbeat подписываются ключом участника,
+// а dispatch не выбирает работника с отозванным/истёкшим удостоверением.
+// Без --identity остаётся прежний локальный режим стенда.
+function workerAdd(id, profile, capabilities, opts) {
+  const o = opts || {};
   return withWorkersLock(() => {
     const loaded = loadWorkersChecked();
     if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — реестр не трогаю' };
@@ -59,25 +74,51 @@ function workerAdd(id, profile, capabilities) {
     if (!profile) return { ok: false, why: 'нужен --profile' };
     const caps = String(capabilities || '').split(',').map((x) => x.trim()).filter(Boolean);
     if (!caps.length) return { ok: false, why: 'нужны --capabilities' };
-    const cur = rows.find((w) => w.id === id);
-    if (cur) {
-      cur.profile_id = profile;
-      cur.capabilities = caps;
-      cur.heartbeat = new Date().toISOString();
-    } else {
-      rows.push({ id, profile_id: profile, capabilities: caps, heartbeat: new Date().toISOString(), added: new Date().toISOString() });
+    let identityId = String(o.identity || '');
+    if (identityId) {
+      const a = identities.loadChecked(identityId);
+      if (!a.ok) return { ok: false, why: 'удостоверение ' + identityId + ' не действует: ' + a.why };
+      const at = String(o.at || '');
+      const atMs = Date.parse(at);
+      if (!at || !(Math.abs(Date.now() - atMs) <= 5 * 60000)) {
+        return { ok: false, why: 'для привязки к удостоверению нужны --at и --proof (окно 5 минут)' };
+      }
+      const message = 'worker:' + id + ':' + profile + ':' + caps.join(',') + ':' + at;
+      if (!signedBy(a.rec, message, o.proof)) return { ok: false, why: 'подпись регистрации работника не сходится' };
     }
+    const cur = rows.find((w) => w.id === id);
+    const next = {
+      id, profile_id: String(profile), capabilities: caps,
+      heartbeat: new Date().toISOString(), added: cur ? cur.added : new Date().toISOString(),
+    };
+    if (identityId) next.identity = identityId;
+    else if (cur && cur.identity) next.identity = cur.identity;
+    if (cur) rows[rows.indexOf(cur)] = next; else rows.push(next);
     saveWorkers(rows);
     return { ok: true, worker: rows.find((w) => w.id === id) };
   });
 }
-function heartbeat(id) {
+function heartbeat(id, opts) {
+  const o = opts || {};
   return withWorkersLock(() => {
     const loaded = loadWorkersChecked();
     if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — реестр не трогаю' };
     const rows = loaded.workers;
     const w = rows.find((x) => x.id === id);
     if (!w) return { ok: false, why: 'нет работника ' + id };
+    if (w.identity) {
+      const a = identities.loadChecked(w.identity);
+      if (!a.ok) return { ok: false, why: 'удостоверение работника не действует: ' + a.why };
+      const at = String(o.at || '');
+      const atMs = Date.parse(at);
+      if (!at || !o.proof || !(Math.abs(Date.now() - atMs) <= 5 * 60000)) {
+        return { ok: false, why: 'нужна подпись heartbeat: --at и --proof (окно 5 минут)' };
+      }
+      if (!signedBy(a.rec, 'heartbeat:' + id + ':' + at, o.proof)) {
+        return { ok: false, why: 'подпись heartbeat не сходится' };
+      }
+      w.heartbeat_at = at;
+    }
     w.heartbeat = new Date().toISOString();
     saveWorkers(rows);
     return { ok: true, worker: w };
@@ -86,10 +127,19 @@ function heartbeat(id) {
 function alive(w) {
   return now() - new Date(w.heartbeat).getTime() <= ALIVE_MS;
 }
-function candidates(task) {
+function workersReady() {
   const loaded = loadWorkersChecked();
-  if (!loaded.ok) return [];
-  return loaded.workers.filter((w) => alive(w)
+  if (!loaded.ok) return { ok: false, why: 'ОТКАЗ: ' + loaded.broken + ' — работника не выбираю', workers: [] };
+  const list = loaded.workers.filter((w) => {
+    if (!w.identity) return true;
+    return identities.loadChecked(w.identity).ok;
+  });
+  return { ok: true, workers: list };
+}
+function candidates(task) {
+  const r = workersReady();
+  if (!r.ok) return [];
+  return r.workers.filter((w) => alive(w)
     && (!task.profile_id || w.profile_id === task.profile_id)
     && (task.required_capabilities || []).every((c) => (w.capabilities || []).includes(c)));
 }
@@ -133,8 +183,8 @@ function dispatchLocked(taskId, leaseMs) {
   if (task.status === 'claimed' && task.lease_expires_at && new Date(task.lease_expires_at).getTime() > now()) {
     return { ok: false, why: 'задача занята: ' + task.lease_owner, lease_owner: task.lease_owner };
   }
-  const wl = loadWorkersChecked();
-  if (!wl.ok) return { ok: false, why: 'ОТКАЗ: ' + wl.broken + ' — работника не выбираю' };
+  const wl = workersReady();
+  if (!wl.ok) return { ok: false, why: wl.why };
   const list = wl.workers.filter((w) => alive(w)
     && (!task.profile_id || w.profile_id === task.profile_id)
     && (task.required_capabilities || []).every((c) => (w.capabilities || []).includes(c)));
@@ -161,8 +211,18 @@ if (require.main === module) {
   const [cmd, sub, ...rest] = process.argv.slice(2);
   const arg = (n) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : ''; };
   if (cmd === 'worker') {
-    if (sub === 'add') { const r = workerAdd(arg('--id'), arg('--profile'), arg('--capabilities')); console.log(r.ok ? 'работник: ' + r.worker.id + ' · ' + r.worker.profile_id : r.why); process.exit(r.ok ? 0 : 2); }
-    if (sub === 'heartbeat') { const r = heartbeat(arg('--id')); console.log(r.ok ? 'жив: ' + r.worker.id : r.why); process.exit(r.ok ? 0 : 1); }
+    if (sub === 'add') {
+      const r = workerAdd(arg('--id'), arg('--profile'), arg('--capabilities'), {
+        identity: arg('--identity'), at: arg('--at'), proof: arg('--proof'),
+      });
+      console.log(r.ok ? 'работник: ' + r.worker.id + ' · ' + r.worker.profile_id + (r.worker.identity ? ' · удостоверение ' + r.worker.identity : '') : r.why);
+      process.exit(r.ok ? 0 : 2);
+    }
+    if (sub === 'heartbeat') {
+      const r = heartbeat(arg('--id'), { at: arg('--at'), proof: arg('--proof') });
+      console.log(r.ok ? 'жив: ' + r.worker.id : r.why);
+      process.exit(r.ok ? 0 : 1);
+    }
     if (sub === 'remove') {
       const id = arg('--id');
       const r = withWorkersLock(() => {
@@ -222,4 +282,4 @@ if (require.main === module) {
   process.exit(2);
 }
 
-module.exports = { dispatch, workerAdd, heartbeat, loadWorkers, loadWorkersChecked, saveWorkers, candidates, lockAge, lockHolder, lockAcquire, lockRelease, LOCK_DIR };
+module.exports = { dispatch, workerAdd, heartbeat, loadWorkers, loadWorkersChecked, saveWorkers, candidates, workersReady, lockAge, lockHolder, lockAcquire, lockRelease, LOCK_DIR };
