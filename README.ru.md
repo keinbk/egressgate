@@ -539,20 +539,26 @@ node tools/firewall.js acl "rm -rf out/tmp"          # код 0: разреше�
              завершается ошибкой (код 3), а не «успехом с оговоркой»
 ```
 
-Проверки: `tests/guarantees.js` — 17 проверок, каждая на конкретное обещание.
+Проверки: `tests/guarantees.js` — 20 проверок, каждая на конкретное обещание.
 
 ## Проверки
 
 ```bash
-npm test     # 151 проверка в пятнадцати наборах
+npm test     # 789 проверок в 59 наборах (на 14.12.2026)
 ```
 
 ```
-smoke ports registry signing identity seal mcp security
-integrations approvals roles control setup sign launch
+шлюз и выпуск   smoke ports registry signing identity seal security sign guarantees formats
+доступы         approvals roles control setup launch tls
+сеть и узлы     addressing arp role_packs task_lease dispatch failures mode_b sandbox worker
+                profile_pack task_lease_race state_race node_provenance receipt passport
+маршруты        router route_gaps route_hygiene policy context memory labels journal
+данные          privacy inventory audit_holes (красный набор, вне npm test до исправления)
+инструменты     execute anycast anycast_queue dead_letter bus share scenario docs_check
+                docx_act office_smeta release_attest mcp integrations fuzz walkthrough
 ```
 
-`security` и `approvals` — негативные: они должны ломать попытки обойти систему.
+`security`, `approvals` и `fuzz` — негативные: они должны ломать попытки обойти систему.
 
 ## Эксплуатация
 
