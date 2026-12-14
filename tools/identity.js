@@ -24,16 +24,96 @@ const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const DIR = path.join(DATA, 'identities');
 const INDEX = path.join(DIR, 'index.jsonl');
+const HEAD = path.join(DIR, 'index.head.json');
 
 function ensureDir() {
   fs.mkdirSync(DIR, { recursive: true });
 }
 
-function loadIndex() {
+// Журнал удостоверений: каждая строка входит в цепочку хешей (n, prev, hash)
+// и подписана ключом системы; голова цепочки хранится в подписанном index.head.json,
+// поэтому удаление средней строки или хвоста обнаруживается (аудит 0.79.0, EG-08).
+// Пока ключ у агента, это барьер против правки файла без ключа, а не независимый аудит.
+function indexBody(row) {
+  const out = {};
+  for (const k of Object.keys(row || {}).sort()) {
+    if (k === 'hash' || k === 'signature') continue;
+    out[k] = row[k];
+  }
+  return out;
+}
+function indexHash(prev, body) {
+  return crypto.createHash('sha256').update(String(prev) + '\n' + JSON.stringify(body), 'utf8').digest('hex');
+}
+
+function indexRowsRaw() {
   if (!fs.existsSync(INDEX)) return [];
-  return fs.readFileSync(INDEX, 'utf8').split('\n').filter(Boolean).map((l) => {
-    try { return JSON.parse(l); } catch (e) { return null; }
-  }).filter(Boolean);
+  const lines = fs.readFileSync(INDEX, 'utf8').split('\n').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    let rec;
+    try { rec = JSON.parse(lines[i]); } catch (e) {
+      throw new Error('строка журнала удостоверений ' + (i + 1) + ' не читается');
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
+function verifyIndex() {
+  if (!fs.existsSync(INDEX)) return { ok: true, entries: 0, last: '0'.repeat(64), legacy: false };
+  let rows;
+  try { rows = indexRowsRaw(); } catch (e) { return { ok: false, why: e.message, entries: 0 }; }
+  if (!rows.length) return { ok: true, entries: 0, last: '0'.repeat(64), legacy: false };
+  if (rows.every((r) => !r.n && !r.hash && !r.signature)) {
+    return {
+      ok: false, legacy: true, entries: rows.length,
+      why: 'журнал удостоверений без цепочки хешей — пересоздайте запись или мигрируйте (первая запись журнала пересоберёт цепочку)',
+    };
+  }
+  let prev = '0'.repeat(64);
+  for (let i = 0; i < rows.length; i++) {
+    const rec = rows[i];
+    if (Number(rec.n) !== i + 1) return { ok: false, why: 'журнал удостоверений: пропуск/дубль номера на строке ' + (i + 1), entries: rows.length };
+    if (String(rec.prev || '') !== prev) return { ok: false, why: 'журнал удостоверений: разорвана цепочка на строке ' + (i + 1), entries: rows.length };
+    const body = indexBody(rec);
+    if (indexHash(prev, body) !== String(rec.hash || '')) return { ok: false, why: 'журнал удостоверений: подмена строки ' + (i + 1), entries: rows.length };
+    const sigOk = Boolean(rec.signature) && signing.verify(body, rec.signature);
+    if (!sigOk) return { ok: false, why: 'журнал удостоверений: подпись строки ' + (i + 1) + ' не сходится', entries: rows.length };
+    prev = String(rec.hash);
+  }
+  if (!fs.existsSync(HEAD)) return { ok: false, why: 'нет подписанной головы журнала index.head.json', entries: rows.length };
+  let head;
+  try { head = JSON.parse(fs.readFileSync(HEAD, 'utf8')); } catch (e) { return { ok: false, why: 'index.head.json не читается', entries: rows.length }; }
+  const hb = { ...head };
+  const hs = hb.signature;
+  delete hb.signature;
+  if (!hs || !signing.verify(hb, hs)) return { ok: false, why: 'подпись головы журнала удостоверений не сходится', entries: rows.length };
+  if (Number(head.count) !== rows.length || String(head.last_hash) !== prev) {
+    return { ok: false, why: 'голова журнала удостоверений не совпадает с файлом (хвост удалён/дописан)', entries: rows.length };
+  }
+  return { ok: true, entries: rows.length, last: prev, legacy: false };
+}
+
+function writeIndexHead(rec) {
+  const body = {
+    type: 'identity-index-head',
+    count: Number(rec.n),
+    last_hash: String(rec.hash),
+    at: new Date().toISOString(),
+  };
+  body.signature = signing.sign(body);
+  fs.writeFileSync(HEAD, JSON.stringify(body, null, 1), 'utf8');
+}
+
+function loadIndex() {
+  const rows = indexRowsRaw();
+  if (!rows.length) return [];
+  // старый журнал без цепочки показываем как есть; защищённый журнал проверяем
+  if (rows.every((r) => !r.n && !r.hash && !r.signature)) return rows;
+  const v = verifyIndex();
+  if (!v.ok) throw new Error('журнал удостоверений повреждён: ' + v.why);
+  return rows;
 }
 
 function saveIdentity(rec) {
@@ -43,7 +123,35 @@ function saveIdentity(rec) {
 
 function appendIndex(row) {
   ensureDir();
-  fs.appendFileSync(INDEX, JSON.stringify(row) + '\n', 'utf8');
+  let rows = [];
+  if (fs.existsSync(INDEX)) rows = indexRowsRaw();
+  // одноразовая миграция старого журнала в подписанную цепочку
+  if (rows.length && rows.every((r) => !r.n && !r.hash && !r.signature)) {
+    let prev = '0'.repeat(64);
+    const chained = rows.map((r, i) => {
+      const rec = { ...r, n: i + 1, prev };
+      const body = indexBody(rec);
+      rec.hash = indexHash(prev, body);
+      rec.signature = signing.sign(body);
+      prev = rec.hash;
+      return rec;
+    });
+    fs.writeFileSync(INDEX, chained.map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8');
+    rows = chained;
+  }
+  if (rows.length) {
+    const v = verifyIndex();
+    if (!v.ok) throw new Error(v.why);
+  }
+  const last = rows.length ? rows[rows.length - 1] : null;
+  const n = last ? Number(last.n) + 1 : 1;
+  const prev = last ? String(last.hash) : '0'.repeat(64);
+  const rec = { ...row, n, prev };
+  const body = indexBody(rec);
+  rec.hash = indexHash(prev, body);
+  rec.signature = signing.sign(body);
+  fs.appendFileSync(INDEX, JSON.stringify(rec) + '\n', 'utf8');
+  writeIndexHead(rec);
 }
 
 function arg(name, def) {
@@ -122,6 +230,18 @@ function cmdIssue() {
   console.log('  файл ключа: ' + path.relative(ROOT, keyFile) + ' — передать человеку, в git не класть');
   console.log('  отпечаток ключа системы: ' + signing.fingerprint());
   return 0;
+}
+
+function cmdIndex() {
+  const sub = (process.argv[3] || 'verify').toLowerCase();
+  if (sub === 'verify') {
+    const v = verifyIndex();
+    if (!v.ok) { console.log('ОТКАЗ: ' + v.why); return 1; }
+    console.log('журнал удостоверений: ' + v.entries + ' записей · цепочка хешей и голова целы');
+    return 0;
+  }
+  console.log('команды: index verify');
+  return 2;
 }
 
 function cmdList() {
@@ -428,14 +548,19 @@ function cmdCode() {
 }
 
 // Библиотечная часть: другие инструменты берут отсюда проверку, а не копируют её.
-module.exports = { loadIdentity, verifyIdentity, loadChecked: ids.loadChecked, verify: ids.verify, rightsOf: ids.rightsOf, hasRight: ids.hasRight };
+module.exports = { loadIdentity, verifyIdentity, verifyIndex, loadChecked: ids.loadChecked, verify: ids.verify, rightsOf: ids.rightsOf, hasRight: ids.hasRight };
 
 if (require.main === module) {
   const cmd = (process.argv[2] || 'list').toLowerCase();
-  const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt, code: cmdCode };
+  const map = { issue: cmdIssue, list: cmdList, show: cmdShow, challenge: cmdChallenge, check: cmdCheck, renew: cmdRenew, revoke: cmdRevoke, rotate: cmdRotate, keygen: cmdKeygen, register: cmdRegister, adopt: cmdAdopt, code: cmdCode, index: cmdIndex };
   if (!map[cmd]) {
-    console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke');
+    console.log('команды: keygen | register | adopt | issue | list | show | challenge | check | renew | rotate | revoke | index verify');
     process.exit(2);
   }
-  process.exit(map[cmd]());
+  try {
+    process.exit(map[cmd]());
+  } catch (e) {
+    console.log('ОТКАЗ: ' + String((e && e.message) || e).slice(0, 160));
+    process.exit(5);
+  }
 }

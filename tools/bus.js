@@ -29,6 +29,8 @@ const BUS = path.join(DATA, 'bus.jsonl');
 const SUBS = path.join(DATA, 'bus_subs.json');
 const SENT = path.join(DATA, 'bus_delivered.json');
 const FAILED = path.join(DATA, 'bus_failed.json');
+const DELIVERIES = path.join(DATA, 'bus_deliveries.json');
+const DELIVERY_LEASE_MS = Number(process.env.BUS_DELIVERY_LEASE_MS || 60000);
 const DEDUPE_TTL_MS = Number(process.env.BUS_DEDUPE_TTL_MS || 24 * 60 * 60 * 1000);
 const SUB_TIMEOUT_MS = Number(process.env.BUS_SUB_TIMEOUT_MS || 60000);
 const CONCURRENCY = Math.max(1, Number(process.env.BUS_CONCURRENCY || 4));
@@ -191,27 +193,69 @@ async function deliverAll(dry) {
   const held = lock.acquire(DATA, 'bus-deliver', { waitMs: 0, staleMs: 30000 });
   if (!held.ok) return { ran: 0, failed: 0, skipped, dry: false, busy: true };
   try {
+    // Состояние доставки event+consumer (аудит 0.79.0, EG-05): pending/running/
+    // succeeded/failed с lease на обработку. Гарантия остаётся at-least-once:
+    // падение после внешнего действия может повторить доставку, но зависшая
+    // запись running с истёкшим lease подбирается заново, а параллельно уже
+    // идущую обработку не запускаем.
+    const deliveries = readState(DELIVERIES, 'таблица состояний доставки bus_deliveries.json');
+    const nowMs = Date.now();
+    const active = [];
+    for (const j of jobs) {
+      const key = j.ev.id + ':' + j.x.consumer;
+      const d = deliveries[key];
+      if (d && d.state === 'succeeded') {
+        if (!delivered[j.ev.id].includes(j.x.consumer)) delivered[j.ev.id].push(j.x.consumer);
+        continue;
+      }
+      if (d && d.state === 'running' && d.lease_until && Date.parse(d.lease_until) > nowMs) continue;
+      active.push(j);
+    }
+    const saveDeliveries = () => atomic.writeJsonAtomic(DELIVERIES, deliveries);
     let next = 0;
     let ran = 0;
     let failed = 0;
     async function worker() {
-      while (next < jobs.length) {
-        const j = jobs[next++];
+      while (next < active.length) {
+        const j = active[next++];
+        const key = j.ev.id + ':' + j.x.consumer;
+        const prev = deliveries[key] || {};
+        deliveries[key] = {
+          event_id: j.ev.id,
+          consumer: j.x.consumer,
+          topic: j.ev.topic || '',
+          state: 'running',
+          attempts: Number(prev.attempts || 0) + 1,
+          lease_owner: process.pid,
+          lease_until: new Date(Date.now() + DELIVERY_LEASE_MS).toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        saveDeliveries();
         const r = await deliverOne(j.ev, j.x);
         if (r.ok) {
+          deliveries[key].state = 'succeeded';
+          deliveries[key].lease_until = null;
+          deliveries[key].updated_at = new Date().toISOString();
           delivered[j.ev.id].push(j.x.consumer);
           clearFailed(j.ev.id, j.x.consumer);
           ran += 1;
+          saveDeliveries();
         } else {
+          deliveries[key].state = 'failed';
+          deliveries[key].lease_until = null;
+          deliveries[key].error = String(r.error || '').slice(0, 200);
+          deliveries[key].updated_at = new Date().toISOString();
           failed += 1;
           markFailed(j.ev, j.x, r.error);
           console.log('ошибка у ' + j.x.consumer + ': ' + String(r.error).slice(0, 120));
+          saveDeliveries();
         }
       }
     }
-    const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, () => worker());
+    const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, active.length)) }, () => worker());
     await Promise.all(workers);
     atomic.writeJsonAtomic(SENT, delivered);
+    saveDeliveries();
     return { ran, failed, skipped, dry: false };
   } finally {
     held.release();
