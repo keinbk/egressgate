@@ -102,6 +102,35 @@ if (cmd === 'rotate') {
     }
   } catch (e) { /* повреждённый tasks.json не повод ронять ротацию ключей */ }
 
+  // Журнал удостоверений (index.jsonl) и его подписанная голова тоже подписаны
+  // системным ключом — переносим их хеши в список доверия.
+  try {
+    const idxFile = path.join(dataDir, 'identities', 'index.jsonl');
+    if (fs.existsSync(idxFile)) {
+      const lines = fs.readFileSync(idxFile, 'utf8').split('\n').filter(Boolean);
+      for (const line of lines) {
+        let rec; try { rec = JSON.parse(line); } catch (e) { continue; }
+        if (!rec || !rec.signature) continue;
+        const body = { ...rec };
+        delete body.hash;
+        delete body.signature;
+        if (!signing.verifyWithPem(oldPubPem, body, rec.signature)) continue;
+        for (const h of signing.signedHashes(body).keys()) allowed.add(h);
+      }
+    }
+    const headFile = path.join(dataDir, 'identities', 'index.head.json');
+    if (fs.existsSync(headFile)) {
+      const head = JSON.parse(fs.readFileSync(headFile, 'utf8'));
+      if (head && head.signature) {
+        const body = { ...head };
+        delete body.signature;
+        if (signing.verifyWithPem(oldPubPem, body, head.signature)) {
+          for (const h of signing.signedHashes(body).keys()) allowed.add(h);
+        }
+      }
+    }
+  } catch (e) { /* повреждённый журнал удостоверений не повод ронять ротацию */ }
+
   // Старые записи доверия переносим, новую — добавляем для уходящего ключа.
   const prevTrust = signing.readTrust();
   const entries = (prevTrust.ok ? prevTrust.keys : []).filter((k) => k && k.fingerprint !== beforeFp);
