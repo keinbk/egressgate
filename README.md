@@ -1,11 +1,18 @@
 # EgressGate
 
-**EgressGate — addressable routing and release gate for AI agents.** Two jobs in one gate:
-route every task to the right skill, rules and model; release nothing without a valid
-certificate. Addresses and masks for rules, skills and knowledge (a DHCP-like address server),
-raw/mangle pre-processing, context snapshots and model choice by complexity — so a paid agent
-reads a topic, not the whole memory. Nothing leaves unless it carries a pass: what it is, who
-checked it, until when. Quarantine, approvals, signed output, audit log.
+**EgressGate is infrastructure for a network of executors: people, agents and services.** It
+routes work between them, connects and coordinates them, and an intelligent control loop decides
+who gets what, and on which rights. A person is not an operator of the system but a participant:
+they work with a companion, and together they build, use and maintain the network.
+
+Inside are the two jobs you can see in the code and the tests. Addressable routing: every task
+finds its skill, rules, knowledge and model through addresses (a DHCP-like address server for
+memory), raw/mangle pre-processing, context snapshots — so a paid agent reads a topic, not the
+whole memory. And a release gate: nothing leaves without a certificate saying what it is, who
+checked it and until when. No certificate — code 4; an estimate also needs the estimator's
+signature — code 10.
+
+Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.md](docs/CONCEPT.md).
 Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
 
 [![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
@@ -18,9 +25,9 @@ Think of a factory gate. To take a box out of the warehouse you need a **pass fo
 box**: what it is, who checked it, and until when the pass is valid. The guard does not trust
 your face or your word — he checks the pass and matches it to the box.
 
-EgressGate is that gate, for an **AI agent**. The agent writes estimates, letters, reports and
-sends them to people. We cannot review every line it produces, but we can make sure that
-**nothing leaves without a pass**.
+EgressGate is that gate, in a **network of executors**. An executor — agent, person or service —
+writes estimates, letters, reports and hands them to people. We cannot review every line it
+produces, but we can make sure that **nothing leaves without a pass**.
 
 ```
 a normal agent        "I was careful, I think I checked"   → sends

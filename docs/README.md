@@ -5,6 +5,7 @@ jump straight to the one you need if you are not.
 
 | Document | Question it answers | Read time |
 |---|---|---|
+| [CONCEPT.md](CONCEPT.md) | What the project claims to be, which mechanism holds each word, which test proves it | ~5 min |
 | [index.md](index.md) | Landing page for the published docs site (GitHub Pages) | ~1 min |
 | [TASK-LEASE.md](TASK-LEASE.md) | Task lease: one owner, owner-aware release, recovery, exactly-once limits | ~8 min |
 | [NODE-CONTRACT.md](NODE-CONTRACT.md) | Node contract: identity, capabilities, lease, result, attestation — и чего он не даёт | ~10 min |

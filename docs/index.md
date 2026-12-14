@@ -1,16 +1,27 @@
 ---
-title: EgressGate — шлюз выпуска для ИИ-агентов
-description: EgressGate — контроль того, что ИИ-агент имеет право выпустить: сертификаты, карантин, согласования, журнал аудита. Release gate for AI agents.
+title: EgressGate — инфраструктура сети исполнителей
+description: EgressGate — сеть исполнителей (люди, агенты, сервисы), которая маршрутизирует работу, подключает и координирует их, а интеллектуальный контур решает, кому, что и на каких правах выпускать. Сертификаты, карантин, согласования, журнал аудита. Infrastructure for a network of executors.
 ---
 
 # EgressGate
 
-**Шлюз выпуска артефактов для ИИ-агентов.** Агент может многое, но наружу уходит только
-то, у чего есть сертификат: что это за файл, кто проверил, до какого срока годен пропуск.
-Без сертификата — код 4, подпись сметчика — обязательна, карантин — для входящего.
+**Инфраструктура сети исполнителей: людей, агентов и сервисов.** Она маршрутизирует работу
+между ними, подключает и координирует их, а интеллектуальный контур решает, кому, что
+и на каких правах выпускать. Человек здесь не оператор системы, а участник: он работает
+с компаньоном, и вместе они создают, используют и обслуживают эту сеть.
 
-**EgressGate is a release gate for AI agents**: certificate-bound artefacts, quarantine,
-approvals, signed output and an audit log. Nothing leaves unless it carries a valid pass.
+**EgressGate is infrastructure for a network of executors**: it routes work between people,
+agents and services, connects and coordinates them, and an intelligent control loop decides
+who gets what, on which rights. A person is a participant, not an operator.
+
+**Шлюз выпуска.** Наружу уходит только то, у чего есть сертификат: что это за файл, кто
+проверил, до какого срока годен пропуск. Без сертификата — код 4, подпись сметчика —
+обязательна, карантин — для входящего.
+
+**EgressGate is a release gate**: certificate-bound artefacts, quarantine, approvals,
+signed output and an audit log. Nothing leaves unless it carries a valid pass.
+
+[Концепция и таблица «слово → механизм → тест»](CONCEPT.md).
 
 **Вторая половина — маршрутизация памяти.** У правил, навыков и знаний есть адреса
 (10.1/10.2/10.3, маска — важность), вход проходит raw → mangle → маршрут → сверку с портом,
