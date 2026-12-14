@@ -767,14 +767,15 @@ A dangerous action needs the owner's answer:
 
 ```bash
 node tools/firewall.js acl "rm -rf out/tmp"          # code 7: ask the owner
-node tools/identity.js challenge <owner-id>          # the string the owner signs
-node tools/firewall.js approve "rm -rf out/tmp" --as <owner-id> --proof <base64> --comment "clean build dir"
+node tools/identity.js challenge <owner-id>          # sign the string approve:<cmd>:<ts>
+node tools/firewall.js approve "rm -rf out/tmp" --as <owner-id> --proof <base64> --ts <ms or ISO> --comment "clean build dir"
 node tools/firewall.js acl "rm -rf out/tmp"          # code 0: allowed, once, 15 min
 ```
 
-The approval is a signed record: the signature is re-checked when the approval is
-used, so editing `approvals.json` without the owner's key does not work — and the
-agent cannot approve itself.
+The approval signs the command and its time (ts); the `approvals.json` file is also
+sealed by the system key, so editing `used`/`ts` does not work. Under the 14.12.2026
+concept the owner's key sits with the agent, so this is a barrier against mistakes,
+not against deliberate substitution by the agent itself (see `SECURITY.md`).
 
 ```
 exact match    an approval never extends to a wider command

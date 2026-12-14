@@ -255,6 +255,18 @@ function resolveProducer(opts) {
 }
 
 function certify(st, flow, target, ctxId, producer, recipient) {
+  // Запрет политики и отклонённое соединение не оживают: сертификат не выдаём.
+  // Раньше certify проходил после deny/reject и перезаписывал состояние rejected
+  // на certified — запрет политики переставал действовать (аудит 0.79.0, дыра 1).
+  if (flow.policy && flow.policy.verdict === 'deny') {
+    return { refused: 'политика запрещает операцию — сертификат не выдаётся' };
+  }
+  if (flow.state === 'rejected') {
+    return { refused: 'соединение ' + flow.id + ' отклонено — сертификат не выдаётся; открой новое соединение' };
+  }
+  if (flow.state === 'sent') {
+    return { refused: 'соединение ' + flow.id + ' уже выпущено — повторно сертифицировать нельзя' };
+  }
   // одобрение обязательно и должно быть подписанным: флага approved недостаточно
   if (flow.policy && flow.policy.verdict === 'approval') {
     const ap = flow.approval || null;
@@ -539,8 +551,8 @@ if (cmd === 'acl') {
   }
   console.log('НУЖНО ПОДТВЕРЖДЕНИЕ: ' + v.reason);
   console.log('подтверждение подписывает владелец:');
-  console.log('  firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
-  console.log('  доказательство: identity.js challenge <id> → подписать строку approve:<команда>');
+  console.log('  firewall.js approve "<команда>" --as <id> --proof <base64> --ts <мс или ISO> --comment "что он сказал"');
+  console.log('  доказательство: подписать строку approve:<команда>:<ts>');
   process.exit(7);
 }
 
@@ -607,39 +619,47 @@ if (cmd === 'waive') {
 
 if (cmd === 'approve') {
   // Подтверждение — решение владельца, а не запись в файле: нужна личность,
-  // подпись на конкретную команду и причина. Агент не может выдать себе согласие.
+  // подпись на конкретную команду и время (ts), причина. Целостность файла
+  // подтверждений закрыта подписью системы. При ключе владельца у агента это
+  // барьер против ошибок, а не против намеренной подмены агентом (SECURITY.md).
   const val = (name) => { const i = rest.indexOf(name); return i >= 0 ? (rest[i + 1] || '') : ''; };
   const comment = val('--comment');
   const actor = val('--as');
   const proof = val('--proof');
+  const tsRaw = val('--ts');
   const args = rest.slice();
-  for (const flagName of ['--comment', '--as', '--proof']) {
+  for (const flagName of ['--comment', '--as', '--proof', '--ts']) {
     const i = args.indexOf(flagName);
     if (i >= 0) args.splice(i, 2);
   }
   const c = args.join(' ').trim();
   if (!c) {
-    console.log('нужно: approve "<команда>" --as <id> --proof <base64> --comment "ответ владельца"');
+    console.log('нужно: approve "<команда>" --as <id> --proof <base64> --ts <мс или ISO> --comment "ответ владельца"');
     process.exit(2);
   }
   if (!actor || !proof) {
     console.log('❌ подтверждение подписывает владелец, а не агент:');
-    console.log('   firewall.js approve "<команда>" --as <id> --proof <base64> --comment "что он сказал"');
-    console.log('   доказательство: identity.js challenge <id> → подписать строку approve:<команда>');
+    console.log('   firewall.js approve "<команда>" --as <id> --proof <base64> --ts <мс или ISO> --comment "что он сказал"');
+    console.log('   доказательство: подписать строку approve:<команда>:<ts>, ts то же, что в --ts');
     process.exit(6);
   }
   if (!String(comment).trim()) {
     console.log('❌ подтверждение без причины не принимаю: добавь --comment "почему можно"');
     process.exit(2);
   }
+  const ts = /^\d+$/.test(String(tsRaw).trim()) ? Number(tsRaw) : Date.parse(String(tsRaw));
+  if (!Number.isFinite(ts) || ts <= 0) {
+    console.log('❌ нужно время подписи --ts <миллисекунды или ISO-время>: без него подпись не привязать ко времени');
+    process.exit(2);
+  }
   const a = loadApprover(actor);
   if (!a.ok) { console.log('ОТКАЗ: ' + a.why); process.exit(9); }
-  const msg = approvalsLib.message(c);
+  const msg = approvalsLib.message(c, ts);
   if (!verifyProof(a.rec, msg, proof)) {
     console.log('ОТКАЗ: подпись не сходится — это не ответ владельца');
     process.exit(6);
   }
-  const added = approvalsLib.add(APPROVALS, c, { actor, proof, comment });
+  const added = approvalsLib.add(APPROVALS, c, { actor, proof, comment, ts });
   if (!added.ok) { console.log('ОТКАЗ: ' + added.why); process.exit(2); }
   logEvent('approve', null, { cmd: c.slice(0, 120), comment: String(comment).slice(0, 80), actor: a.rec.id });
   console.log('подтверждение владельца ' + a.rec.name + ' записано на ' + APPROVAL_TTL_MIN + ' минут, одноразово');
@@ -776,7 +796,8 @@ if (cmd === 'certify') {
   const cert = certify(st, flow, target, ctxId, prod.producer, recipient);
   if (cert.refused) {
     console.log('❌ ' + cert.refused);
-    process.exit(cert.refused.includes('подтверждение') ? 7 : 3);
+    process.exit(cert.refused.includes('подтверждение') ? 7
+      : cert.refused.includes('политика запрещает') ? 8 : 3);
   }
   console.log('сертификат: ' + cert.verdict);
   cert.checks.forEach((c) => console.log('  ' + (c.pass === true ? '✅' : c.pass === false ? '❌' : '• ') + ' ' + c.check + ' — ' + c.note));
@@ -811,6 +832,13 @@ if (cmd === 'send') {
 
   const flow = find(st, rest[0]);
   if (!flow) { console.log('нет соединения ' + rest[0]); process.exit(1); }
+  // Запрет политики проверяем и на выпуске, а не только при открытии/сертификации:
+  // даже старое состояние с certified не должно выпускать запрещённое (аудит 0.79.0).
+  if (flow.policy && flow.policy.verdict === 'deny') {
+    logEvent('reject', flow, { reason: 'политика запрещает', code: 8 });
+    console.log('❌ ОТКАЗ: политика запрещает операцию — код 8');
+    process.exit(8);
+  }
   // Выпуск только из certified и только один раз: раньше send не смотрел на
   // состояние, и по одному соединению файл можно было отправить повторно.
   if (flow.state === 'sent') {

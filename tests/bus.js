@@ -100,8 +100,11 @@ function sleep(ms) {
   const ownerId = (issued.out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
   const ownerKey = fs.readFileSync(path.join(dir, 'identities', ownerId + '.key'), 'utf8');
   const ownerSign = (m) => require('crypto').sign(null, Buffer.from(m, 'utf8'), require('crypto').createPrivateKey(ownerKey)).toString('base64');
-  const approve = (cmd) => tool(['tools/firewall.js', 'approve', cmd,
-    '--as', ownerId, '--proof', ownerSign('approve:' + cmd), '--comment', 'проверка шины'], env);
+  const approve = (cmd) => {
+    const ts = Date.now();
+    return tool(['tools/firewall.js', 'approve', cmd,
+      '--as', ownerId, '--ts', String(ts), '--proof', ownerSign('approve:' + cmd + ':' + ts), '--comment', 'проверка шины'], env);
+  };
 
   approve('broadcast привет');
   const wide = run(['broadcast', 'привет', 'мир'], env);

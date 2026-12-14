@@ -41,6 +41,12 @@ function toolCertify(args) {
   const task = String(args.task || path.basename(abs));
   const open = run([path.join('tools', 'firewall.js'), 'open', task]);
   const flowId = (open.out.match(/соединение (\w+) открыто/) || [])[1];
+  // Код выхода open обязателен: deny (8) и ожидание подтверждения (7) тоже
+  // печатают строку «соединение открыто», но продолжать certify нельзя (аудит 0.79.0).
+  if (open.code !== 0) {
+    const line = (open.out.split('\n').find((l) => /ОТКАЗ|СТОП|нужно подтверждение|политика/i.test(l)) || open.out.split('\n')[0] || 'код ' + open.code).trim();
+    return { ok: false, ...(flowId ? { id: flowId } : {}), error: 'соединение не открыто: ' + line.slice(0, 160), code: open.code };
+  }
   if (!flowId) return { ok: false, error: 'не удалось открыть соединение: ' + open.out.slice(0, 100) };
 
   // критичные маршруты требуют снимок контекста: собираем его здесь же, без ручного шага
@@ -83,6 +89,8 @@ function toolGate(args) {
     6: 'подпись не сходится — сертификат подделан',
     7: 'нужно подтверждение владельца',
     8: 'действие запрещено навсегда',
+    9: 'локальный режим — связи с сервисом управления нет',
+    15: 'получатель не совпадает с сертификатом',
   };
   return { ok: allowed, allowed, id, code, reason: allowed ? 'выпущено' : (reasons[code] || r.out.split('\n')[0]) };
 }

@@ -74,6 +74,8 @@ function sweepNonces() {
 const RATE = new Map();
 const RATE_WINDOW_MS = 60000;
 const RATE_MAX = 120;
+// Один и тот же подписанный запрос правил нельзя повторять в окне 5 минут.
+const RULES_SEEN = new Map();
 
 function rateOk(ip) {
   const key = String(ip || '?');
@@ -137,7 +139,10 @@ async function handler(req, res) {
     const p = parsed.pathname;
 
     // Частота: одна проверка на все /api. Живой офис не замечает, перебор — упирается.
-    if (String(p || '').startsWith('/api/') && !rateOk(req.socket && req.socket.remoteAddress)) {
+    // /api/health не лимитируем: опрос живости не должен переводить весь NAT-офис
+    // в local-only из-за чужих запросов с того же адреса (аудит 0.79.0, вопрос 7).
+    if (String(p || '').startsWith('/api/') && p !== '/api/health' &&
+        !rateOk(req.socket && req.socket.remoteAddress)) {
       return json(res, 429, { ok: false, error: 'слишком много запросов: не больше 120 в минуту с одного адреса' });
     }
 
@@ -242,6 +247,20 @@ async function handler(req, res) {
             crypto.createPublicKey(rec.pubkey), Buffer.from(proof, 'base64'));
         } catch (e) { proofOk = false; }
         if (!proofOk) return json(res, 403, { ok: false, why: 'подпись запроса не сходится' });
+        // Повтор того же подписанного запроса (rules:<id>:<at>) в окне 5 минут — отказ:
+        // подслушавший в LAN не получает пакет с коэффициентами и поставщиками повторно.
+        const seenKey = rec.id + ':' + at + ':' + crypto.createHash('sha256').update(String(proof)).digest('hex').slice(0, 16);
+        const nowMs = Date.now();
+        for (const [k, exp] of RULES_SEEN) if (nowMs > exp) RULES_SEEN.delete(k);
+        if (RULES_SEEN.has(seenKey)) {
+          return json(res, 409, { ok: false, why: 'подписанный запрос уже использован — получи новый at' });
+        }
+        RULES_SEEN.set(seenKey, atMs + 5 * 60000);
+        while (RULES_SEEN.size > 5000) {
+          const old = RULES_SEEN.keys().next();
+          if (old.done) break;
+          RULES_SEEN.delete(old.value);
+        }
         const p2 = rolePack.pack(rec.role);
         // профиль роли есть, но битый — это поломка, а не «нет профиля»: отказ, чтобы
         // агент не остался молча без правил (аудит 13.12.2026, #134)

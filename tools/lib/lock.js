@@ -71,16 +71,19 @@ function acquire(dir, name, opts) {
     }
     if (created) {
       try {
-        // пишем через временный файл и rename: читатель не должен увидеть половину JSON
-        // (на медленной машине 20 процессов стартуют разом и читают именно в этот момент)
-        const tmpOwner = path.join(lockDir, 'owner.tmp.' + token);
-        fs.writeFileSync(tmpOwner, owner, 'utf8');
-        fs.renameSync(tmpOwner, ownerFile);
+        // Владелец фиксируется атомарно: O_CREAT|O_EXCL (wx). Раньше писали через
+        // rename, и процесс, создавший каталог до паузы, после того как его каталог
+        // успели снять и пересоздать, перезаписывал чужой owner.json — получалось
+        // два владельца (аудит 0.79.0, дыра 2). С wx запись получает ровно один;
+        // если файл уже есть, значит каталог чужой — не трогаем и продолжаем цикл.
+        fs.writeFileSync(ownerFile, owner, { encoding: 'utf8', flag: 'wx' });
         mine = true;
         break;
       } catch (e2) {
-        // каталог успели снять между mkdir и записью — это гонка, пробуем снова
         if (e2.code !== 'ENOENT' && e2.code !== 'EEXIST') throw e2;
+        // EEXIST: каталог пересоздан другим процессом, owner.json уже его —
+        // не претендуем на владение, идём на следующую попытку.
+        // ENOENT: каталог успели снять между mkdir и записью — пробуем снова.
       }
     } else {
       // Файл владельца есть, но не разобрался (читали в момент записи) — НЕ бросок:
@@ -111,9 +114,15 @@ function acquire(dir, name, opts) {
     ok: true,
     lockDir,
     token,
-    // heartbeat: продлить отметку, если операция длинная
+    // heartbeat: продлить отметку, если операция длинная; чужой owner.json не трогаем
     touch() {
-      try { fs.writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }), 'utf8'); } catch (e) { /* замок уже не наш */ }
+      try {
+        const cur = readOwner(lockDir);
+        if (!cur || cur.token !== token) return;
+        const tmp = path.join(lockDir, 'owner.tmp.' + token + '.' + process.pid);
+        fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }), 'utf8');
+        fs.renameSync(tmp, ownerFile);
+      } catch (e) { /* замок уже не наш */ }
     },
     release() {
       if (released) return;
