@@ -11,6 +11,10 @@ const ROOT = path.join(__dirname, '..');
 // Свой каталог: тест проверяет подпись и не должен чистить настоящие data/ и certs/.
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-signing-'));
 const CERTS = path.join(DATA, 'certs');
+// подпроцессы получают каталог явно, а модули, которые подключаются прямо в тесте
+// (signing читает каталог данных при импорте), должны видеть тот же каталог
+process.env.EGRESSGATE_DATA = DATA;
+process.env.EGRESSGATE_CERTS = CERTS;
 const results = [];
 
 function run(args) {
@@ -121,6 +125,22 @@ try { fs.unlinkSync(path.join(DATA, 'conntrack.json')); } catch (e) {}
     check('подпись ключа проверяется', signing.verify(obj, sig), 'свежая подпись');
   }
   check('старый ключ сохранён отдельно', fs.existsSync(path.join(DATA, 'keys.old', 'public.pem')), 'keys.old/public.pem');
+}
+
+// 7. совместимость канонизации: подпись, сделанная старым порядком (без canon),
+// продолжает проверяться — форматы v1 заморожены (#135)
+{
+  const crypto = require('crypto');
+  process.env.EGRESSGATE_DATA = DATA; // signing читает каталог при импорте
+  const signing = require(path.join(ROOT, 'tools', 'lib', 'signing.js'));
+  const obj = { b: { z: 1, a: 2 }, a: 1 };
+  // старый порядок: только верхний уровень отсортирован, вложенный объект как есть
+  const data = Buffer.from(JSON.stringify({ a: 1, b: { z: 1, a: 2 } }), 'utf8');
+  const priv = crypto.createPrivateKey(fs.readFileSync(path.join(DATA, 'keys', 'private.pem'), 'utf8'));
+  const legacySig = crypto.sign(null, data, priv).toString('base64');
+  check('подпись старого порядка проверяется (совместимость)', signing.verify(obj, legacySig), 'канон + legacy');
+  const newSig = signing.sign(obj);
+  check('новая подпись проверяется', signing.verify(obj, newSig), 'canon');
 }
 
 const okAll = results.every(Boolean);

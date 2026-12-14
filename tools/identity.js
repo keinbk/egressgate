@@ -93,6 +93,7 @@ function cmdIssue() {
   const encPriv = enc.privateKey.export({ type: 'pkcs8', format: 'pem' });
 
   const rec = {
+    type: 'identity',
     id,
     name,
     role,
@@ -364,6 +365,7 @@ function cmdRegister() {
   }
   const id = 'p' + crypto.randomBytes(3).toString('hex');
   const rec = {
+    type: 'identity',
     id, name, role,
     rights: roleRights || [],
     issued: new Date().toISOString(),

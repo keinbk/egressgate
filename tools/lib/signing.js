@@ -26,14 +26,36 @@ function ensureKeys() {
   return true;
 }
 
-// Стабильное представление объекта: ключи по алфавиту, без подписи
-function canonical(obj) {
-  const clean = {};
+// Канонический вид документа — один на проект: tools/lib/canon.js.
+// Если объект по правилам canon (без null, дробных чисел и ключей не по латинице) —
+// подписываем его байтами canon. Иначе остаётся прежний порядок «ключи по алфавиту,
+// JSON.stringify»: так проверяются документы, подписанные до перехода (в них бывает null).
+// Новые документы НЕ должны содержать null — тогда правило одно, и его держит canon.
+let canonLib = null;
+try { canonLib = require('./canon'); } catch (e) { canonLib = null; }
+
+function bodyOf(obj) {
+  const body = {};
   for (const k of Object.keys(obj).sort()) {
     if (k === 'signature') continue;
-    clean[k] = obj[k];
+    body[k] = obj[k];
   }
-  return Buffer.from(JSON.stringify(clean), 'utf8');
+  return body;
+}
+
+function legacyCanonical(obj) {
+  return Buffer.from(JSON.stringify(bodyOf(obj)), 'utf8');
+}
+
+function canonical(obj) {
+  if (canonLib && canonLib.text) {
+    try {
+      return canonLib.bytes(bodyOf(obj));
+    } catch (e) {
+      // не по правилам canon (null / дробное / ключ) — старый формат, не ломаем проверку
+    }
+  }
+  return legacyCanonical(obj);
 }
 
 function sign(obj) {
@@ -63,8 +85,21 @@ function verify(obj, signature) {
   try {
     if (!signature) return false;
     const buf = Buffer.from(String(signature), 'base64');
+    // Сначала новый канон (canon), потом старый порядок — документы, подписанные
+    // до перехода на canon, обязаны проверяться (форматы v1 заморожены).
+    const variants = [];
+    try {
+      const a = canonical(obj);
+      variants.push(a);
+      const b = legacyCanonical(obj);
+      if (!a.equals(b)) variants.push(b);
+    } catch (e) {
+      variants.push(legacyCanonical(obj));
+    }
     for (const key of publicKeys()) {
-      if (crypto.verify(null, canonical(obj), key, buf)) return true;
+      for (const data of variants) {
+        if (crypto.verify(null, data, key, buf)) return true;
+      }
     }
     return false;
   } catch (e) {
