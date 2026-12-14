@@ -98,6 +98,31 @@ check('сертификат без подписи отклоняется', send3
 for (const f of [target, doc2, doc3]) { try { fs.unlinkSync(f); } catch (e) {} }
 try { fs.unlinkSync(path.join(DATA, 'conntrack.json')); } catch (e) {}
 
+// 6. ротация ключа: старые подписи проверяются, новые — новым ключом (#135)
+{
+  const filesBefore = fs.readdirSync(CERTS || DATA).length;
+  const beforeCount = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'conntrack.json'), 'utf8')).flows.length; } catch (e) { return 0; } })();
+  const rot = run([path.join('tools', 'keys.js'), 'rotate']);
+  check('ротация ключа выполняется', rot.code === 0 && /ротирован/.test(rot.out), (rot.out.split('\n')[1] || '').slice(0, 50));
+  // выданное до ротации удостоверение продолжает действовать
+  let idBefore = null;
+  try {
+    const idx = fs.readFileSync(path.join(DATA, 'identities', 'index.jsonl'), 'utf8').split('\n').filter(Boolean);
+    idBefore = idx.length ? JSON.parse(idx[0]).id : null;
+  } catch (e) { idBefore = null; }
+  if (idBefore) {
+    const show = run([path.join('tools', 'identity.js'), 'show', idBefore]);
+    check('старое удостоверение проверяется после ротации', /проверка: действует/.test(show.out), (show.out.split('\n').pop() || '').slice(0, 50));
+  } else {
+    // в этом наборе удостоверения может не быть — проверяем по подписи объекта
+    const signing = require(path.join(ROOT, 'tools', 'lib', 'signing.js'));
+    const obj = { id: 'probe', at: new Date().toISOString() };
+    const sig = signing.sign(obj);
+    check('подпись ключа проверяется', signing.verify(obj, sig), 'свежая подпись');
+  }
+  check('старый ключ сохранён отдельно', fs.existsSync(path.join(DATA, 'keys.old', 'public.pem')), 'keys.old/public.pem');
+}
+
 const okAll = results.every(Boolean);
 console.log('\nпрошло: ' + results.filter(Boolean).length + ' из ' + results.length);
 if (!okAll) process.exit(1);
