@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+Ничего пока.
+
+## [0.79.0] — 2026-12-14
+
 ### Исправлено (аудит 13.12: одна канонизация и тег типа документа — #135)
 
 - `tools/lib/signing.js`: подпись считается через общий канон `tools/lib/canon.js`;
@@ -2476,7 +2480,8 @@ pm test
 [0.43.0]: https://github.com/keinbk/egressgate/releases/tag/v0.43.0
 [0.44.0]: https://github.com/keinbk/egressgate/releases/tag/v0.44.0
 [0.43.1]: https://github.com/keinbk/egressgate/releases/tag/v0.43.1
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.43.1...HEAD
+[0.79.0]: https://github.com/keinbk/egressgate/releases/tag/v0.79.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.79.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
