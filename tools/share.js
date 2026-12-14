@@ -71,13 +71,25 @@ function ensure() {
   fs.mkdirSync(path.join(SHARE, 'done'), { recursive: true });
 }
 
+// Манифест — журнал состояния обмена: «файла нет» — пусто, «файл повреждён» —
+// отказ, а не молчаливая потеря истории (аудит 0.79.0).
 function rows() {
-  try {
-    return fs.readFileSync(MANIFEST, 'utf8').split('\n').filter(Boolean)
-      .map((l) => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
-  } catch (e) { return []; }
+  if (!fs.existsSync(MANIFEST)) return [];
+  let raw;
+  try { raw = fs.readFileSync(MANIFEST, 'utf8'); } catch (e) {
+    throw new Error('манифест шары не читается: ' + String(e.message).slice(0, 80));
+  }
+  const out = [];
+  const lines = raw.split('\n').filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    try { out.push(JSON.parse(lines[i])); } catch (e) {
+      throw new Error('манифест шары повреждён в строке ' + (i + 1) + ': ' + String(e.message).slice(0, 60));
+    }
+  }
+  return out;
 }
 function append(rec) {
+  rows(); // повреждённый манифест не дописываем — сначала отказ
   ensure();
   fs.appendFileSync(MANIFEST, JSON.stringify(rec) + '\n', 'utf8');
 }
@@ -278,5 +290,10 @@ if (require.main === module) {
   const cmd = (process.argv[2] || '').toLowerCase();
   const map = { init: cmdInit, put: cmdPut, list: cmdList, take: cmdTake, done: cmdDone, status: cmdStatus, fail: cmdFail };
   if (!map[cmd]) { console.log('команды: init | put | list | take | done | fail | status'); process.exit(2); }
-  process.exit(map[cmd]());
+  try {
+    process.exit(map[cmd]());
+  } catch (e) {
+    console.log('ОТКАЗ: ' + String(e.message || e).slice(0, 160));
+    process.exit(1);
+  }
 }
