@@ -32,7 +32,11 @@ function readTasks() {
   return JSON.parse(fs.readFileSync(path.join(dir, 'tasks.json'), 'utf8')).tasks;
 }
 function writeTasks(tasks) {
-  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks }, null, 1), 'utf8');
+  const file = path.join(dir, 'tasks.json');
+  let seq = 0;
+  try { seq = Number(JSON.parse(fs.readFileSync(file, 'utf8')).journal_seq || 0); } catch (e) {}
+  // намеренная правка файла сохраняет номер журнала, иначе WAL честно восстановит состояние
+  fs.writeFileSync(file, JSON.stringify({ tasks, journal_seq: seq }, null, 1), 'utf8');
 }
 function task(id) { return readTasks().find((t) => t.task_id === id); }
 function addTask(id, profile, caps, text) {
