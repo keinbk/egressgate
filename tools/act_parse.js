@@ -1,11 +1,14 @@
-// Разбор PDF-акта: текст из PDF → позиции дефектации.
+// Разбор акта: PDF / DOCX / старый DOC → текст и позиции дефектации.
 //
-//   node tools/act_parse.js "<акт.pdf>" [--json]
+//   node tools/act_parse.js "<акт.pdf|акт.docx|акт.doc>" [--json]
 //
-// В рабочем контуре PDF уходит на разбор на ASUS (через anycast): OCR, текст,
+// В рабочем контуре акт уходит на разбор на ASUS (через anycast): OCR, текст,
 // позиции. Здесь тот же контракт проверяется локально: если есть python и
 // PyMuPDF — PDF читается по-настоящему; если их нет (например, в CI) — честно
 // говорим, что разбор недоступен, и не выдумываем позиции.
+//
+// Старый бинарный .doc конвертируется в .docx через LibreOffice (soffice),
+// затем разбирается тем же docx_act.py. Если конвертера нет — честный отказ.
 //
 // Выход: JSON { ok, text, positions: [{ no, name, unit, qty }], source }
 const fs = require('fs');
@@ -42,6 +45,59 @@ function readDocx(docxFile) {
   const { spawnSync } = require('child_process');
   const r = spawnSync(py, [path.join(__dirname, 'docx_act.py'), docxFile], { encoding: 'utf8', timeout: 120000 });
   try { return JSON.parse(String(r.stdout || '').trim().split('\n').pop()); } catch (e) { return null; }
+}
+
+function sofficeCandidates() {
+  const list = [];
+  if (process.env.SOFFICE) list.push(process.env.SOFFICE);
+  if (process.platform === 'win32') {
+    list.push('C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+      'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+      'soffice.exe', 'soffice');
+  } else {
+    list.push('libreoffice', 'soffice');
+  }
+  return list;
+}
+
+// Старый .doc (OLE) → .docx через LibreOffice → тот же docx_act.py.
+// Если файл на самом деле docx с расширением .doc (PK-zip) — читаем сразу.
+function readOldDoc(docFile) {
+  let head = Buffer.alloc(0);
+  try {
+    const fd = fs.openSync(docFile, 'r');
+    try {
+      const b = Buffer.alloc(4);
+      fs.readSync(fd, b, 0, 4, 0);
+      head = b;
+    } finally { fs.closeSync(fd); }
+  } catch (e) {}
+  if (head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b) {
+    return { data: readDocx(docFile), source: 'docx' };
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actdoc-'));
+  try {
+    const outFile = path.join(dir, path.basename(docFile).replace(/\.[^.]+$/, '') + '.docx');
+    const { spawnSync } = require('child_process');
+    let lastErr = '';
+    for (const bin of sofficeCandidates()) {
+      try {
+        const r = spawnSync(bin, ['--headless', '--convert-to', 'docx', '--outdir', dir, docFile], { encoding: 'utf8', timeout: 120000 });
+        if (r.error) { lastErr = r.error.message; continue; }
+        if (fs.existsSync(outFile) && fs.statSync(outFile).size > 0) {
+          const data = readDocx(outFile);
+          if (!data) return { error: 'doc конвертирован в docx, но python-docx его не разобрал' };
+          return { data, source: 'doc' };
+        }
+        lastErr = String(r.stderr || r.stdout || '').trim().slice(0, 120);
+      } catch (e) {
+        lastErr = String(e.message || e).slice(0, 120);
+      }
+    }
+    return { error: 'старый .doc не разобрался: нужен LibreOffice (soffice) для конвертации в docx' + (lastErr ? ' — ' + lastErr : '') };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
 }
 
 // склейка: позиции из таблицы + то, что требуется по выводам, без двойников
@@ -103,7 +159,7 @@ function parsePositions(text) {
   return { text: clean.trim(), positions: out };
 }
 
-if (!file) { console.log('нужно: act_parse.js "<акт.pdf|акт.docx>"'); process.exit(2); }
+if (!file) { console.log('нужно: act_parse.js "<акт.pdf|акт.docx|акт.doc>"'); process.exit(2); }
 if (!fs.existsSync(file)) { console.log('нет файла: ' + file); process.exit(2); }
 
 let text = '';
@@ -118,6 +174,18 @@ if (/\.docx$/i.test(file)) {
   }
   const positions = mergeDocx(data);
   result = { ok: positions.length > 0, text: data.text || '', positions, notes: data.notes || [], source: 'docx' };
+} else if (/\.doc$/i.test(file)) {
+  const old = readOldDoc(file);
+  if (old.error) {
+    console.log(JSON.stringify({ ok: false, why: old.error, source: 'none' }));
+    process.exit(3);
+  }
+  if (!old.data) {
+    console.log(JSON.stringify({ ok: false, why: 'doc не разобрался', source: 'none' }));
+    process.exit(3);
+  }
+  const positions = mergeDocx(old.data);
+  result = { ok: positions.length > 0, text: old.data.text || '', positions, notes: old.data.notes || [], source: old.source || 'doc' };
 } else {
   try {
     text = readPdfText(file);
