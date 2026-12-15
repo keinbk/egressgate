@@ -29,7 +29,7 @@ const MED = /execSync|execFileSync|child_process/;
 // Разрешённые ИМЕННО вызовы технического удаления — по регулярному шаблону строки.
 // Всё, что не совпало (новый вызов в том же файле), снова считается непроверенным.
 const SAFE_PATTERNS = new Map([
-  ['tools/act_parse.js', { reason: 'временный файл разбора PDF/DOCX', patterns: [/fs\.unlinkSync\(out\)/] }],
+  ['tools/act_parse.js', { reason: 'временный файл разбора PDF/DOCX и каталог конвертации .doc', patterns: [/fs\.unlinkSync\(out\)/, /fs\.rmSync\(dir,/] }],
   ['tools/anycast.js', { reason: 'очередь, dead-letter и собственный замок', patterns: [
     /fs\.rmSync\(path\.join\(DEAD, id \+ '\.json'\)/,
     /fs\.rmSync\(tomb/,
