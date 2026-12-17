@@ -65,7 +65,10 @@ function take(box) {
   return { id: j.id, path: p, name: j.name || path.basename(p) };
 }function reply(taken, to, resultFile, name) {
   const args = ['done', taken.id, '--to', to, '--result', resultFile];
-  if (name) args.push('--name', name);
+  // В ящике получателя имя должно быть уникальным: иначе при пакетном
+  // запуске два ответа с общим work_order.json/estimate_order.json
+  // затирают друг друга. Результат уже несёт request_id в имени.
+  args.push('--name', path.basename(resultFile));
   return must('share.js', args);
 }
 function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
