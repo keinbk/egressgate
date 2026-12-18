@@ -645,7 +645,8 @@ the DSH working directory, or the home directory; certificates and data are writ
 EgressGate keeps them.
 
 ```bash
-dsh plugin --profile web add <path>/egressgate/plugins/dsh-egressgate
+dsh plugin --profile web add @keinbk/dsh-egressgate                     # from npm
+dsh plugin --profile web add <path>/egressgate/plugins/dsh-egressgate   # from a checkout
 ```
 
 ## Walkthrough: one document, end to end
