@@ -5,12 +5,12 @@ routes work between them, connects and coordinates them, and an intelligent cont
 who gets what, and on which rights. A person is not an operator of the system but a participant:
 they work with a companion, and together they build, use and maintain the network.
 
-Inside are the two jobs you can see in the code and the tests. Addressable routing: every task
-finds its skill, rules, knowledge and model through addresses (a DHCP-like address server for
-memory), raw/mangle pre-processing, context snapshots — so a paid agent reads a topic, not the
-whole memory. And a release gate: nothing leaves without a certificate saying what it is, who
-checked it and until when. No certificate — code 4; an estimate also needs the estimator's
-signature — code 10.
+Inside are the two jobs you can see in the code and the tests. First, **memory routing**: every
+task finds its skill, rules, knowledge and model through addresses (a DHCP-like address server
+for memory); raw/mangle pre-processing and context snapshots mean a paid agent reads a topic,
+not the whole memory. Second, the **release gate**: nothing leaves without a certificate saying
+what it is, who checked it and until when. No certificate — code 4; an estimate also needs the
+estimator's signature — code 10. Memory routing comes first; the gate comes after it.
 
 Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.md](docs/CONCEPT.md).
 Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
@@ -19,7 +19,208 @@ Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## What this is, in plain words
+## Memory routing: first understand the task
+
+EgressGate does not start with a ban. It starts with the question: what is this task, what
+does it need, and what is already in memory? Memory — rules, skills, knowledge, documents —
+grows faster than it is read. A paid agent should not reread the whole registry to understand
+what is being asked: the whole registry of 218 rules is about 16 000 tokens, the topic
+"network" is about 500, and "meters" about 700.
+
+Addressable routing solves this the way a network does: a memory object has an address, a
+task has a route, and a rule has a lease term. Input goes through `raw → labels → route →
+port` in cheap scripts, and only then is a model called. The model gets a topic and a
+snapshot of what the answer was prepared on, not the whole memory. The second part of this
+document is the release gate: it answers a different question — what may leave at all, and
+with which evidence.
+
+Details, commands and formats: [docs/MEMORY-ROUTING.md](docs/MEMORY-ROUTING.md) and
+[docs/ROUTING.md](docs/ROUTING.md).
+
+### Addresses: DHCP for memory
+
+Rules, skills and documents have an address, like a node in a network. An address is issued
+once and never reused; checks, certificates and reports refer to the address, not to "that
+rule about estimates".
+
+```
+10.1.<group>.<number>/<mask>   rules
+10.2.0.<number>/16             skills
+10.3.0.<number>/8              documents, knowledge bases
+
+the mask is importance, not network size:
+  /32  permanent, never to be violated
+  /24  important, checked often
+  /16  ordinary
+  /8   reference, may go stale
+```
+
+Next to it is the ARP registry: the address answers "where is the object", ARP answers "is
+it the same object and has it changed". MAC `02:01:<type>:<number>` is identity (01 rule,
+02 skill, 03 knowledge, 04 route), the content hash is the fingerprint, and the scope is
+versioned specificity: widening the scope keeps the MAC and records a migration.
+
+```
+node tools/addresses.js assign --group rules --id R-131 --mask 16 --tag estimates
+node tools/addresses.js map          # ADDRESS_MAP.md — a table of contents for memory
+node tools/arp.js sync               # update the registry, issue MACs to new objects
+node tools/arp.js check              # duplicate MACs, drift, missing objects
+```
+
+### Input cheaper than the model: raw → labels → route → port
+
+Input passes four cheap steps. Each sees only what the previous one let through, and none
+calls a model:
+
+```
+raw (prefilter)   pass or drop: extension allowlist, size, mailing signs, hash duplicate —
+                  0 tokens
+labels (mangle)   money, urgent, external, act, meters, network, printing…
+                  a hint for priority, not a permission
+route (router)    pattern → stream TCP/UDP/ICMP, skill, address, required checks
+port (ports)      a channel records the skill expected there; a mismatch is a refusal, code 11
+```
+
+Input is classified by consequences, not by topic:
+
+```
+tcp   important: estimates, money, deletion, configuration. No certificate, no release
+udp   reasoning, drafts. No certificate needed
+icmp  "ok", "got it" — a short reply without checks
+```
+
+If every reply demanded a certificate, the check would turn into a formality and stop being
+noticed. So TCP is only where the consequences are serious.
+
+### A route is a table, not a guess
+
+A route answers "how to run this", not "which model": stream, skill, skill address, required
+checks. Routes are data (`data/routes.json`), edited without touching code. The longest match
+wins: "home router" is more specific than the broad "router"; on a tie the route id decides,
+so the answer does not depend on table order.
+
+```
+node tools/route.js "make an estimate from the act"
+→ stream TCP · skill estimate-flow (10.2.0.1/16) · checks: check-estimate
+→ order: do → certify → send
+
+node tools/router.js explain "check the mail"   # who competed and why this route won
+node tools/router.js check                      # over-broad patterns and route overlaps
+node tools/route_gaps.js report --days 7        # open gaps older than a week — red
+```
+
+A broad pattern like `.*` matches everything, swallows the message and beats exact routes;
+`check` rejects such a route instead of leaving it to be discovered by consequences. If no
+pattern fits, that is a **gap**: a topic without a skill and required checks. The code that
+looked for the route writes it down, not a person from memory; it lands in
+`data/route_gaps.jsonl`. After a week an open gap is a red test: close it with a route or say
+plainly that the topic is out of scope. **A wrong route is a defect:** fix the table, do not
+work around the rule.
+
+### Context: a snapshot, not the whole memory
+
+```
+node tools/context.js assemble "make an estimate from the act"
+```
+
+What goes into the context:
+
+```
+1. route: stream, skill, address, checks
+2. rules on the topic — cancelled and expired leases are dropped
+3. knowledge: trust=verified only, not expired, source file hash matched
+4. conflicts by importance: /32 beats /24, /16, /8; the loser goes to audit
+5. an immutable snapshot: what went in and with which hashes; signed and journaled
+```
+
+Doubtful material does not reach the model. A rule without a lease is quarantined. Knowledge
+without `trust=verified`, a source hash or with a changed file does not enter the context.
+Generated documents (`generated: true`) are not hash-checked — a tool builds them. A human
+updates a hash, not a script: until then the knowledge is not used.
+
+The snapshot is linked to a certificate (`firewall.js certify --context <id>`): you can see on
+which rules and document versions the work was prepared. `exact: true` means the snapshot was
+chosen by a flag; `exact: false` means the latest one was taken, and that is shown, not hidden.
+
+### Expiry and leases: memory does not rot
+
+Every rule has a lifetime. Renewal is a check, not a click:
+
+```
+/32                                permanent — never expires
+P1 / P2 / P3                       720 / 336 / 168 hours (urgent, money, ordinary)
+idle 1000+ hours                   72 hours and a line in the review list
+```
+
+The lease follows **importance, not popularity**. A rule that nobody used for a while is not
+less important: an urgent rule may sit unused for months and still be the one that matters.
+So silence never kills a rule — it gets a short lease and a line, "is this rule needed at
+all?", and the human answers. **Expiry deletes nothing.**
+
+A rule counts as used when it enters a context snapshot (`context.js` updates `last_used`),
+so "idle" means "nobody asked for it", not "nobody renewed it by hand". Renewal verifies the
+rule text is not empty and the files it references exist; otherwise the rule goes to a report
+instead of being renewed silently.
+
+A separate process on the owner's machine watches the clocks. Not a brain, a registry desk:
+
+```
+GET  /api/health    alive, how many participants
+GET  /api/nonce     a string to sign (2 minutes)
+POST /api/lease     a 72 h lease by signature, rights from the role
+GET  /api/rules     a signed rule bundle with an expiry
+POST /api/presence  work time marks (start/stop, signed request)
+POST /api/relay     a message to the owner (signed request)
+```
+
+```
+signature, not password   the worker signs a nonce with their own key
+rights from the role      the role changed — rights change on renewal
+everything expires        lease, rules and bundle all carry a deadline
+revocation wins           a revoked identity cannot renew or rotate
+no service — local only   keep working on your files, release nothing (code 9)
+```
+
+That is the "DHCP": address (id) → role (rights) → key (signature) → lease (term) → check
+(renewal) → revocation.
+
+### Model by complexity and one analysis for many
+
+A paid agent pays for context, so model choice is routing too. Anycast
+(`tools/anycast.js`) sends a simple task to a small model and a complex one to a large model,
+and looks at hardware state: hot — pause, warm — smaller. The bus (`tools/bus.js`) delivers
+one analysis to several consumers at once — registry, estimate, control — without repeated
+model calls. Multicast is deduplicated, a personal message goes to one recipient, and a
+broadcast does not leave without approval.
+
+### Notes from the agent who uses it
+
+These are the notes of an agent that works with such memory every day. They do not replace
+the specification; they are about how memory routing feels in practice.
+
+- I start a task with `route_hint`: one line gives the stream, skill, address, required checks
+  and model. That is cheaper than rereading memory and more honest than guessing a skill by
+  its name.
+- A route is not a permission. It can be wrong, so a dangerous action still goes through
+  `policy.js`, and release goes through the gate. **If a skill does not fit the task, I say so
+  plainly instead of bending the task to the skill.**
+- I do not hide gaps: a topic without a route lands in the journal. Once a week I check
+  coverage and either close the gap with a route or say plainly that the topic is out of
+  scope. That is not a report, it is a decision.
+- Before an important task I collect a context snapshot and see which rules, knowledge
+  versions and hashes the answer was prepared on. The snapshot is tied to the certificate; if
+  a source file changed, the knowledge did not enter the context — better to learn that
+  before sending, not after.
+- A rule without a lease does not live in the context, but expiry deletes nothing: the rule
+  goes to a human report. That is deliberate — silence must not kill an important rule.
+- Routing narrows the space; it does not decide for me. I decide with checks, and the gate
+  verifies that the result really passed what it refers to.
+- Saving on the whole registry is not the goal. The goal is for the model to see the rules of
+  its topic and be able to check in the snapshot where they came from.
+
+## Release gate: nothing leaves without a pass
+
+### In plain words
 
 Think of a factory gate. To take a box out of the warehouse you need a **pass for that exact
 box**: what it is, who checked it, and until when the pass is valid. The guard does not trust
@@ -34,36 +235,7 @@ a normal agent        "I was careful, I think I checked"   → sends
 an agent behind the gate  "here is a pass for a file with this hash" → and only then sends
 ```
 
-## Two jobs inside: routing and release
-
-```
-routing   address server for rules, skills and knowledge (10.1 / 10.2 / 10.3, mask = importance)
-          raw (prefilter) → mangle (labels) → route → port check → context snapshot
-          ARP registry: MAC identity, content hash, scope migration history
-          model choice by complexity (anycast): small task — small model
-release   certificate-bound artefacts: hash, checks, signature, expiry, audit log
-```
-
-Routing happens in plain scripts, before any model is called. That is the point: the expensive
-model gets a topic-sized context, not the whole registry. Details:
-[docs/MEMORY-ROUTING.md](docs/MEMORY-ROUTING.md).
-
-## Why it saves tokens
-
-Numbers from a real deployment running this gate (218 rules; the repository ships no private
-data — reproduce with `node tools/token_report.js "<task>"`):
-
-```
-whole rules registry   218 rules · 64 KB ≈ 16 000 tokens
-one topic              network: 7 rules ≈ 500 tokens · meters: 9 ≈ 700 · estimates: 62 ≈ 4 800
-triage                 prefilter + labels + route run as scripts — zero model tokens
-model choice           simple task goes to an 8B model, complex to 30B
-multicast              one analysis is delivered to several consumers by the bus
-```
-
-The context snapshot always records what was actually sent, so the saving is checkable.
-
-## The problem it solves
+### The problem it solves
 
 An agent looks careful, but its mistakes are in details, not in reasoning:
 
@@ -76,7 +248,7 @@ no evidence           "I checked it" — prove it
 
 All four are about **egress**, not about the model. That is why the tool is about egress.
 
-## What it looks like in practice
+### What it looks like in practice
 
 ```
 1. the agent produced an estimate   the file exists, nothing has left yet
@@ -98,85 +270,7 @@ code 10  an estimate without the estimator's signature
 code 11  the port and the route disagree — the wrong message in the wrong folder
 ```
 
-## Principles
-
-Five rules everything else rests on.
-
-### 1. Routing: decide what the task is before doing it
-
-Input is classified by consequences, not by topic:
-
-```
-tcp   important: estimates, money, deletion, configuration. No certificate, no release
-udp   reasoning, drafts. No certificate needed
-icmp  "ok", "got it" — a short reply without checks
-```
-
-A route answers "how to run this", not "which model": stream, skill, skill address, required
-checks. Routes are data (`data/routes.json`), edited without touching code.
-
-```
-node tools/route.js "make an estimate from the act"
-→ stream TCP · skill estimate-flow (10.2.0.1/16) · checks: check-estimate
-→ order: do → certify → send
-
-node tools/route.js check                       # over-broad patterns and route overlaps
-node tools/route.js explain "check the mail"    # who competed and why this route won
-```
-
-A wrong route is a defect: fix the table, do not work around the rule. Specificity is the
-length of the matched text, so a pattern like `.*` swallows every message and beats the exact
-ones — `check` refuses such routes instead of letting them be discovered by consequences.
-
-### 2. Rule validity: an expiry instead of "we remember"
-
-Every rule has a lifetime. Renewal is a check, not a click:
-
-```
-/32                    permanent — never expires
-P1 / P2 / P3           720 / 336 / 168 hours (urgent, money, ordinary)
-idle 1000+ hours       72 hours and a line in the review list
-```
-
-The lease follows **importance, not popularity**. A rule that nobody used for a while is not
-less important: an urgent rule may sit unused for months and still be the one that matters.
-So silence never kills a rule — it gets a short lease and a review line, "is this rule needed
-at all?", and the human answers. **Expiry deletes nothing.**
-
-A rule counts as used when it enters a context snapshot (`context.js` updates `last_used`),
-so "idle" means "nobody asked for it", not "nobody renewed it by hand".
-
-Renewal verifies the rule text is not empty and the files it references exist. It does not
-pass — the rule goes to a report instead of being renewed silently.
-
-**Expiry deletes nothing.** A human decides.
-
-### 3. Lease service: who watches the clocks
-
-A separate process on the owner's machine. Not a brain, a registry desk:
-
-```
-GET  /api/health    alive, how many participants
-GET  /api/nonce     a string to sign (2 minutes)
-POST /api/lease     a 72 h lease by signature, rights from the role
-GET  /api/rules     a signed rule bundle with an expiry
-POST /api/presence  work time marks (start/stop, signed request)
-POST /api/relay     a message to the owner (signed request)
-```
-
-How it works:
-
-```
-signature, not password   the worker signs a nonce with their own key
-rights from the role      the role changed — rights change on renewal
-everything expires        lease, rules and bundle all carry a deadline
-revocation wins           a revoked identity cannot renew or rotate
-no service — local only   keep working on your files, release nothing (code 9)
-```
-
-That is the "DHCP": id → role → key → lease → check → revocation.
-
-### 4. Release: a certificate or a refusal
+### Release: a certificate or a refusal
 
 ```
 certify   hash, checks, signature, 24 h TTL
@@ -188,7 +282,7 @@ mismatch · 7 approval required · 9 local-only mode · 10 estimate without the 
 
 Approvals for dangerous actions are **exact** and **single-use**.
 
-### 5. Evidence, not trust
+### Evidence, not trust
 
 ```
 certificate   signed by the system key, bound to the file hash
@@ -449,7 +543,7 @@ visible immediately — the anchor no longer matches.
 | `tools/keys.js` | system key: create, show fingerprint |
 | `tools/labels.js` | labels: money, urgent, external, act, meters… |
 | `tools/leak_check.js` | check that no internal data leaked into the project |
-| `tools/mcp.js` | MCP server: certify, gate, seal, identity for any agent |
+| `tools/mcp.js` | MCP server: certify, gate, sign, seal, identity for any agent |
 | `tools/memory.js` | index over docs and code, word search |
 | `tools/ports.js` | channels: mail, telegram, file, webhook and their handlers |
 | `tools/prefilter.js` | raw input checks: type, size, spam, duplicate hash |
@@ -521,8 +615,8 @@ MIT
 
 ## MCP server: call it from any agent
 
-Instead of wiring the CLI by hand, connect the MCP server and the agent gets four tools:
-`certify`, `gate`, `seal`, `identity`.
+Instead of wiring the CLI by hand, connect the MCP server and the agent gets five tools:
+`certify`, `gate`, `sign`, `seal`, `identity`.
 
 ```json
 {
@@ -536,8 +630,22 @@ Instead of wiring the CLI by hand, connect the MCP server and the agent gets fou
 certify  file, task?      → signed certificate: hash, checks, TTL
 gate     id               → release, or refuse with a reason (no certificate / expired /
                             file changed / signature mismatch)
+sign     file, as         → signature by an identity holding sign:estimates
 seal     file, to, from?  → encrypted envelope only the recipient can open
 identity id               → rights, expiry, revocation state
+```
+
+## DeepSeek Harness plugin
+
+The repository ships a bundle plugin at [`plugins/dsh-egressgate`](plugins/dsh-egressgate/README.md).
+It connects `tools/mcp.js` to DeepSeek Harness over stdio and gives the agent the same five
+tools — `certify`, `gate`, `sign`, `seal`, `identity` (named `mcp__egressgate__*` in MCP). The
+plugin looks for a local EgressGate checkout in `EGRESSGATE_DIR`, an `egressgate` folder of
+the DSH working directory, or the home directory; certificates and data are written where
+EgressGate keeps them.
+
+```bash
+dsh plugin --profile web add <path>/egressgate/plugins/dsh-egressgate
 ```
 
 ## Walkthrough: one document, end to end

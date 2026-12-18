@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Шлюз выпуска EgressGate",
+    "description": "Добавляет агенту инструменты шлюза EgressGate по MCP: certify — сертифицировать файл, gate — выпустить его, sign — подписать смету, seal — запечатать документ под получателя, identity — проверить удостоверение. Нужен локальный клон EgressGate: плагин ищет его в EGRESSGATE_DIR или в папке egressgate рабочего каталога DSH и запускает его tools/mcp.js по stdio. Агенту становятся доступны mcp__egressgate__certify, mcp__egressgate__gate, mcp__egressgate__sign, mcp__egressgate__seal и mcp__egressgate__identity. Каждый вызов запускает локальный CLI EgressGate и пишет сертификаты, подписи и данные в этот клон (EGRESSGATE_DATA и EGRESSGATE_CERTS могут указывать в другое место); наружу не уходит ничего, кроме того, что отправляет сам EgressGate. Схемы инструментов добавляются в запросы к модели; выключение плагина убирает инструменты, а файлы и данные EgressGate остаются на месте.",
+    "detail": "docs/DETAIL.ru.md"
+  }
+}

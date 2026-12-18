@@ -6,7 +6,7 @@
 //
 // Что проверяет:
 //   1. каждый документ из docs/ упомянут в docs/README.md (индекс не отстаёт)
-//   2. у каждого документа есть заголовок «# …»
+//   2. у каждого документа есть заголовок «# …» (пакеты плагинов в plugins/ — своя раскладка)
 //   3. относительные ссылки из README.md и docs/README.md ведут на существующие файлы
 //   4. у каждого инструмента tools/*.js в первых строках «// …» и пример запуска
 //   5. нет файлов-бэкапов (.bak-) в репозитории
@@ -38,7 +38,7 @@ function walk(dir, out) {
     const full = path.join(dir, name);
     const st = fs.statSync(full);
     if (st.isDirectory()) {
-      if (['node_modules', '.git', 'tmp', 'data', 'certs'].includes(name)) continue;
+      if (['node_modules', '.git', 'tmp', 'data', 'certs', 'plugins'].includes(name)) continue;
       walk(full, out);
     } else {
       out.push(full);
