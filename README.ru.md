@@ -374,7 +374,8 @@ identity id               → права, срок, отзыв
 туда же, где их держит EgressGate.
 
 ```bash
-dsh plugin --profile web add <путь>/egressgate/plugins/dsh-egressgate
+dsh plugin --profile web add @keinbk/dsh-egressgate                      # из npm
+dsh plugin --profile web add <путь>/egressgate/plugins/dsh-egressgate    # из клона
 ```
 
 ## Адаптеры к фреймворкам
