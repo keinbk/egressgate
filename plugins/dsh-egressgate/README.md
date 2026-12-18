@@ -1,4 +1,4 @@
-# dsh-egressgate
+# @keinbk/dsh-egressgate
 
 DeepSeek Harness bundle that connects the local [EgressGate](../../README.md) MCP server
 (`tools/mcp.js`) and exposes its release-gate tools to the agent.
@@ -24,7 +24,7 @@ If none contains `tools/mcp.js`, the MCP row fails with a clear error. Start DSH
 From npm (once published):
 
 ```
-dsh plugin --profile web add dsh-egressgate
+dsh plugin --profile web add @keinbk/dsh-egressgate
 ```
 
 From a local checkout of this repository:
