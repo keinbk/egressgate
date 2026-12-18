@@ -9,7 +9,7 @@
 //   4. ИТОГО не меньше договора, расхождение не больше 2 ₽;
 //   5. примечание A19 — фраза по акту, подписи B23/B24;
 //   6. ПНР появляется при K > 3,5 и не появляется при K ≤ 3,5;
-//   7. лишняя строка позиций спрятана, подрядчик «Подрядчик 1» берёт свой шаблон.
+//   7. лишняя строка позиций спрятана, подрядчик 1 берёт свой шаблон.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -119,7 +119,7 @@ const doc1 = readSmeta(file1);
 check('смета собрана и читается как xlsx', Boolean(doc1) && Object.keys(doc1.entries).length > 10, path.basename(file1) + ', частей ' + (doc1 ? Object.keys(doc1.entries).length : 0));
 
 // шапка
-check('шапка: подрядчик Подрядчик 2 с заглушкой ИНН, объект, заказчик, контакт, телефон',
+check('шапка: подрядчик 2 с заглушкой ИНН, объект, заказчик, контакт, телефон',
   looksPlaceholder(str(doc1, 'C1'), 'Подрядчик 2') && str(doc1, 'C6') === BASE.object
     && str(doc1, 'C7') === BASE.customer && str(doc1, 'C8') === BASE.contact && str(doc1, 'C9') === BASE.phone,
   'C7 «' + str(doc1, 'C7') + '», C8 «' + str(doc1, 'C8') + '»');
@@ -211,13 +211,13 @@ check('второй прогон: K по формуле, ИТОГО ≥ дого
   Math.abs(k2 - kFormula2) <= 0.001 && k2 >= kFormula2 && total2 >= contract2 && total2 - contract2 <= 2,
   'K ' + k2 + ', ИТОГО ' + fmt(total2) + ' ₽ против договора ' + fmt(contract2) + ' ₽');
 
-// ── подрядчик «Подрядчик 1» — его шаблон ────────────────────────────────────────
+// ── подрядчик 1 — его шаблон ────────────────────────────────────────────────
 const spec3 = JSON.parse(JSON.stringify(BASE));
 spec3.contractor = 'Подрядчик 1';
 const file3 = path.join(TMP, 'Смета contractor-a.xlsx');
 buildSmeta(spec3, file3);
 const doc3 = readSmeta(file3);
-check('подрядчик «Подрядчик 1» → шаблон подрядчика 1',
+check('подрядчик 1 → шаблон A',
   Boolean(doc3) && looksPlaceholder(str(doc3, 'C1'), 'Подрядчик 1') && !/Подрядчик 2/.test(str(doc3, 'C1') || ''),
   (str(doc3, 'C1') || '').split('\n')[0]);
 
