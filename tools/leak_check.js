@@ -5,10 +5,12 @@
 //   node tools/leak_check.js --staged   проверить только подготовленное к коммиту (хук)
 //
 // Что ищем: адреса домашней сети, пути машины, ФИО, реквизиты, телефоны, ключи и токены.
+// Архивы zip/xlsx/docx читаются как zip: XML внутри проверяется теми же правилами.
 // Проект публичный, поэтому это блокирующая проверка: в CI и в pre-commit (Р-234).
 
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -26,8 +28,8 @@ const FORBIDDEN = [
   { name: 'КПП', re: /КПП[^0-9\n]{0,8}\d{9}/ },
   { name: 'расчётный счёт', re: /р\/с[^0-9\n]{0,8}\d{20}/ },
   // ФИО: «Иванов И.И.», «Иванов И.», «Иванов Иван Иванович»
-  { name: 'ФИО с инициалами', re: /\b[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ]\.\s?[А-ЯЁ]\./ },
-  { name: 'ФИО с одним инициалом', re: /\b[А-ЯЁ][а-яё]{3,}\s+[А-ЯЁ]\.(?!\d)/ },
+  { name: 'ФИО с инициалами', re: /(?<![А-ЯЁа-яё])[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ]\.\s?[А-ЯЁ]\./ },
+  { name: 'ФИО с одним инициалом', re: /(?<![А-ЯЁа-яё])[А-ЯЁ][а-яё]{3,}\s+[А-ЯЁ]\.(?!\d)/ },
   { name: 'телефон', re: /\+7[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/ },
   // рабочая почта: любой адрес, кроме заведомо ненастоящего example.invalid
   { name: 'рабочая почта', re: /[A-Za-z0-9._%+-]+@(?!example\.invalid)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
@@ -44,7 +46,29 @@ for (const p of LOCAL) { try { FORBIDDEN.push({ name: p.name, re: new RegExp(p.r
 
 // что не считаем утечкой: сам чек-лист, его тест и образцы-приманки
 const SKIP = new Set(['tools/leak_check.js', 'tests/privacy.js']);
-const BINARY = /\.(xlsx|png|jpg|jpeg|ico|gif|zip|pdf|docx)$/i;
+const BINARY = /\.(png|jpg|jpeg|ico|gif|pdf)$/i;
+
+// zip/xlsx/docx читаем как архив: текст внутри проверяем теми же правилами,
+// иначе личные данные в шаблонах xlsx проходили мимо блокирующей проверки
+function readZip(buf) {
+  let i = buf.length - 22;
+  while (i >= 0 && buf.readUInt32LE(i) !== 0x06054b50) i--;
+  if (i < 0) throw new Error('не zip');
+  const cdOffset = buf.readUInt32LE(i + 16), cdSize = buf.readUInt32LE(i + 12);
+  const out = []; let p = cdOffset;
+  while (p < cdOffset + cdSize && buf.readUInt32LE(p) === 0x02014b50) {
+    const method = buf.readUInt16LE(p + 10), compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28), extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32);
+    const localOff = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nameLen).toString('utf8');
+    const lNameLen = buf.readUInt16LE(localOff + 26), lExtraLen = buf.readUInt16LE(localOff + 28);
+    const start = localOff + 30 + lNameLen + lExtraLen;
+    const raw = buf.slice(start, start + compSize);
+    out.push({ name, data: method === 0 ? raw : zlib.inflateRawSync(raw) });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
 
 function files(staged) {
   let list = [];
@@ -68,6 +92,25 @@ function files(staged) {
     .filter((f) => !SKIP.has(f) && !BINARY.test(f) && !f.startsWith('data/') && !f.startsWith('certs/'));
 }
 
+function scanText(file, text, hits) {
+  const lines = text.split('\n');
+  for (const rule of FORBIDDEN) {
+    for (let i = 0; i < lines.length; i++) {
+      if (!rule.re.test(lines[i])) continue;
+      // нули ИНН/ОГРН/КПП и телефон +7 (000) ... — обезличенные заглушки
+      if (/^(ИНН|ОГРН|КПП|расчётный счёт)$/.test(rule.name)) {
+        const m = lines[i].match(rule.re);
+        if (m && !/[1-9]/.test(m[0])) continue;
+      }
+      if (rule.name === 'телефон') {
+        const m = lines[i].match(rule.re);
+        if (m && /^70*$/.test(m[0].replace(/\D/g, ''))) continue;
+      }
+      hits.push({ file, line: i + 1, rule: rule.name, text: lines[i].trim().slice(0, 80) });
+    }
+  }
+}
+
 function main() {
   const onlyList = process.argv.includes('--list');
   const staged = process.argv.includes('--staged');
@@ -82,22 +125,25 @@ function main() {
   }
   for (const rel of list) {
     const abs = path.join(ROOT, rel);
-    let text;
+    let buf;
     try {
       const st = fs.statSync(abs);
       if (st.size > 2 * 1024 * 1024) continue;
-      text = fs.readFileSync(abs, 'utf8');
+      buf = fs.readFileSync(abs);
     } catch (e) {
       continue;
     }
-    const lines = text.split('\n');
-    for (const rule of FORBIDDEN) {
-      for (let i = 0; i < lines.length; i++) {
-        if (rule.re.test(lines[i])) {
-          hits.push({ file: rel, line: i + 1, rule: rule.name, text: lines[i].trim().slice(0, 80) });
-        }
+    if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b) {
+      let entries;
+      try { entries = readZip(buf); } catch (e) { continue; }
+      for (const entry of entries) {
+        if (!/\.(xml|rels|txt|json|csv)$/i.test(entry.name)) continue;
+        if (entry.data.includes(0)) continue;
+        scanText(rel + ' → ' + entry.name, entry.data.toString('utf8'), hits);
       }
+      continue;
     }
+    scanText(rel, buf.toString('utf8'), hits);
   }
 
   if (!hits.length) {

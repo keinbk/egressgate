@@ -309,8 +309,11 @@ function noteFor(spec) {
 }
 
 function headerFor(contractor, spec) {
-  const kind = /Подрядчик 1/i.test(String(contractor || '')) ? 'contractor_a' : 'contractor_b';
-  const c = loadCompany()[kind];
+  const companies = loadCompany();
+  const text = String(contractor || '').trim();
+  const kind = text === companies.contractor_a.name || /подрядчик\s*1|contractor[_-]?a/i.test(text)
+    ? 'contractor_a' : 'contractor_b';
+  const c = companies[kind];
   const full = spec.companyFull || (
     (spec.contractor || c.name) +
     ' ИНН: ' + (spec.inn || c.inn) +
@@ -366,7 +369,7 @@ function buildSmeta(spec, outPath) {
   const margin = r2(totals.contract - totals.cost);
   const totalSum = r2(s.matClient + s.works);
 
-  // 3. шаблон: Подрядчик 1 или Подрядчик 2
+  // 3. шаблон: подрядчик 1 или подрядчик 2
   const head = headerFor(spec.contractor, spec);
   let template = head.template;
   if (!fs.existsSync(template)) {
