@@ -8,6 +8,7 @@
 //   GET  /api/rules               подписанный набор правил со сроком
 //   POST /api/presence            {id, event, at, proof} → отметка рабочего времени
 //   POST /api/relay               {id, text, at, proof} → сообщение владельцу
+//   GET  /api/inbox               {id, at, proof} → подписанные сообщения сотруднику
 //
 // Принцип: сотрудник присылает подпись своим ключом, сервер сверяет с публичным ключом
 // из удостоверения. Приватный ключ сотрудника никогда не покидает его машину.
@@ -32,6 +33,7 @@ const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) :
 const DIR = path.join(DATA, 'identities');
 const RULES = path.join(DATA, 'rules.json');
 const RELAY = path.join(DATA, 'relay.jsonl');
+const MESSAGES = path.join(DATA, 'messages.jsonl');
 const LEASES = path.join(DATA, 'leases.jsonl');
 const TLS_KEY = path.join(DATA, 'tls.key');
 const TLS_CRT = path.join(DATA, 'tls.crt');
@@ -405,6 +407,41 @@ async function handler(req, res) {
       }
       append(RELAY, { at: new Date().toISOString(), id: rec.id, name: rec.name, text });
       return json(res, 200, { ok: true });
+    }
+
+    // Сообщения от владельца/центральному сотруднику: клиент подписывает запрос,
+    // сервер сверяет ключ удостоверения и отдаёт подписанный пакет. Сообщения
+    // хранятся на центральном сервере; сотрудник проверяет подпись системы.
+    if (p === '/api/inbox' && req.method === 'GET') {
+      const q = url.parse(req.url, true).query || {};
+      const rec = loadIdentity(String(q.id || ''));
+      const v = validIdentity(rec);
+      if (!v.ok) return json(res, 403, { ok: false, why: v.why });
+      const rights = roles.rightsOf(rec.role) || rec.rights || [];
+      if (!rights.includes('message')) return json(res, 403, { ok: false, why: 'нет права message' });
+      const at = String(q.at || '');
+      const proof = String(q.proof || '');
+      const sig = signedRequest(rec, at, proof,
+        'inbox:' + rec.id + ':' + at,
+        'inbox:' + rec.id + ':' + at + ':' + crypto.createHash('sha256').update(proof).digest('hex').slice(0, 16));
+      if (!sig.ok) return json(res, sig.code, { ok: false, why: sig.why });
+      let all = [];
+      try {
+        all = fs.readFileSync(MESSAGES, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => {
+          try { return JSON.parse(l); } catch (e) { return null; }
+        }).filter(Boolean);
+      } catch (e) { all = []; }
+      const list = all.filter((m) => m && (m.to === rec.id || m.to === '*')).slice(-200)
+        .map((m) => ({ at: m.at, text: m.text }));
+      const bundle = {
+        version: 1,
+        for: rec.id,
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + 5 * 60000).toISOString(),
+        messages: list,
+      };
+      bundle.signature = signing.sign(bundle);
+      return json(res, 200, { ok: true, bundle });
     }
 
   return json(res, 404, { ok: false, error: 'нет такого адреса' });
