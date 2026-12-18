@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "EgressGate release gate",
+    "description": "Gives the agent EgressGate's release-gate tools over MCP: certify a file, gate its release, sign a client estimate, seal a document for a recipient, and check an identity. Requires a local EgressGate checkout. The plugin finds it through EGRESSGATE_DIR or an egressgate folder in the DSH working directory and starts its tools/mcp.js over stdio. The agent gets mcp__egressgate__certify, mcp__egressgate__gate, mcp__egressgate__sign, mcp__egressgate__seal and mcp__egressgate__identity. Every call runs the local EgressGate CLI and writes certificates, signatures and data into that checkout (EGRESSGATE_DATA and EGRESSGATE_CERTS may point elsewhere); nothing leaves the machine except what EgressGate itself submits. The tool schemas are added to model requests; turning the plugin off removes the tools and leaves EgressGate files and data untouched.",
+    "detail": "docs/DETAIL.md"
+  }
+}

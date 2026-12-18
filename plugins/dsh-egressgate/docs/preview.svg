@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="A document passes through an EgressGate barrier and receives a verified certificate">
+  <rect width="640" height="300" rx="20" fill="#f3f5f9"/>
+  <rect x="52" y="62" width="150" height="176" rx="16" fill="#ffffff" stroke="#b7c3d2" stroke-width="2"/>
+  <rect x="74" y="92" width="106" height="14" rx="7" fill="#e4edf8"/>
+  <rect x="74" y="122" width="106" height="14" rx="7" fill="#e4edf8"/>
+  <rect x="74" y="152" width="72" height="14" rx="7" fill="#e4edf8"/>
+  <rect x="74" y="190" width="86" height="14" rx="7" fill="#e4edf8"/>
+  <path d="M214 150h58m-12-10 12 10-12 10" fill="none" stroke="#7b8b9f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="282" y="70" width="18" height="170" rx="6" fill="#3F77D8"/>
+  <rect x="360" y="70" width="18" height="170" rx="6" fill="#3F77D8"/>
+  <rect x="282" y="116" width="114" height="18" rx="9" fill="#67C7FE"/>
+  <path d="M304 188l14 14 28-32" fill="none" stroke="#2E9E6B" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M420 150h56m-12-10 12 10-12 10" fill="none" stroke="#7b8b9f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M536 92l50 17v39c0 35-26 57-50 72-24-15-50-37-50-72v-39z" fill="#e8f3ec" stroke="#2E9E6B" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M516 155l14 14 26-31" fill="none" stroke="#2E9E6B" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

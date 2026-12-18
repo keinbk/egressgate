@@ -3,9 +3,10 @@
 //   node tools/mcp.js          запускается клиентом (Claude Desktop, Cursor, свой агент)
 //
 // Протокол: JSON-RPC 2.0 по stdio, сообщения через перевод строки (MCP 2025-06-18).
-// Наружу отдаём четыре инструмента:
+// Наружу отдаём пять инструментов:
 //   certify   проверить файл и получить подписанный сертификат
 //   gate      попробовать выпустить артефакт: отказ с причиной, а не тихий дроп
+//   sign      подписать файл удостоверением с правом sign:estimates
 //   seal      запечатать файл под получателя (шифрование + подпись)
 //   identity  состояние удостоверения: права, срок, отзыв
 //
@@ -95,6 +96,16 @@ function toolGate(args) {
   return { ok: allowed, allowed, id, code, reason: allowed ? 'выпущено' : (reasons[code] || r.out.split('\n')[0]) };
 }
 
+function toolSign(args) {
+  const file = String(args.file || '');
+  const as = String(args.as || '');
+  if (!file || !as) return { ok: false, error: 'нужны file и as (id с правом sign:estimates)' };
+  const abs = path.isAbsolute(file) ? file : path.join(ROOT, file);
+  if (!fs.existsSync(abs)) return { ok: false, error: 'файла нет: ' + file };
+  const r = run([path.join('tools', 'sign.js'), 'sign', abs, '--as', as]);
+  return { ok: r.code === 0, as, file: path.basename(abs), reason: r.out.split('\n')[0] };
+}
+
 function toolSeal(args) {
   const file = String(args.file || '');
   const to = String(args.to || '');
@@ -138,6 +149,19 @@ const TOOLS = [
     },
   },
   {
+    name: 'sign',
+    title: 'Подписать файл',
+    description: 'Подписывает файл удостоверением с правом sign:estimates. Смета без такой подписи не выпускается (код 10).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'путь к файлу' },
+        as: { type: 'string', description: 'id сотрудника с правом sign:estimates' },
+      },
+      required: ['file', 'as'],
+    },
+  },
+  {
     name: 'seal',
     title: 'Запечатать файл',
     description: 'Шифрует файл под получателя и подписывает отправителем. Конверт можно отправить любым каналом — прочитает только получатель.',
@@ -163,7 +187,7 @@ const TOOLS = [
   },
 ];
 
-const HANDLERS = { certify: toolCertify, gate: toolGate, seal: toolSeal, identity: toolIdentity };
+const HANDLERS = { certify: toolCertify, gate: toolGate, sign: toolSign, seal: toolSeal, identity: toolIdentity };
 
 // ---- протокол ----
 
@@ -193,6 +217,7 @@ function handle(msg) {
       serverInfo: SERVER_INFO,
       instructions:
         'Перед выпуском любого артефакта вызови certify, затем gate. ' +
+        'Если gate вернул код 10, подпиши файл через sign (удостоверение с правом sign:estimates) и повтори gate. ' +
         'gate может отказать: это нормальный результат, передай причину человеку. ' +
         'Для передачи документа конкретному человеку используй seal.',
     });

@@ -87,7 +87,7 @@ function callTool(name, args) {
 
     const list = await rpc('tools/list', {});
     const names = (list.result ? list.result.tools : []).map((t) => t.name).sort();
-    check('список инструментов', names.join(',') === 'certify,gate,identity,seal', names.join(', '));
+    check('список инструментов', names.join(',') === 'certify,gate,identity,seal,sign', names.join(', '));
 
     const doc = path.join(DATA, 'mcp_doc.txt');
     fs.writeFileSync(doc, 'Смета для клиента, итого 25 309,20', 'utf8');
@@ -104,6 +104,20 @@ function callTool(name, args) {
     const estCert = await callTool('certify', { file: estDoc, task: 'смета для клиента' });
     const estGate = await callTool('gate', { id: estCert.id });
     check('gate не выпускает смету без подписи (код 10)', estGate.ok === false && estGate.code === 10, 'код ' + estGate.code);
+
+    // подпись сметчика: право sign:estimates проверяется удостоверением
+    const issue = (name, rights) => {
+      const out = require('child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'identity.js'), 'issue', name, '--rights', rights, '--days', '1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS } });
+      return (out.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+    };
+    const nosign = issue('Тест Без Права', 'files');
+    const sid = issue('Тест Сметчик', 'sign:estimates');
+    const signBad = await callTool('sign', { file: estDoc, as: nosign });
+    check('sign отказывает без права sign:estimates', signBad.ok === false, String(signBad.reason || '').slice(0, 60));
+    const signed = await callTool('sign', { file: estDoc, as: sid });
+    check('sign подписывает файл сметчика', signed.ok === true, signed.reason);
+    const estGate2 = await callTool('gate', { id: estCert.id });
+    check('gate выпускает смету после подписи', estGate2.ok && estGate2.allowed, estGate2.reason);
     try { fs.unlinkSync(estDoc); } catch (e) {}
 
     const gateBad = await callTool('gate', { id: 'f999' });
@@ -131,7 +145,7 @@ function callTool(name, args) {
     try {
       const dir = path.join(DATA, 'identities');
       for (const f of fs.readdirSync(dir)) {
-        if (f.startsWith(pid)) fs.unlinkSync(path.join(dir, f));
+        if ([pid, sid, nosign].some((id) => id && f.startsWith(id))) fs.unlinkSync(path.join(dir, f));
       }
     } catch (e) {}
     try { fs.unlinkSync(doc); } catch (e) {}

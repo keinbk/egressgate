@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="EgressGate release gate">
+  <rect x="7" y="8" width="4.5" height="20" rx="2" fill="#3F77D8"/>
+  <rect x="24.5" y="8" width="4.5" height="20" rx="2" fill="#3F77D8"/>
+  <path d="M11.5 12h13" stroke="#67C7FE" stroke-width="4" stroke-linecap="round"/>
+  <path d="M12.8 20.6l3.4 3.4 6.8-7.6" fill="none" stroke="#2E9E6B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,26 @@
+- insert:
+    - id: egressgate-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: egressgate
+        transport: stdio
+        command: !!js "process.env.DSH_NODE_EXECUTABLE || 'node'"
+        args:
+          - !!js |
+              (() => {
+                const path = process.getBuiltinModule('node:path');
+                const fs = process.getBuiltinModule('node:fs');
+                const os = process.getBuiltinModule('node:os');
+                const candidates = [
+                  process.env.EGRESSGATE_DIR,
+                  path.join(process.cwd(), 'egressgate'),
+                  process.cwd(),
+                  path.join(os.homedir(), 'egressgate'),
+                ].filter(Boolean);
+                const root = candidates.find((dir) => fs.existsSync(path.join(dir, 'tools', 'mcp.js')));
+                if (!root) {
+                  throw new Error('EgressGate checkout not found. Set EGRESSGATE_DIR to the folder that contains tools/mcp.js.');
+                }
+                return path.join(root, 'tools', 'mcp.js');
+              })()
+        failOnStartupError: true
