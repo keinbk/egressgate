@@ -1,6 +1,6 @@
 {
   "name": "egressgate",
-  "version": "0.81.0",
+  "version": "0.82.0",
   "description": "EgressGate — infrastructure for a network of executors (people, agents, services): addressable routing, node coordination and a release gate; nothing leaves without a certificate. Инфраструктура сети исполнителей.",
   "license": "MIT",
   "private": false,
