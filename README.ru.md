@@ -35,6 +35,8 @@ EgressGate начинается не с запрета, а с вопроса: ч
 Подробно, с командами и форматами: [docs/MEMORY-ROUTING.md](docs/MEMORY-ROUTING.md) и
 [docs/ROUTING.md](docs/ROUTING.md).
 
+![Память как маршрут](docs/assets/memory-routing.svg)
+
 ### Адреса: DHCP для памяти
 
 У правил, навыков и документов есть адрес — как у узла в сети. Адрес выдаётся один раз и

@@ -1,0 +1,212 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc">
+  <title id="title">Память как маршрут — EgressGate</title>
+  <desc id="desc">Схема: задача проходит raw, mangle и маршрут; маршрутизатор памяти выбирает разрешённые правила, знания, навыки и права; агент получает снимок контекста с хешами; выпуск проходит через EgressGate с сертификатом.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06110d"/>
+      <stop offset="0.55" stop-color="#0a1d17"/>
+      <stop offset="1" stop-color="#040908"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#5ae2a5" stop-opacity=".16"/>
+      <stop offset="0.55" stop-color="#1a5f47" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#102a22"/>
+      <stop offset="1" stop-color="#091812"/>
+    </linearGradient>
+    <linearGradient id="route" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#123d2e"/>
+      <stop offset="1" stop-color="#0b2a21"/>
+    </linearGradient>
+    <linearGradient id="gate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3c3020"/>
+      <stop offset="1" stop-color="#1b1a13"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0 0 10 5 0 10z" fill="#82f2b8"/>
+    </marker>
+    <marker id="arrowSoft" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0 0 10 5 0 10z" fill="#577f70"/>
+    </marker>
+    <marker id="arrowGold" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0 0 10 5 0 10z" fill="#e6c584"/>
+    </marker>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <pattern id="dots" width="34" height="34" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#b9ffdb" opacity=".08"/>
+    </pattern>
+    <style>
+      .title { font-family: Georgia, 'Times New Roman', serif; font-size: 48px; fill: #e7f5ea; letter-spacing: .4px; }
+      .subtitle { font-family: 'Segoe UI', Arial, sans-serif; font-size: 18px; fill: #9bb7a7; letter-spacing: .3px; }
+      .caps { font-family: 'Courier New', Consolas, monospace; font-size: 13px; fill: #82f2b8; letter-spacing: 2.2px; }
+      .capsDim { font-family: 'Courier New', Consolas, monospace; font-size: 13px; fill: #6d8d7d; letter-spacing: 1.8px; }
+      .cardTitle { font-family: Georgia, 'Times New Roman', serif; font-size: 25px; fill: #e8f7ec; }
+      .cardText { font-family: 'Segoe UI', Arial, sans-serif; font-size: 16px; fill: #b5cabe; }
+      .cardMono { font-family: 'Courier New', Consolas, monospace; font-size: 15px; fill: #82f2b8; letter-spacing: .5px; }
+      .boxTitle { font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #eaf8ee; letter-spacing: 1.2px; }
+      .boxText { font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; fill: #b8cbbf; }
+      .boxMono { font-family: 'Courier New', Consolas, monospace; font-size: 13px; fill: #9be9c0; }
+      .flowLabel { font-family: 'Courier New', Consolas, monospace; font-size: 12px; fill: #6e9282; letter-spacing: 1px; }
+      .note { font-family: 'Segoe UI', Arial, sans-serif; font-size: 15px; fill: #9eb4a7; }
+      .quote { font-family: Georgia, 'Times New Roman', serif; font-size: 27px; fill: #dff3e5; font-style: italic; }
+      .footer { font-family: 'Courier New', Consolas, monospace; font-size: 13px; fill: #638173; letter-spacing: 1.4px; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect width="1600" height="900" fill="url(#dots)"/>
+
+  <g opacity=".72">
+    <circle cx="1230" cy="380" r="430" fill="url(#aura)"/>
+    <circle cx="300" cy="640" r="320" fill="url(#aura)" opacity=".55"/>
+  </g>
+
+  <!-- Header -->
+  <text x="80" y="78" class="title">Память как маршрут</text>
+  <text x="82" y="114" class="subtitle">EgressGate · агент получает не всю память, а то, что ему можно знать для задачи</text>
+  <text x="1520" y="78" text-anchor="end" class="caps">MEMORY / ROUTING</text>
+  <line x1="80" y1="140" x2="1520" y2="140" stroke="#315447" stroke-width="1"/>
+  <circle cx="80" cy="140" r="4" fill="#82f2b8"/>
+  <circle cx="1520" cy="140" r="4" fill="#82f2b8"/>
+
+  <!-- Memory sources -->
+  <text x="80" y="177" class="caps">ПАМЯТЬ · АДРЕСУЕМЫЕ ОБЪЕКТЫ</text>
+  <text x="1520" y="177" text-anchor="end" class="capsDim">не склад, а маршрут</text>
+
+  <!-- Card 1: rules -->
+  <g>
+    <rect x="80" y="198" width="330" height="132" rx="16" fill="url(#card)" stroke="#3e7a63" stroke-width="1.2"/>
+    <rect x="80" y="198" width="5" height="132" rx="2.5" fill="#82f2b8"/>
+    <text x="106" y="228" class="caps">ПРАВИЛА</text>
+    <text x="106" y="263" class="cardTitle">Норма</text>
+    <text x="106" y="290" class="cardMono">10.1.est.016 /16</text>
+    <text x="106" y="315" class="cardText">маска = важность · срок · отзыв</text>
+  </g>
+
+  <!-- Card 2: knowledge -->
+  <g>
+    <rect x="440" y="198" width="330" height="132" rx="16" fill="url(#card)" stroke="#3e7a63" stroke-width="1.2"/>
+    <rect x="440" y="198" width="5" height="132" rx="2.5" fill="#5bd5d0"/>
+    <text x="466" y="228" class="caps">ЗНАНИЯ</text>
+    <text x="466" y="263" class="cardTitle">Факт</text>
+    <text x="466" y="290" class="cardMono">10.3.0.042</text>
+    <text x="466" y="315" class="cardText">источник + sha256 · проверено</text>
+  </g>
+
+  <!-- Card 3: skills -->
+  <g>
+    <rect x="800" y="198" width="330" height="132" rx="16" fill="url(#card)" stroke="#3e7a63" stroke-width="1.2"/>
+    <rect x="800" y="198" width="5" height="132" rx="2.5" fill="#9a8cff"/>
+    <text x="826" y="228" class="caps">НАВЫКИ</text>
+    <text x="826" y="263" class="cardTitle">Маршрут</text>
+    <text x="826" y="290" class="cardMono">10.2.0.007</text>
+    <text x="826" y="315" class="cardText">навык → канал → проверки</text>
+  </g>
+
+  <!-- Card 4: rights -->
+  <g>
+    <rect x="1160" y="198" width="330" height="132" rx="16" fill="url(#card)" stroke="#7c6641" stroke-width="1.2"/>
+    <rect x="1160" y="198" width="5" height="132" rx="2.5" fill="#e6c584"/>
+    <text x="1186" y="228" class="caps">ПРАВА</text>
+    <text x="1186" y="263" class="cardTitle">Допуск</text>
+    <text x="1186" y="290" class="cardMono">роль · аренда</text>
+    <text x="1186" y="315" class="cardText">кому и на какой срок</text>
+  </g>
+
+  <!-- Memory bus / selection -->
+  <g stroke="#315447" stroke-width="1.2" fill="none">
+    <path d="M245 330v34M605 330v34M965 330v34M1325 330v34"/>
+    <path d="M210 364h1130"/>
+  </g>
+  <circle cx="245" cy="364" r="4" fill="#82f2b8"/>
+  <circle cx="605" cy="364" r="4" fill="#82f2b8"/>
+  <circle cx="965" cy="364" r="4" fill="#82f2b8"/>
+  <circle cx="1325" cy="364" r="4" fill="#e6c584"/>
+  <rect x="520" y="342" width="620" height="44" rx="12" fill="#081511" stroke="#315447"/>
+  <text x="830" y="369" text-anchor="middle" class="caps">ОТБОР ПО ЗАДАЧЕ · ПРАВУ · СРОКУ · ДОВЕРИЮ</text>
+
+  <!-- Flow row -->
+  <g>
+    <!-- task -->
+    <rect x="80" y="458" width="170" height="112" rx="14" fill="url(#card)" stroke="#315447"/>
+    <text x="98" y="487" class="boxTitle">ЗАДАЧА</text>
+    <text x="98" y="513" class="boxText">что нужно сделать</text>
+    <text x="98" y="537" class="boxMono">намерение</text>
+
+    <!-- raw/mangle -->
+    <rect x="282" y="458" width="190" height="112" rx="14" fill="url(#card)" stroke="#315447"/>
+    <text x="300" y="487" class="boxTitle">RAW → MANGLE</text>
+    <text x="300" y="513" class="boxText">дешёвые метки</text>
+    <text x="300" y="537" class="boxMono">0 токенов</text>
+
+    <!-- route -->
+    <rect x="504" y="458" width="180" height="112" rx="14" fill="url(#route)" stroke="#4b9a78"/>
+    <text x="522" y="487" class="boxTitle">ROUTE</text>
+    <text x="522" y="513" class="boxText">навык · поток</text>
+    <text x="522" y="537" class="boxMono">адрес → порт</text>
+
+    <!-- context -->
+    <rect x="716" y="458" width="220" height="112" rx="14" fill="url(#route)" stroke="#5ad29d"/>
+    <text x="734" y="487" class="boxTitle">КОНТЕКСТ</text>
+    <text x="734" y="513" class="boxText">снимок: что именно ушло</text>
+    <text x="734" y="537" class="boxMono">источники + хеши</text>
+
+    <!-- agent -->
+    <rect x="968" y="458" width="180" height="112" rx="14" fill="url(#card)" stroke="#9a8cff"/>
+    <text x="986" y="487" class="boxTitle">АГЕНТ</text>
+    <text x="986" y="513" class="boxText">читает тему,</text>
+    <text x="986" y="537" class="boxText">а не всю память</text>
+
+    <!-- gate -->
+    <rect x="1180" y="458" width="210" height="112" rx="14" fill="url(#gate)" stroke="#c9a96b"/>
+    <text x="1198" y="487" class="boxTitle">EGRESS GATE</text>
+    <text x="1198" y="513" class="boxText">сертификат · подпись</text>
+    <text x="1198" y="537" class="boxMono">что • кто • до какого срока</text>
+
+    <!-- outside -->
+    <rect x="1420" y="458" width="100" height="112" rx="14" fill="#07110d" stroke="#315447" stroke-dasharray="5 5"/>
+    <text x="1470" y="500" text-anchor="middle" class="boxTitle">НАРУЖУ</text>
+    <text x="1470" y="526" text-anchor="middle" class="boxText">с</text>
+    <text x="1470" y="548" text-anchor="middle" class="boxText">доказательством</text>
+  </g>
+
+  <!-- Flow arrows -->
+  <g fill="none" stroke="#82f2b8" stroke-width="1.8" marker-end="url(#arrow)">
+    <path d="M250 514h30"/>
+    <path d="M472 514h30"/>
+    <path d="M684 514h30"/>
+    <path d="M936 514h30"/>
+    <path d="M1148 514h30"/>
+    <path d="M1390 514h28"/>
+  </g>
+
+  <!-- memory feed arrows down to route/context -->
+  <g fill="none" stroke="#577f70" stroke-width="1.6" marker-end="url(#arrowSoft)">
+    <path d="M590 386v66"/>
+    <path d="M830 386v66"/>
+  </g>
+  <text x="600" y="448" class="flowLabel">только разрешённое</text>
+  <text x="840" y="448" class="flowLabel">только актуальное</text>
+
+  <!-- feedback / journal -->
+  <g>
+    <rect x="80" y="650" width="1440" height="105" rx="16" fill="#07130f" stroke="#294a3d"/>
+    <rect x="80" y="650" width="5" height="105" rx="2.5" fill="#5bd5d0"/>
+    <text x="106" y="682" class="caps">СЛЕД · ЖУРНАЛ И ПАМЯТЬ</text>
+    <text x="106" y="712" class="note">что ушло: снимок + источники + хеши   ·   на чём: правила, знания, модель</text>
+    <text x="106" y="737" class="note">что вернулось: результат / отказ / пробел   ·   проверено → в маршрут; ошибка → в журнал</text>
+    <path d="M1285 570v55" fill="none" stroke="#577f70" stroke-width="1.6" marker-end="url(#arrowSoft)"/>
+    <text x="1300" y="620" class="flowLabel">обратный след</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="80" y1="800" x2="1520" y2="800" stroke="#203a30"/>
+  <text x="80" y="838" class="quote">«Модель читает тему, а не всю память»</text>
+  <text x="1520" y="838" text-anchor="end" class="footer">адрес → где · хеш → тот ли объект · срок/аренда → можно ли</text>
+  <text x="80" y="872" class="footer">EgressGate · memory routing · context before action</text>
+  <text x="1520" y="872" text-anchor="end" class="footer">source → snapshot → certificate</text>
+</svg>

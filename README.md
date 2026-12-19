@@ -37,6 +37,8 @@ with which evidence.
 Details, commands and formats: [docs/MEMORY-ROUTING.md](docs/MEMORY-ROUTING.md) and
 [docs/ROUTING.md](docs/ROUTING.md).
 
+![Memory routing](docs/assets/memory-routing.svg)
+
 ### Addresses: DHCP for memory
 
 Rules, skills and documents have an address, like a node in a network. An address is issued
