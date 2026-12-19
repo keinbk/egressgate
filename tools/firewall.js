@@ -90,6 +90,8 @@ function loadContext(ctxId) {
     // профиль, под которым готовили задачу: сертификат должен показывать,
     // чьи коэффициенты и поставщики участвовали в расчёте
     profile: snap.profile || null,
+    blocking: Boolean(snap.blocking),
+    conflicts: snap.conflicts || [],
     signed: sigOk,
   };
 }
@@ -282,6 +284,7 @@ function certify(st, flow, target, ctxId, producer, recipient) {
   let snap = loadContext(ctxId);
   if (ctxId && snap && snap.error) return { refused: snap.error };
   if (ctxId && snap && snap.signed === false) return { refused: 'подпись снимка контекста не сходится — снимок правили' };
+  if (snap && snap.blocking) return { refused: 'в контексте неразрешённый конфликт памяти одного уровня — нужен владелец' };
   // критичный маршрут без подписанного снимка не сертифицируем: нечем доказать, на чём решили
   if (flow.snapshot_required) {
     if (!snap || snap.error || snap.signed !== true) {

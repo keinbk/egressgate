@@ -36,6 +36,7 @@ EgressGate — инфраструктура сети исполнителей: �
 | подключение | `tools/ports.js`, `tools/tls.js`, `tools/seal.js`, `docs/CHANNELS.md` | `tests/ports.js`, `tests/tls.js`, `tests/seal.js` |
 | координация | `tools/task_lease.js`, `tools/qos.js`, `tools/control_server.js`, `tools/dispatch.js` | `tests/task_lease.js`, `tests/task_lease_race.js`, `tests/state_race.js` |
 | интеллектуальный контур | `tools/router.js` (выбор навыка и модели), `tools/context.js` (снимок), `tools/policy.js` (правило поверх маршрута) | `tests/policy.js`, `tests/context.js`, `tests/anycast.js` |
+| маршрут памяти: провенанс и конфликты | `tools/context.js` (kind/trust/source/valid_until, blocking), `tools/memory_audit.js`; отказ выпуска при `blocking` в `tools/firewall.js` | `tests/context.js`, `tests/memory_audit.js` |
 | кому и что выпускать | `tools/firewall.js` (`open` → `certify` → `send`), `tools/sign.js` | `tests/sign.js`, `tests/guarantees.js`, `tests/security.js` |
 | на каких правах | `tools/lib/identities.js`, `tools/roles.js`, `tools/lib/approvals.js` | `tests/identity.js`, `tests/approvals.js`, `tests/security.js` |
 | доказательство (что ушло) | сертификат, `tools/receipt.js`, `tools/inventory.js`, `tools/registry.js` | `tests/receipt.js`, `tests/inventory.js`, `tests/registry.js`, `tests/formats.js` |

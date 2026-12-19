@@ -135,7 +135,10 @@ function collectRules(route) {
         continue;
       }
     }
-    out.push({ id: r.id, text, mask: r.mask, tag: r.tag || '', lvl: level(r.mask), sha: sha256(text) });
+    out.push({
+      id: r.id, text, mask: r.mask, tag: r.tag || '', lvl: level(r.mask), sha: sha256(text),
+      kind: 'rule', trust: 'verified', source: 'rules.json', valid_until: lease.permanent ? null : lease.expires,
+    });
   }
   out.sort((a, b) => a.lvl - b.lvl || String(a.id).localeCompare(String(b.id)));
   return { rules: out, dropped };
@@ -162,7 +165,11 @@ function collectKnowledge(route) {
       if (actual === null) { dropped.push({ id: k.id, why: 'источник не найден: ' + k.source }); continue; }
       if (k.sha256 && actual !== k.sha256) { dropped.push({ id: k.id, why: 'файл изменился с проверки — нужна перепроверка' }); continue; }
     }
-    out.push({ id: k.id, title: k.title, version: k.version || '1', source: k.source || '', owner: k.owner || '', valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')) });
+    out.push({
+      id: k.id, title: k.title, version: k.version || '1', source: k.source || '', owner: k.owner || '',
+      valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')),
+      kind: 'knowledge', trust: 'verified',
+    });
   }
   return { knowledge: out, dropped };
 }
@@ -182,6 +189,10 @@ function resolveConflicts(rules) {
         findings.push({ winner: a.id, loser: b.id, why: 'запрет уровня ' + a.lvl + ' сильнее разрешения уровня ' + b.lvl });
       } else if (bDeny && aAllow && b.lvl < a.lvl) {
         findings.push({ winner: b.id, loser: a.id, why: 'запрет уровня ' + b.lvl + ' сильнее разрешения уровня ' + a.lvl });
+      } else if ((aDeny && bAllow) || (bDeny && aAllow)) {
+        // Один уровень — не выбираем молча: запрет и разрешение равны по силе,
+        // решает владелец. Оба выпадают из модели, снимок помечается blocking.
+        findings.push({ winner: null, loser: null, ids: [a.id, b.id], blocking: true, why: 'запрет и разрешение одного уровня — нужен владелец' });
       }
     }
   }
@@ -221,8 +232,12 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, ex
   if (excluded && excluded.length) {
     lines.push('## Аудит конфликтов (в контекст не передаётся)');
     lines.push('');
-    for (const c of conflicts) lines.push('- победило ' + c.winner + ', отклонено ' + c.loser + ' — ' + c.why);
+    for (const c of conflicts) {
+      if (c.winner) lines.push('- победило ' + c.winner + ', отклонено ' + c.loser + ' — ' + c.why);
+      else lines.push('- конфликт: ' + (c.ids || []).join(' ↔ ') + ' — ' + c.why);
+    }
     for (const r of excluded) lines.push('- исключено правило ' + r.id + ' (уровень ' + r.lvl + ')');
+    if (conflicts.some((c) => c.blocking)) lines.push('- BLOCKING: выпуск с этим снимком запрещён до решения владельца');
     lines.push('');
   }
   if (dropped.length) {
@@ -248,8 +263,14 @@ function cmdAssemble() {
   const { rules, dropped: droppedRules } = collectRules(route);
   const { knowledge, dropped: droppedKnowledge } = collectKnowledge(route);
   const conflicts = resolveConflicts(rules);
-  // отклонённые правилом старшего уровня не идут в контекст — только в аудит
-  const losers = new Set(conflicts.map((c) => c.loser));
+  // отклонённые правилом старшего уровня не идут в контекст — только в аудит;
+  // при неразрешённом конфликте одного уровня в аудит уходят оба участника
+  const losers = new Set();
+  for (const c of conflicts) {
+    if (Array.isArray(c.ids)) c.ids.forEach((id) => losers.add(id));
+    if (c.loser) losers.add(c.loser);
+  }
+  const blocking = conflicts.some((c) => c.blocking);
   const effective = rules.filter((r) => !losers.has(r.id));
   const excluded = rules.filter((r) => losers.has(r.id));
   const dropped = [...droppedRules, ...droppedKnowledge];
@@ -273,10 +294,17 @@ function cmdAssemble() {
     task,
     stream: cls.stream,
     route: route ? { pattern: route.pattern, skill: route.skill, address: route.address || '', checks: route.checks || [] } : null,
-    rules: effective.map((r) => ({ id: r.id, level: r.lvl, sha256: r.sha })),
+    rules: effective.map((r) => ({
+      id: r.id, level: r.lvl, sha256: r.sha, kind: r.kind || 'rule', trust: r.trust || 'verified',
+      source: r.source || '', valid_until: r.valid_until || null,
+    })),
     excluded: excluded.map((r) => ({ id: r.id, level: r.lvl, why: 'проиграл конфликт' })),
-    knowledge: knowledge.map((k) => ({ id: k.id, version: k.version, sha256: k.sha })),
+    knowledge: knowledge.map((k) => ({
+      id: k.id, version: k.version, sha256: k.sha, kind: k.kind || 'knowledge', trust: k.trust || 'verified',
+      source: k.source || '', valid_until: k.valid_until || null,
+    })),
     conflicts,
+    blocking,
     dropped,
     profile: profile ? {
       id: profile.role,
@@ -341,7 +369,8 @@ function cmdShow() {
   console.log('маршрут:  ' + (s.route ? s.route.skill + (s.route.address ? ' (' + s.route.address + ')' : '') : 'нет'));
   console.log('правила:  ' + (s.rules.map((r) => r.id + '/L' + r.level).join(', ') || '—'));
   console.log('знания:   ' + (s.knowledge.map((k) => k.id + ' v' + k.version).join(', ') || '—'));
-  console.log('конфликты: ' + (s.conflicts.map((c) => c.winner + '>' + c.loser).join(', ') || 'нет'));
+  console.log('конфликты: ' + (s.conflicts.map((c) => c.winner ? c.winner + '>' + c.loser : (c.ids || []).join('↔') + ' (нужен владелец)').join(', ') || 'нет'));
+  if (s.blocking) console.log('BLOCKING: выпуск запрещён до решения владельца');
   console.log('хеш:      ' + s.context_sha256);
   const body = { ...s };
   const sig = body.signature;
