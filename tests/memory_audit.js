@@ -35,6 +35,8 @@ write('knowledge.json', [
   { id: 'K-A', title: 'Проверенный прайс', version: '1', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'a' },
   { id: 'K-B', title: 'Черновик', version: '1', trust: 'unverified', valid_until: '2099-12-31', tags: ['estimates'] },
   { id: 'K-C', title: 'Просроченный', version: '1', trust: 'verified', valid_until: '2020-01-01', tags: ['estimates'] },
+  { id: 'K-D', title: 'Прайс A', key: 'price', version: '1', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'd' },
+  { id: 'K-E', title: 'Прайс B', key: 'price', version: '2', trust: 'verified', valid_until: '2099-12-31', tags: ['estimates'], sha256: 'e' },
 ]);
 write('routes.json', [{ pattern: 'смет', stream: 'tcp', skill: 'estimate-flow', address: '10.2.0.1/16', checks: ['check'], tag: 'estimates' }]);
 const before = fs.readdirSync(TMP).join('|');
@@ -45,6 +47,7 @@ check('аудит находит конфликт одного уровня', a.
 check('аудит видит правило без аренды', a.rules.dropped.some((d) => d.id === 'R-C'));
 check('аудит видит непроверенное знание', a.knowledge.dropped.some((d) => d.id === 'K-B'));
 check('аудит видит просроченное знание', a.knowledge.dropped.some((d) => d.id === 'K-C'));
+check('аудит находит конфликт знаний по ключу', a.conflicts.some((c) => c.ids && c.ids.includes('K-D') && c.ids.includes('K-E')));
 check('аудит возвращает код 1 при блокировке', audit.code === 1);
 check('аудит ничего не записал', fs.readdirSync(TMP).join('|') === before);
 
@@ -54,6 +57,7 @@ const snaps = fs.readdirSync(path.join(TMP, 'context')).filter((f) => f.startsWi
 const snap = JSON.parse(fs.readFileSync(path.join(TMP, 'context', snaps[0]), 'utf8'));
 check('снимок хранит blocking', snap.blocking === true);
 check('снимок хранит вид и доверие', snap.knowledge.every((k) => k.kind && k.trust));
+check('снимок объясняет, почему знание здесь', snap.knowledge.every((k) => Boolean(k.why)));
 check('конфликтующие правила не попали в контекст', !snap.rules.some((r) => r.id === 'R-A' || r.id === 'R-B'));
 
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}

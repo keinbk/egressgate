@@ -51,6 +51,29 @@ function loadState() {
 function saveState(s) {
   atomic.writeJsonAtomic(STATE, s);
 }
+
+// После успешного сертификата появляется только кандидат в память: verified он
+// станет лишь после подписанного подтверждения владельца (memory_candidate.js).
+// Ошибка записи кандидата не должна отменять уже выданный сертификат.
+function rememberCertificate(cert, flow) {
+  try {
+    const id = 'mc-' + new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14) + '-' + crypto.randomBytes(3).toString('hex');
+    const tags = ['сертификат'];
+    if (flow && flow.cls === 'tcp') tags.push('выпуск');
+    const event = {
+      type: 'candidate', id, at: new Date().toISOString(),
+      title: String(cert.task || (flow && flow.task) || 'Сертификат ' + cert.id).slice(0, 160),
+      text: 'Сертификат ' + cert.id + ': ' + cert.verdict + '; файл ' + cert.file + '; проверок ' + cert.checks.length,
+      tags, source: 'certificate:' + cert.id, source_file: '', sha256: cert.hash || '',
+      certificate: cert.id, context: cert.context && cert.context.id ? cert.context.id : null,
+      created_by: 'firewall', status: 'pending',
+    };
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.appendFileSync(path.join(DATA, 'memory_candidates.jsonl'), JSON.stringify(event) + '\n', 'utf8');
+  } catch (e) {
+    try { logEvent('memory_candidate_error', flow, { error: String(e.message).slice(0, 80) }); } catch (e2) {}
+  }
+}
 function routeFor(text) {
   // один источник маршрутов: tools/router.js (данные — data/routes.json)
   const d = router.decide(text);
@@ -431,6 +454,7 @@ function certify(st, flow, target, ctxId, producer, recipient) {
   flow.file = target;
   flow.certificate = path.join('certs', id + '.json');
   flow.verdict = ok ? 'certified' : 'failed';
+  if (ok) rememberCertificate(cert, flow);
   saveState(st);
   return cert;
 }

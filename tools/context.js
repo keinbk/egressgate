@@ -114,11 +114,15 @@ function collectRules(route) {
   const dropped = [];
   for (const r of rules) {
     const text = String(r.text || '');
+    const rtag = String(r.tag || '').toLowerCase();
     const matches = !tag && !skill ? true
-      : (tag && String(r.tag || '').toLowerCase() === tag)
+      : (tag && rtag === tag)
         || (skill && text.toLowerCase().includes(skill))
-        || /глобальн|безопасн|safety/i.test(String(r.tag || ''));
+        || /глобальн|безопасн|safety/i.test(rtag);
     if (!matches) continue;
+    const why = !tag && !skill ? 'нет темы — все правила'
+      : (tag && rtag === tag ? 'тема ' + tag
+        : (skill && text.toLowerCase().includes(skill) ? 'навык ' + skill : 'глобальное правило'));
     if (cancelled(r)) { dropped.push({ id: r.id, why: 'отменено' }); continue; }
     const lease = leases[r.id];
     if (!lease) {
@@ -137,7 +141,7 @@ function collectRules(route) {
     }
     out.push({
       id: r.id, text, mask: r.mask, tag: r.tag || '', lvl: level(r.mask), sha: sha256(text),
-      kind: 'rule', trust: 'verified', source: 'rules.json', valid_until: lease.permanent ? null : lease.expires,
+      kind: 'rule', trust: 'verified', source: 'rules.json', valid_until: lease.permanent ? null : lease.expires, why,
     });
   }
   out.sort((a, b) => a.lvl - b.lvl || String(a.id).localeCompare(String(b.id)));
@@ -154,6 +158,8 @@ function collectKnowledge(route) {
     const tags = (k.tags || []).map((x) => String(x).toLowerCase());
     const matches = !tag || tags.includes(tag) || tags.includes('общее');
     if (!matches) continue;
+    const why = !tag ? 'нет темы — все знания'
+      : (tags.includes(tag) ? 'тег ' + tag : 'общее знание');
     // fail-closed: нет статуса — значит не проверено; сомнительное в контекст не идёт
     if (String(k.trust || '') !== 'verified') { dropped.push({ id: k.id, why: 'не проверено (нет trust=verified)' }); continue; }
     if (k.valid_until && String(k.valid_until) < today()) { dropped.push({ id: k.id, why: 'срок истёк ' + k.valid_until }); continue; }
@@ -166,9 +172,9 @@ function collectKnowledge(route) {
       if (k.sha256 && actual !== k.sha256) { dropped.push({ id: k.id, why: 'файл изменился с проверки — нужна перепроверка' }); continue; }
     }
     out.push({
-      id: k.id, title: k.title, version: k.version || '1', source: k.source || '', owner: k.owner || '',
+      id: k.id, title: k.title, key: k.key || k.claim || '', version: k.version || '1', source: k.source || '', owner: k.owner || '',
       valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')),
-      kind: 'knowledge', trust: 'verified',
+      kind: 'knowledge', trust: 'verified', why,
     });
   }
   return { knowledge: out, dropped };
@@ -199,6 +205,30 @@ function resolveConflicts(rules) {
   return findings;
 }
 
+// Знания с одним ключом (claim/тема) и разным содержимым — это не «свежая версия»,
+// а конфликт: без решения владельца оба факта выпадают из контекста.
+function resolveKnowledgeConflicts(knowledge) {
+  const groups = new Map();
+  for (const k of knowledge || []) {
+    const key = String(k.key || k.claim || k.title || '').trim().toLowerCase();
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(k);
+  }
+  const findings = [];
+  for (const [key, items] of groups) {
+    if (items.length < 2) continue;
+    const hashes = new Set(items.map((k) => String(k.sha || k.sha256 || k.version || '')));
+    if (hashes.size > 1) {
+      findings.push({
+        winner: null, loser: null, ids: items.map((k) => k.id), blocking: true,
+        why: 'знания с одним ключом «' + key + '» расходятся — нужен владелец',
+      });
+    }
+  }
+  return findings;
+}
+
 function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, excluded) {
   const lines = [];
   lines.push('# Контекст задачи');
@@ -211,7 +241,7 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, ex
     lines.push('## Правила (обязательны)');
     lines.push('');
     for (const r of rules) {
-      lines.push('- [' + r.id + ' · уровень ' + r.lvl + '] ' + r.text + (r.tag ? '  _(' + r.tag + ')_' : ''));
+      lines.push('- [' + r.id + ' · уровень ' + r.lvl + '] ' + r.text + (r.tag ? '  _(' + r.tag + ')_' : '') + (r.why ? '  _почему: ' + r.why + '_' : ''));
     }
     lines.push('');
   }
@@ -219,7 +249,7 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, ex
     lines.push('## Знания (проверенные версии)');
     lines.push('');
     for (const k of knowledge) {
-      lines.push('- ' + k.title + ' · версия ' + k.version + (k.valid_until ? ' · актуально до ' + k.valid_until : '') + (k.source ? ' · источник: ' + k.source : ''));
+      lines.push('- ' + k.title + ' · версия ' + k.version + (k.valid_until ? ' · актуально до ' + k.valid_until : '') + (k.source ? ' · источник: ' + k.source : '') + (k.why ? '  _почему: ' + k.why + '_' : ''));
     }
     lines.push('');
   }
@@ -261,19 +291,28 @@ function cmdAssemble() {
   const cls = classify(task);
   const route = findRoute(task);
   const { rules, dropped: droppedRules } = collectRules(route);
-  const { knowledge, dropped: droppedKnowledge } = collectKnowledge(route);
-  const conflicts = resolveConflicts(rules);
+  const { knowledge: allKnowledge, dropped: droppedKnowledge } = collectKnowledge(route);
+  const ruleConflicts = resolveConflicts(rules);
+  const knowledgeConflicts = resolveKnowledgeConflicts(allKnowledge);
+  const conflicts = [...ruleConflicts, ...knowledgeConflicts];
   // отклонённые правилом старшего уровня не идут в контекст — только в аудит;
   // при неразрешённом конфликте одного уровня в аудит уходят оба участника
   const losers = new Set();
-  for (const c of conflicts) {
+  const knowledgeLosers = new Set();
+  for (const c of ruleConflicts) {
     if (Array.isArray(c.ids)) c.ids.forEach((id) => losers.add(id));
     if (c.loser) losers.add(c.loser);
+  }
+  for (const c of knowledgeConflicts) {
+    if (Array.isArray(c.ids)) c.ids.forEach((id) => knowledgeLosers.add(id));
   }
   const blocking = conflicts.some((c) => c.blocking);
   const effective = rules.filter((r) => !losers.has(r.id));
   const excluded = rules.filter((r) => losers.has(r.id));
-  const dropped = [...droppedRules, ...droppedKnowledge];
+  const knowledge = allKnowledge.filter((k) => !knowledgeLosers.has(k.id));
+  const excludedKnowledge = allKnowledge.filter((k) => knowledgeLosers.has(k.id));
+  const dropped = [...droppedRules, ...droppedKnowledge,
+    ...excludedKnowledge.map((k) => ({ id: k.id, why: 'конфликт знания — нужен владелец' }))];
 
   // роли назвали, а пакет роли не читается — это поломка, а не «роль без правил»:
   // сборка контекста обязана сказать, иначе решение принимается на неполных правилах
@@ -296,13 +335,14 @@ function cmdAssemble() {
     route: route ? { pattern: route.pattern, skill: route.skill, address: route.address || '', checks: route.checks || [] } : null,
     rules: effective.map((r) => ({
       id: r.id, level: r.lvl, sha256: r.sha, kind: r.kind || 'rule', trust: r.trust || 'verified',
-      source: r.source || '', valid_until: r.valid_until || null,
+      source: r.source || '', valid_until: r.valid_until || null, why: r.why || '',
     })),
     excluded: excluded.map((r) => ({ id: r.id, level: r.lvl, why: 'проиграл конфликт' })),
     knowledge: knowledge.map((k) => ({
       id: k.id, version: k.version, sha256: k.sha, kind: k.kind || 'knowledge', trust: k.trust || 'verified',
-      source: k.source || '', valid_until: k.valid_until || null,
+      source: k.source || '', valid_until: k.valid_until || null, why: k.why || '',
     })),
+    excluded_knowledge: excludedKnowledge.map((k) => ({ id: k.id, why: 'конфликт знания — нужен владелец' })),
     conflicts,
     blocking,
     dropped,
@@ -368,7 +408,9 @@ function cmdShow() {
   console.log('поток:    ' + s.stream.toUpperCase());
   console.log('маршрут:  ' + (s.route ? s.route.skill + (s.route.address ? ' (' + s.route.address + ')' : '') : 'нет'));
   console.log('правила:  ' + (s.rules.map((r) => r.id + '/L' + r.level).join(', ') || '—'));
+  for (const r of s.rules) if (r.why) console.log('  ' + r.id + ': ' + r.why);
   console.log('знания:   ' + (s.knowledge.map((k) => k.id + ' v' + k.version).join(', ') || '—'));
+  for (const k of s.knowledge) if (k.why) console.log('  ' + k.id + ': ' + k.why);
   console.log('конфликты: ' + (s.conflicts.map((c) => c.winner ? c.winner + '>' + c.loser : (c.ids || []).join('↔') + ' (нужен владелец)').join(', ') || 'нет'));
   if (s.blocking) console.log('BLOCKING: выпуск запрещён до решения владельца');
   console.log('хеш:      ' + s.context_sha256);
@@ -393,7 +435,7 @@ function cmdList() {
   return 0;
 }
 
-module.exports = { classify, findRoute, collectRules, collectKnowledge, resolveConflicts, level };
+module.exports = { classify, findRoute, collectRules, collectKnowledge, resolveConflicts, resolveKnowledgeConflicts, level };
 
 if (require.main === module) {
   const cmd = (process.argv[2] || '').toLowerCase();

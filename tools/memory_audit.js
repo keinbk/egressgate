@@ -41,7 +41,10 @@ function audit() {
   const rawKnowledge = load(KNOWLEDGE, []);
   const { rules: activeRules, dropped: droppedRules } = context.collectRules({});
   const { knowledge: activeKnowledge, dropped: droppedKnowledge } = context.collectKnowledge({});
-  const conflicts = context.resolveConflicts(activeRules);
+  const conflicts = [
+    ...context.resolveConflicts(activeRules),
+    ...context.resolveKnowledgeConflicts(activeKnowledge),
+  ];
   const blocking = conflicts.some((c) => c.blocking);
   return {
     type: 'memory-audit',

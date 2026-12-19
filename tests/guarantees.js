@@ -219,6 +219,14 @@ function makeEstimate() {
   check('сборка возвращает код 0 при живом журнале', r.code === 0, 'код ' + r.code);
 }
 
+// --- P1-6: успешный сертификат оставляет кандидата в память, не verified ---
+{
+  const f = path.join(TMP, 'memory_candidates.jsonl');
+  const rows = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((s) => JSON.parse(s)) : [];
+  check('успешный сертификат создал кандидата в память', rows.some((x) => x.type === 'candidate' && x.status === 'pending' && x.certificate));
+  check('кандидат из сертификата не записан в verified', !fs.existsSync(path.join(TMP, 'knowledge.json')) || !JSON.parse(fs.readFileSync(path.join(TMP, 'knowledge.json'), 'utf8')).some((k) => k.provenance && k.provenance.certificate));
+}
+
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
 
 const okAll = results.every(Boolean);
