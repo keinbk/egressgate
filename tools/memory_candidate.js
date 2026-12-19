@@ -4,17 +4,21 @@
 //        --by agent --source "итог задачи" [--certificate f4] [--context ctx-...]
 //   node tools/memory_candidate.js list [--all]
 //   node tools/memory_candidate.js show <mc-id>
-//   node tools/memory_candidate.js approve <mc-id> --by owner --valid-until 2027-12-31
+//   node tools/memory_candidate.js sign <mc-id> --as <owner> --valid-until YYYY-MM-DD
+//   node tools/memory_candidate.js approve <mc-id> --by <owner> --valid-until YYYY-MM-DD \
+//        --ts <мс> --proof <base64>
 //   node tools/memory_candidate.js reject <mc-id> --by owner --why "..."
 //
 // add только пишет кандидата, knowledge.json не меняет. approve — явное решение
-// владельца; только после него запись попадает в knowledge.json как trust=verified.
-// Кандидат не может сам себя подтвердить: by должен отличаться от создателя.
+// владельца: подтверждение подписано ключом удостоверения с правом memory:approve
+// (sign печатает ts и proof). Только после approve запись попадает в knowledge.json
+// как trust=verified. Кандидат не может сам себя подтвердить: by ≠ created_by.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const atomic = require('./lib/atomic');
 const signing = require('./lib/signing');
+const ids = require('./lib/identities');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
@@ -57,6 +61,38 @@ function loadKnowledge() {
   catch (e) { throw new Error('knowledge.json не читается'); }
 }
 function validDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+function approvalMessage(id, until, ts) { return 'memory-approve:' + id + ':' + until + ':' + String(ts); }
+function approveTs(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) return s;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? String(ms) : '';
+}
+
+// Подпись кандидата ключом удостоверения с правом memory:approve.
+// Владелец кладёт приватный ключ в data/identities/<id>.key (путь как у identity.js).
+function cmdSign() {
+  const id = process.argv[3] || '';
+  const as = String(arg('--as', '') || '').trim();
+  const until = String(arg('--valid-until', '') || '').trim();
+  const ts = approveTs(arg('--ts', String(Date.now())));
+  if (!id || !as || !validDate(until) || !ts) {
+    console.error('нужно: sign <mc-id> --as <owner-id> --valid-until YYYY-MM-DD [--ts <мс>]');
+    return 2;
+  }
+  const found = ids.loadChecked(as);
+  if (!found.ok) { console.error('ОТКАЗ: удостоверение: ' + found.why); return 5; }
+  if (!ids.hasRight(found.rec, 'memory:approve')) {
+    console.error('ОТКАЗ: у ' + found.rec.name + ' нет права memory:approve'); return 6;
+  }
+  const keyFile = path.join(DATA, 'identities', as + '.key');
+  if (!fs.existsSync(keyFile)) { console.error('ОТКАЗ: нет приватного ключа ' + as); return 5; }
+  const priv = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
+  const proof = crypto.sign(null, Buffer.from(approvalMessage(id, until, ts), 'utf8'), priv).toString('base64');
+  console.log(JSON.stringify({ id, by: as, valid_until: until, ts, proof }, null, 1));
+  return 0;
+}
 
 function verifyCert(id) {
   const file = path.join(CERT_DIR, String(id) + '.json');
@@ -100,14 +136,29 @@ function cmdApprove() {
   const id = process.argv[3] && process.argv[3].startsWith('mc-') ? process.argv[3] : '';
   const by = String(arg('--by', '') || '').trim();
   const until = String(arg('--valid-until', '') || '').trim();
-  if (!id) { console.error('нужно: approve <mc-id> --by <owner> --valid-until YYYY-MM-DD'); return 2; }
+  const proof = String(arg('--proof', '') || '').trim();
+  const ts = approveTs(arg('--ts', ''));
+  if (!id) { console.error('нужно: approve <mc-id> --by <owner> --valid-until YYYY-MM-DD --ts <мс> --proof <base64>'); return 2; }
   if (!by) { console.error('нужно --by <owner>'); return 2; }
   if (!validDate(until)) { console.error('нужно --valid-until YYYY-MM-DD'); return 2; }
+  if (!proof || !ts) { console.error('нужно подписанное подтверждение владельца: --ts и --proof (сначала sign)'); return 2; }
   const map = state();
   const c = map.get(id);
   if (!c) { console.error('кандидат не найден: ' + id); return 2; }
   if (c.status !== 'pending') { console.error('кандидат уже ' + c.status + ': ' + id); return 3; }
   if (c.created_by === by) { console.error('кандидат не подтверждает сам себя: by совпадает с created_by'); return 3; }
+  const found = ids.loadChecked(by);
+  if (!found.ok) { console.error('ОТКАЗ: удостоверение подтверждающего: ' + found.why); return 5; }
+  if (!ids.hasRight(found.rec, 'memory:approve')) {
+    console.error('ОТКАЗ: у ' + found.rec.name + ' нет права memory:approve'); return 6;
+  }
+  try {
+    const key = crypto.createPublicKey(found.rec.pubkey);
+    const okProof = crypto.verify(null, Buffer.from(approvalMessage(id, until, ts), 'utf8'), key, Buffer.from(proof, 'base64'));
+    if (!okProof) { console.error('ОТКАЗ: подпись подтверждения не сходится'); return 6; }
+  } catch (e) {
+    console.error('ОТКАЗ: подпись не читается'); return 6;
+  }
   const knowledge = loadKnowledge();
   let target = arg('--id', '');
   if (!target) {
@@ -123,11 +174,12 @@ function cmdApprove() {
     provenance: {
       candidate: id, proposed_by: c.created_by, approved_by: by, approved_at: at,
       certificate: c.certificate || null, context: c.context || null, source_label: c.source || null,
+      approval_ts: ts, approval_signature: proof,
     },
   };
   knowledge.push(entry);
   atomic.writeJsonAtomic(KNOWLEDGE, knowledge);
-  append({ type: 'approved', id, at, by, target_id: target, valid_until: until });
+  append({ type: 'approved', id, at, by, target_id: target, valid_until: until, ts, proof });
   console.log('подтверждено: ' + id + ' → ' + target + ' (trust=verified, до ' + until + ')');
   return 0;
 }
@@ -167,7 +219,8 @@ let code = 2;
 if (cmd === 'add') code = cmdAdd();
 else if (cmd === 'list') code = cmdList();
 else if (cmd === 'show') code = cmdShow();
+else if (cmd === 'sign') code = cmdSign();
 else if (cmd === 'approve') code = cmdApprove();
 else if (cmd === 'reject') code = cmdReject();
-else console.log('команды: add | list [--all] | show <id> | approve <id> --by <owner> --valid-until YYYY-MM-DD | reject <id> --by <owner> --why "..."');
+else console.log('команды: add | list [--all] | show <id> | sign <id> --as <owner> --valid-until YYYY-MM-DD | approve <id> --by <owner> --valid-until YYYY-MM-DD --ts <мс> --proof <base64> | reject <id> --by <owner> --why "..."');
 process.exit(code);

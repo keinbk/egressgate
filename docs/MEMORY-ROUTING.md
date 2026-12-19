@@ -220,14 +220,19 @@ node tools/memory_candidate.js add --title "..." --text "..." --tags estimates \
 node tools/memory_candidate.js list
 node tools/memory_candidate.js list --all
 node tools/memory_candidate.js show <mc-id>
-node tools/memory_candidate.js approve <mc-id> --by owner --valid-until 2027-12-31
+node tools/memory_candidate.js sign <mc-id> --as owner --valid-until 2027-12-31
+node tools/memory_candidate.js approve <mc-id> --by owner --valid-until 2027-12-31 \
+  --ts <мс> --proof <base64>
 node tools/memory_candidate.js reject <mc-id> --by owner --why "..."
 ```
 
 `add` пишет только кандидата в `data/memory_candidates.jsonl`; `knowledge.json`
 не меняется. `approve` — явная команда владельца: только после неё запись
 становится `trust=verified`, получает `valid_until` и провенанс
-(`candidate`, `proposed_by`, `approved_by`, `certificate`, `context`).
+(`candidate`, `proposed_by`, `approved_by`, `certificate`, `context`,
+`approval_signature`). Подтверждение **подписано ключом удостоверения с правом
+`memory:approve`**: `sign` печатает `ts` и `proof`, а `approve` проверяет
+удостоверение, право и подпись; без `--ts`/`--proof` — отказ.
 Кандидат не может подтвердить сам себя: `--by` не должен совпадать с автором.
 `reject` оставляет след в журнале кандидатов и не трогает знания.
 
@@ -240,5 +245,6 @@ node tools/memory_candidate.js reject <mc-id> --by owner --why "..."
 сделано     read-only аудит памяти, паспорт kind/trust/source/valid_until,
             blocking при конфликте одного уровня
 сделано     кандидаты в память: add → owner approve → verified, reject, провенанс
-дальше      привязка approve к подписанному удостоверению владельца
+сделано     approve подписан удостоверением с правом memory:approve (sign → ts/proof)
+дальше      показ «почему эта память здесь» в ответе и журнал подтверждений
 ```
