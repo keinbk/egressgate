@@ -210,7 +210,28 @@ node tools/memory_audit.js --json
 `valid_until`; у правил — `level` и `sha256`. Это тот же принцип, что у шлюза
 выпуска: видно не только «что попало», но и «на каком основании».
 
-## 9. Дорожная карта
+## 9. Кандидаты в память: LLM не переписывает себя сам
+
+После задачи можно предложить факт в память, но не записать его сразу:
+
+```bash
+node tools/memory_candidate.js add --title "..." --text "..." --tags estimates \
+  --by agent --source "итог задачи" --certificate f4 --context ctx-...
+node tools/memory_candidate.js list
+node tools/memory_candidate.js list --all
+node tools/memory_candidate.js show <mc-id>
+node tools/memory_candidate.js approve <mc-id> --by owner --valid-until 2027-12-31
+node tools/memory_candidate.js reject <mc-id> --by owner --why "..."
+```
+
+`add` пишет только кандидата в `data/memory_candidates.jsonl`; `knowledge.json`
+не меняется. `approve` — явная команда владельца: только после неё запись
+становится `trust=verified`, получает `valid_until` и провенанс
+(`candidate`, `proposed_by`, `approved_by`, `certificate`, `context`).
+Кандидат не может подтвердить сам себя: `--by` не должен совпадать с автором.
+`reject` оставляет след в журнале кандидатов и не трогает знания.
+
+## 10. Дорожная карта
 
 ```
 сделано     адресация, маски-важность, аренда, raw/mangle, маршрут, порты,
@@ -218,6 +239,6 @@ node tools/memory_audit.js --json
 сделано     ARP-реестр: MAC, хеш, область, журнал миграций (в обоих контурах)
 сделано     read-only аудит памяти, паспорт kind/trust/source/valid_until,
             blocking при конфликте одного уровня
-дальше      кандидаты в память после сертификата и ручное подтверждение
-            (LLM не должен сам себя переписывать)
+сделано     кандидаты в память: add → owner approve → verified, reject, провенанс
+дальше      привязка approve к подписанному удостоверению владельца
 ```
