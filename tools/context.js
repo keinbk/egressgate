@@ -172,7 +172,7 @@ function collectKnowledge(route) {
       if (k.sha256 && actual !== k.sha256) { dropped.push({ id: k.id, why: 'файл изменился с проверки — нужна перепроверка' }); continue; }
     }
     out.push({
-      id: k.id, title: k.title, key: k.key || k.claim || '', version: k.version || '1', source: k.source || '', owner: k.owner || '',
+      id: k.id, title: k.title, text: k.text || '', key: k.key || k.claim || '', version: k.version || '1', source: k.source || '', owner: k.owner || '',
       valid_until: k.valid_until || '', sha: k.sha256 || sha256(k.title + (k.version || '')),
       kind: 'knowledge', trust: 'verified', why,
     });
@@ -249,7 +249,8 @@ function packMarkdown(task, cls, route, rules, knowledge, conflicts, dropped, ex
     lines.push('## Знания (проверенные версии)');
     lines.push('');
     for (const k of knowledge) {
-      lines.push('- ' + k.title + ' · версия ' + k.version + (k.valid_until ? ' · актуально до ' + k.valid_until : '') + (k.source ? ' · источник: ' + k.source : '') + (k.why ? '  _почему: ' + k.why + '_' : ''));
+      const extra = k.text && k.text !== k.title ? ' — ' + k.text : '';
+      lines.push('- ' + k.title + extra + ' · версия ' + k.version + (k.valid_until ? ' · актуально до ' + k.valid_until : '') + (k.source ? ' · источник: ' + k.source : '') + (k.why ? '  _почему: ' + k.why + '_' : ''));
     }
     lines.push('');
   }

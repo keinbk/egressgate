@@ -364,13 +364,15 @@ gate     id               → выпуск или отказ с причиной
 sign     файл, as         → подпись удостоверением с правом sign:estimates
 seal     файл, кому       → конверт, который прочитает только получатель
 identity id               → права, срок, отзыв
+remember title, source, … → отмеченное важное в память: дубли/конфликты, адрес,
+                            теги/маршрут, ARP; возвращает квитанцию
 ```
 
 ## Плагин для DeepSeek Harness
 
 В репозитории есть bundle-плагин [`plugins/dsh-egressgate`](plugins/dsh-egressgate/README.md):
-он подключает `tools/mcp.js` к DeepSeek Harness по stdio и даёт агенту те же пять
-инструментов — `certify`, `gate`, `sign`, `seal`, `identity` (в именах MCP:
+он подключает `tools/mcp.js` к DeepSeek Harness по stdio и даёт агенту те же шесть
+инструментов — `certify`, `gate`, `sign`, `seal`, `identity`, `remember` (в именах MCP:
 `mcp__egressgate__*`). Плагин ищет локальный клон EgressGate в `EGRESSGATE_DIR`, папке
 `egressgate` рабочего каталога DSH или в домашнем каталоге; сертификаты и данные пишутся
 туда же, где их держит EgressGate.
@@ -650,8 +652,9 @@ node tools/firewall.js acl "rm -rf out/tmp"          # код 0: разреше�
 | `tools/keys.js` | ключ системы: создать, показать отпечаток |
 | `tools/labels.js` | метки: деньги, срочно, внешнее, акт, счётчики… |
 | `tools/leak_check.js` | проверка, что в проект не попали внутренние данные |
-| `tools/mcp.js` | MCP-сервер: certify, gate, sign, seal, identity для любого агента |
+| `tools/mcp.js` | MCP-сервер: certify, gate, sign, seal, identity, remember для любого агента |
 | `tools/memory.js` | индекс по документам и коду, поиск по словам |
+| `tools/remember.js` | приём отмеченного важного: дубли/конфликты, адрес, теги/маршрут, ARP, квитанция |
 | `tools/ports.js` | каналы: mail, telegram, file, webhook и их обработчики |
 | `tools/prefilter.js` | проверка сырья: тип, размер, спам, дубли по хешу |
 | `tools/qos.js` | очередь задач: просроченное → приоритет → срок |

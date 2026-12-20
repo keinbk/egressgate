@@ -86,8 +86,9 @@ function objects() {
     });
   }
   for (const k of load(KNOWLEDGE, [])) {
+    const a = addresses[k.id] || {};
     out.push({
-      type: 'knowledge', id: String(k.id), address: '', scope: (k.tags || []).map(String),
+      type: 'knowledge', id: String(k.id), address: a.address || '', scope: (k.tags || []).map(String),
       hash: sha(String(k.id) + '|' + String(k.version || '') + '|' + String(k.sha256 || '')), file: 'knowledge.json',
       trust: k.trust || '', valid_until: k.valid_until || '',
     });

@@ -124,6 +124,26 @@ function toolIdentity(args) {
   return { ok: r.code === 0, valid: r.code === 0, id, detail: r.out.split('\n').join(' · ') };
 }
 
+function toolRemember(args) {
+  const cli = [path.join('tools', 'remember.js'), 'add', '--json'];
+  if (args.title) cli.push('--title', String(args.title));
+  if (args.text) cli.push('--text', String(args.text));
+  if (args.source) cli.push('--source', String(args.source));
+  if (args.by) cli.push('--by', String(args.by));
+  if (args.tags) cli.push('--tags', Array.isArray(args.tags) ? args.tags.join(',') : String(args.tags));
+  if (args.route) cli.push('--route', String(args.route));
+  if (args.mask) cli.push('--mask', String(args.mask));
+  if (args.valid_until) cli.push('--valid-until', String(args.valid_until));
+  const r = run(cli);
+  try {
+    const data = JSON.parse(r.out);
+    if (r.code !== 0) return { ...data, ok: false, code: data.code || r.code, error: data.error || r.out.slice(0, 200) };
+    return data;
+  } catch (e) {
+    return { ok: false, code: r.code, error: (r.out || 'remember не ответил').slice(0, 200) };
+  }
+}
+
 const TOOLS = [
   {
     name: 'certify',
@@ -185,9 +205,28 @@ const TOOLS = [
       required: ['id'],
     },
   },
+  {
+    name: 'remember',
+    title: 'Запомнить важное',
+    description: 'Сохраняет уже отмеченное важное в память: проверяет дубли и конфликты, присваивает адрес, подбирает теги и маршрут, обновляет ARP. Возвращает квитанцию с id, адресом и MAC. Для предположений агента без отметки используй memory_candidate (кандидат до подтверждения владельцем).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'что запоминаем (главная формулировка факта)' },
+        text: { type: 'string', description: 'подробности (необязательно)' },
+        source: { type: 'string', description: 'откуда это: разговор, документ, проверка' },
+        by: { type: 'string', description: 'кто отметил: owner или agent' },
+        tags: { type: 'string', description: 'теги темы через запятую; если пусто — маршрут подберётся классификатором' },
+        route: { type: 'string', description: 'id маршрута, к которому привязать (необязательно)' },
+        mask: { type: 'integer', description: 'маска важности: 32, 24, 16 или 8' },
+        valid_until: { type: 'string', description: 'срок годности YYYY-MM-DD' },
+      },
+      required: ['title', 'source'],
+    },
+  },
 ];
 
-const HANDLERS = { certify: toolCertify, gate: toolGate, sign: toolSign, seal: toolSeal, identity: toolIdentity };
+const HANDLERS = { certify: toolCertify, gate: toolGate, sign: toolSign, seal: toolSeal, identity: toolIdentity, remember: toolRemember };
 
 // ---- протокол ----
 
@@ -219,7 +258,8 @@ function handle(msg) {
         'Перед выпуском любого артефакта вызови certify, затем gate. ' +
         'Если gate вернул код 10, подпиши файл через sign (удостоверение с правом sign:estimates) и повтори gate. ' +
         'gate может отказать: это нормальный результат, передай причину человеку. ' +
-        'Для передачи документа конкретному человеку используй seal.',
+        'Для передачи документа конкретному человеку используй seal. ' +
+        'Отмеченное важное запоминай через remember (адрес, теги, маршрут и ARP — автоматически).',
     });
   }
   if (method === 'notifications/initialized' || method === 'initialized') return;

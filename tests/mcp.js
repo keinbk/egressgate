@@ -87,10 +87,13 @@ function callTool(name, args) {
 
     const list = await rpc('tools/list', {});
     const names = (list.result ? list.result.tools : []).map((t) => t.name).sort();
-    check('список инструментов', names.join(',') === 'certify,gate,identity,seal,sign', names.join(', '));
+    check('список инструментов', names.join(',') === 'certify,gate,identity,remember,seal,sign', names.join(', '));
 
     const doc = path.join(DATA, 'mcp_doc.txt');
     fs.writeFileSync(doc, 'Смета для клиента, итого 25 309,20', 'utf8');
+
+    const rem = await callTool('remember', { title: 'Важное для MCP', source: 'mcp test', tags: 'estimates', by: 'owner' });
+    check('remember сохраняет важное через MCP', rem && rem.ok === true && rem.trust === 'verified' && /^10\.3\.0\./.test(rem.address || ''), (rem && rem.address) || String(rem && rem.error || ''));
 
     const cert = await callTool('certify', { file: doc, task: 'документ для проверки' });
     check('certify выдаёт сертификат', cert.ok && cert.signed && cert.hash, 'id ' + cert.id + ', подпись ' + (cert.signed ? 'есть' : 'нет'));

@@ -545,8 +545,9 @@ visible immediately — the anchor no longer matches.
 | `tools/keys.js` | system key: create, show fingerprint |
 | `tools/labels.js` | labels: money, urgent, external, act, meters… |
 | `tools/leak_check.js` | check that no internal data leaked into the project |
-| `tools/mcp.js` | MCP server: certify, gate, sign, seal, identity for any agent |
+| `tools/mcp.js` | MCP server: certify, gate, sign, seal, identity, remember for any agent |
 | `tools/memory.js` | index over docs and code, word search |
+| `tools/remember.js` | save marked important: duplicate/conflict checks, address, tags/route, ARP, receipt |
 | `tools/ports.js` | channels: mail, telegram, file, webhook and their handlers |
 | `tools/prefilter.js` | raw input checks: type, size, spam, duplicate hash |
 | `tools/qos.js` | task queue: overdue → priority → due |
@@ -617,8 +618,8 @@ MIT
 
 ## MCP server: call it from any agent
 
-Instead of wiring the CLI by hand, connect the MCP server and the agent gets five tools:
-`certify`, `gate`, `sign`, `seal`, `identity`.
+Instead of wiring the CLI by hand, connect the MCP server and the agent gets six tools:
+`certify`, `gate`, `sign`, `seal`, `identity`, `remember`.
 
 ```json
 {
@@ -635,13 +636,15 @@ gate     id               → release, or refuse with a reason (no certificate /
 sign     file, as         → signature by an identity holding sign:estimates
 seal     file, to, from?  → encrypted envelope only the recipient can open
 identity id               → rights, expiry, revocation state
+remember title, source, … → marked important into memory: duplicate/conflict checks,
+                            address, tags/route, ARP; returns a receipt
 ```
 
 ## DeepSeek Harness plugin
 
 The repository ships a bundle plugin at [`plugins/dsh-egressgate`](plugins/dsh-egressgate/README.md).
-It connects `tools/mcp.js` to DeepSeek Harness over stdio and gives the agent the same five
-tools — `certify`, `gate`, `sign`, `seal`, `identity` (named `mcp__egressgate__*` in MCP). The
+It connects `tools/mcp.js` to DeepSeek Harness over stdio and gives the agent the same six
+tools — `certify`, `gate`, `sign`, `seal`, `identity`, `remember` (named `mcp__egressgate__*` in MCP). The
 plugin looks for a local EgressGate checkout in `EGRESSGATE_DIR`, an `egressgate` folder of
 the DSH working directory, or the home directory; certificates and data are written where
 EgressGate keeps them.

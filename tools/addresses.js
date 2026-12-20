@@ -25,9 +25,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const DATA = path.join(ROOT, 'data');
+// каталог данных можно переопределить: тесты и отдельные прогоны не трогают рабочий data/
+const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
 const FILE = path.join(DATA, 'addresses.json');
-const MAP = path.join(ROOT, 'ADDRESS_MAP.md');
+const MAP = process.env.EGRESSGATE_DATA ? path.join(DATA, 'ADDRESS_MAP.md') : path.join(ROOT, 'ADDRESS_MAP.md');
 
 const GROUPS = {
   rules: { prefix: '10.1', name: 'правила', hasGroupNo: true, defaultGno: 1 },
