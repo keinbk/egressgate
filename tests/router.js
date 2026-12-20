@@ -49,6 +49,28 @@ const router = require(path.join(ROOT, 'tools', 'router.js'));
   check('черновик — UDP', draft.stream === 'udp', draft.stream);
 }
 
+// 2b. форма слова не меняет поток действий: «проверь» и «проверка» — один поток
+{
+  const pairs = [
+    ['проверь доступ', 'проверка доступа'],
+    ['настрой заголовки', 'настройка заголовков'],
+    ['примени правку', 'применение правки'],
+    ['исправь ошибку', 'исправление ошибки'],
+    ['обнови справку', 'обновление справки'],
+    ['установи пакет', 'установка пакета'],
+    ['добавь запись', 'добавление записи'],
+  ];
+  for (const [verb, noun] of pairs) {
+    const a = router.classify(verb);
+    const b = router.classify(noun);
+    check('одна форма: ' + verb + ' / ' + noun, a.cls === 'tcp' && b.cls === 'tcp' && a.cls === b.cls, a.cls + '/' + b.cls);
+  }
+  const explain = router.classify('объясни, как устроена проверка');
+  check('просьба объяснить — UDP даже со словом «проверка»', explain.cls === 'udp', explain.cls);
+  const explainRisk = router.classify('объясни, как удалить бэкап');
+  check('но объяснение про удаление — TCP', explainRisk.cls === 'tcp', explainRisk.cls);
+}
+
 // 3. детерминированность и специфичность
 {
   const a = router.decide('пробная задача по смете');

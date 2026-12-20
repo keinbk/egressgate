@@ -57,7 +57,11 @@ function classifyFull(text) {
   let cls = 'udp';
   const why = [];
 
-  const tcpWords = /(важн|срочн|сделай|посчитай|проверь|подготов|отправ|запусти|исправ|настрой|удали|добавь|напечатай|собери|закажи|поменяй|прошей|сравни|сверь|calculate|compute|send|fix|delete|build|create|deploy|check|verify|update|install|remove|write|generate)/i;
+  // Действие с последствиями: глаголы и именные формы одного смысла.
+  // «Проверь» и «проверка», «настрой» и «настройка», «примени» и «применение»
+  // должны давать один поток — иначе тип зависит от того, как сформулирована
+  // задача, а не от того, что она меняет.
+  const tcpWords = /(важн|срочн|сделай|посчитай|проверь|проверк|проверя|провери|подготов|отправ|запусти|запуск|исправ|настрой|настрои|настраив|удали|удален|удаля|добавь|добав|напечатай|собери|сбор|закажи|поменяй|прошей|сравни|сверь|примен|измен|обнов|установ|созда|выпуск|выпуст|публикац|опублик|вылож|выклад|деплой|почин|ремонт|замен|перезапу|calculate|compute|send|fix|delete|build|create|deploy|check|verify|update|install|remove|write|generate|updat|configur|remov|creat|writ|generat)/i;
   const udpWords = /(расскажи|объясни|как думаешь|что скажешь|интересно|мнение|поболта|предложи|explain|tell me|what do you think|curious|opinion|describe|why)/i;
   const icmpWords = /^(ау|привет|ок|да|нет|спасибо|готово|hi|ok|okay|yes|no|thanks|done|\+)\W*$/i;
 
@@ -68,9 +72,11 @@ function classifyFull(text) {
   } else if (draftWords.test(t)) {
     cls = 'udp';
     why.push('черновик — не на выпуск');
-  } else if (udpWords.test(t) && len > 200) {
+  } else if (udpWords.test(t)) {
+    // Явная просьба объяснить/обсудить остаётся UDP, даже если в тексте есть
+    // «проверка», «настройка» и т.п. Деньги и удаление всё равно переведут в TCP ниже.
     cls = 'udp';
-    why.push('просьба про смысл, объём ' + len + ' симв');
+    why.push('просьба про смысл');
   } else if (tcpWords.test(t) || len > 800) {
     cls = 'tcp';
     why.push(tcpWords.test(t) ? 'есть действие с последствиями' : 'большой объём — нужен разбор по шагам');
