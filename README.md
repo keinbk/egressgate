@@ -477,7 +477,7 @@ node tools/identity.js revoke p1a2b3
 identity is signed by the system key     tampering with rights breaks the signature
 possession proven by signing a nonce     no passwords involved
 expiry / revocation checked             access closes immediately on revoke
-dangerous actions need danger:approve   firewall.js acl ... --as p1a2b3 → code 9 if missing
+dangerous actions need danger:approve   firewall.js acl ... --as p1a2b3 → code 9 if the right is missing, code 7 if approval is still required
 ```
 
 The person's private key file stays with them and is never committed.
@@ -505,14 +505,24 @@ The registry is append-only: records are never rewritten, only flagged.
 
 ## Exit codes
 
-```
-firewall.js  send      0 sent · 4 no certificate / failed · 5 expired or hash mismatch
-             acl       0 allowed · 7 need approval
-exec.js                0 done · 7 need approval · 8 never (hard deny list)
-bus.js       send      2 unknown recipient
-             broadcast 6 rate limit · 7 need approval
-anycast.js             0 model chosen · 3 queue (device unavailable or too hot)
-```
+One table for the CLI contract. A code may be tool-specific; the row says where it applies.
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 2 | usage error, missing flow, or unknown recipient |
+| 3 | signing/journal failure (`context`), queue fallback (`anycast`), or release not performed (`RELEASE.md`) |
+| 4 | no certificate or failed checks |
+| 5 | certificate expired or file changed |
+| 6 | invalid signature, invalid approval, or rate limit |
+| 7 | owner approval required |
+| 8 | hard deny |
+| 9 | local-only/service unreachable; or actor lacks `danger:approve` in `acl` |
+| 10 | estimate without the estimator's signature |
+| 11 | port and route disagree |
+
+`firewall.js acl` returns **9** when the identity is invalid or has no `danger:approve`;
+**7** means the identity may approve, but the action still needs the owner's approval.
 
 ## Evidence: snapshot, signature, journal
 
@@ -558,7 +568,7 @@ visible immediately — the anchor no longer matches.
 
 ## All tools
 
-| инструмент | что делает |
+| Tool | What it does |
 |---|---|
 | `tools/addresses.js` | addresses for rules, skills and documents (10.1/10.2/10.3) |
 | `tools/anycast.js` | pick a model by device state: hot — wait, warm — smaller; ssh by known key only, `trust` to pin it |
@@ -616,7 +626,7 @@ journal      a failed signing or journal append aborts assembly (code 3)
 ## Tests
 
 ```bash
-npm test     # 789 checks in 59 suites (as of 14.12.2026)
+npm test     # 74 suites (as of 21.12.2026)
 ```
 
 Covers classification, routing, certificate lifecycle (issue / tamper / expire),
@@ -639,7 +649,7 @@ until the last hole (#139) is fixed, and not part of `npm test` yet.
 
 ## Status
 
-Early but tested: 31 checks in the reference implementation, plus failure scenarios
+Early but tested: 74 test suites in the reference implementation, plus failure scenarios
 (device down, model down, tampered file, expired certificate, failed subscriber).
 Not a framework; a small set of tools you can read in an afternoon.
 
