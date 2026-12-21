@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+Ничего пока.
+
+## [0.83.0] — 2026-12-21
+
 ### Добавлено
 
 - `tools/remember.js`: приём отмеченного важного — проверка дублей и конфликта
@@ -2712,7 +2716,8 @@ pm test
 [0.80.2]: https://github.com/keinbk/egressgate/releases/tag/v0.80.2
 [0.81.0]: https://github.com/keinbk/egressgate/releases/tag/v0.81.0
 [0.82.0]: https://github.com/keinbk/egressgate/releases/tag/v0.82.0
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.82.0...HEAD
+[0.83.0]: https://github.com/keinbk/egressgate/releases/tag/v0.83.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.83.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
