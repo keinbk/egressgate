@@ -13,7 +13,7 @@ what it is, who checked it and until when. No certificate — code 4; an estimat
 estimator's signature — code 10. Memory routing comes first; the gate comes after it.
 
 Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.md](docs/CONCEPT.md).
-Документация: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
+Documentation: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
 
 [![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
@@ -48,6 +48,145 @@ goes to `memory_candidate` and waits for approval.
 
 Run the whole scene: `node tools/companion.js`. Roles, boundaries and evidence:
 [docs/COMPANION.md](docs/COMPANION.md).
+
+## What you get
+
+```
+evidence      every released file carries a signature, a hash and an expiry
+tamper guard  checked one file, sent another — refused
+roles/leases  rights come from a role for 72 hours and renew with a check
+offline work  service down — keep working, release nothing
+integrations  MCP server and LangChain / LlamaIndex adapters
+```
+
+## What this is not
+
+```
+prompt filtering    other tools do that
+model calls         EgressGate decides what leaves, not what is asked
+TLS out of the box  the service speaks HTTP; one command enables HTTPS for an office LAN
+trust boundary      the gate runs next to the agent, with the same rights and the same
+                    files: it catches mistakes, not deliberate tampering by code that
+                    already runs on the machine. Against that, keys and data have to
+                    belong to another user or another machine.
+```
+
+## Try it in a minute
+
+```bash
+git clone https://github.com/keinbk/egressgate && cd egressgate
+node tools/walkthrough.js
+```
+
+The walkthrough runs the whole path on a real file: attachment → refusal without a pass →
+certificate → release → swapped file → sealed envelope. Every step prints its exit code.
+
+Your own documents, same walkthrough:
+
+```bash
+node tools/walkthrough.js --smeta "Estimate ....xlsx" --act "Defect act ....docx"
+```
+
+On a real estimate you see everything the gate exists for: nothing is released without a
+certificate (code 4), an estimate is not released without the estimator's signature (code 10),
+a file swapped after the check is caught (code 5), and the certificate carries the file name,
+not the path on our machine. Everything happens in a temp directory: documents are copied,
+nothing leaves the machine.
+
+## Quick start
+
+```bash
+node tools/firewall.js classify "calculate the estimate and send it to the client"
+# → TCP · consequences · money
+
+node tools/firewall.js open "estimate for client X"
+node tools/firewall.js ask f1 "labour rate for the lock?"
+node tools/firewall.js send f1
+# → REFUSED: no certificate (exit code 4)
+
+node tools/firewall.js answer f1 "1200"
+node tools/firewall.js certify f1 ./estimate.xlsx
+node tools/firewall.js send f1
+# → sent, certificate <id>, hash verified
+```
+
+Event bus:
+
+```bash
+node tools/bus.js subscribe document.parsed registry "node tools/bus_echo.js registry"
+node tools/bus.js publish document.parsed --file payload.json
+node tools/bus.js deliver
+```
+
+## MCP server: call it from any agent
+
+Instead of wiring the CLI by hand, connect the MCP server and the agent gets six tools:
+`certify`, `gate`, `sign`, `seal`, `identity`, `remember`.
+
+```json
+{
+  "mcpServers": {
+    "egressgate": { "command": "node", "args": ["/path/to/egressgate/tools/mcp.js"] }
+  }
+}
+```
+
+```
+certify  file, task?      → signed certificate: hash, checks, TTL
+gate     id               → release, or refuse with a reason (no certificate / expired /
+                            file changed / signature mismatch)
+sign     file, as         → signature by an identity holding sign:estimates
+seal     file, to, from?  → encrypted envelope only the recipient can open
+identity id               → rights, expiry, revocation state
+remember title, source, … → marked important into memory: duplicate/conflict checks,
+                            address, tags/route, ARP; returns a receipt
+```
+
+## DeepSeek Harness plugin
+
+The repository ships a bundle plugin at [`plugins/dsh-egressgate`](plugins/dsh-egressgate/README.md).
+It connects `tools/mcp.js` to DeepSeek Harness over stdio and gives the agent the same six
+tools — `certify`, `gate`, `sign`, `seal`, `identity`, `remember` (named `mcp__egressgate__*` in MCP). The
+plugin looks for a local EgressGate checkout in `EGRESSGATE_DIR`, an `egressgate` folder of
+the DSH working directory, or the home directory; certificates and data are written where
+EgressGate keeps them.
+
+```bash
+dsh plugin --profile web add @keinbk/dsh-egressgate                     # from npm
+dsh plugin --profile web add <path>/egressgate/plugins/dsh-egressgate   # from a checkout
+```
+
+## Walkthrough: one document, end to end
+
+```bash
+node tools/walkthrough.js
+```
+
+A real path, not a synthetic demo: attachment arrives → raw check → work → attempt to send
+without a certificate (refused) → certify → send → file swapped afterwards (refused) →
+sealed envelope to the client. Every step prints its exit code.
+
+## Framework adapters
+
+No framework required, but if the agent already runs on one, there are thin adapters
+(dependency-free, they call the CLI):
+
+```js
+// LangChain / LangGraph
+const eg = require('./integrations/langchain/egressgate');
+const tools = eg.asTools().map((spec) => new Tool(spec));
+const handler = new eg.Callback({ task: 'client estimate' });
+```
+
+```python
+# LlamaIndex
+from integrations.llamaindex.egressgate import as_llamaindex_tools, certify_file_and_gate
+tools = [FunctionTool.from_defaults(**spec) for spec in as_llamaindex_tools()]
+ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
+```
+
+A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
+Details: [integrations/README.md](integrations/README.md).
 
 ## Memory routing: first understand the task
 
@@ -325,75 +464,6 @@ registry      append-only, verifies hash and certificate signature
 logs          who released what, when — visible without trusting the agent
 ```
 
-## What you get
-
-```
-evidence      every released file carries a signature, a hash and an expiry
-tamper guard  checked one file, sent another — refused
-roles/leases  rights come from a role for 72 hours and renew with a check
-offline work  service down — keep working, release nothing
-integrations  MCP server and LangChain / LlamaIndex adapters
-```
-
-## What this is not
-
-```
-prompt filtering    other tools do that
-model calls         EgressGate decides what leaves, not what is asked
-TLS out of the box  the service speaks HTTP; one command enables HTTPS for an office LAN
-trust boundary      the gate runs next to the agent, with the same rights and the same
-                    files: it catches mistakes, not deliberate tampering by code that
-                    already runs on the machine. Against that, keys and data have to
-                    belong to another user or another machine.
-```
-
-## Try it in a minute
-
-```bash
-git clone https://github.com/keinbk/egressgate && cd egressgate
-node tools/walkthrough.js
-```
-
-The walkthrough runs the whole path on a real file: attachment → refusal without a pass →
-certificate → release → swapped file → sealed envelope. Every step prints its exit code.
-
-Your own documents, same walkthrough:
-
-```bash
-node tools/walkthrough.js --smeta "Estimate ....xlsx" --act "Defect act ....docx"
-```
-
-On a real estimate you see everything the gate exists for: nothing is released without a
-certificate (code 4), an estimate is not released without the estimator's signature (code 10),
-a file swapped after the check is caught (code 5), and the certificate carries the file name,
-not the path on our machine. Everything happens in a temp directory: documents are copied,
-nothing leaves the machine.
-
-## Quick start
-
-```bash
-node tools/firewall.js classify "calculate the estimate and send it to the client"
-# → TCP · consequences · money
-
-node tools/firewall.js open "estimate for client X"
-node tools/firewall.js ask f1 "labour rate for the lock?"
-node tools/firewall.js send f1
-# → REFUSED: no certificate (exit code 4)
-
-node tools/firewall.js answer f1 "1200"
-node tools/firewall.js certify f1 ./estimate.xlsx
-node tools/firewall.js send f1
-# → sent, certificate <id>, hash verified
-```
-
-Event bus:
-
-```bash
-node tools/bus.js subscribe document.parsed registry "node tools/bus_echo.js registry"
-node tools/bus.js publish document.parsed --file payload.json
-node tools/bus.js deliver
-```
-
 ## Channels: a port decides the handler
 
 Incoming work is typed by the channel it arrived through, not guessed from the text.
@@ -466,7 +536,7 @@ Work is not always done by one person. Identities are leases: a signed record of
 what role, what rights and until when.
 
 ```bash
-node tools/identity.js issue "Анна" --role engineer --rights "acts:read,acts:parse" --days 30
+node tools/identity.js issue "Anna" --role engineer --rights "acts:read,acts:parse" --days 30
 node tools/identity.js challenge p1a2b3          # system gives a nonce
 node tools/identity.js check p1a2b3 --proof ...  # person signs it with their private key
 node tools/identity.js renew p1a2b3 --days 60
@@ -657,117 +727,6 @@ Not a framework; a small set of tools you can read in an afternoon.
 
 MIT
 
-## MCP server: call it from any agent
-
-Instead of wiring the CLI by hand, connect the MCP server and the agent gets six tools:
-`certify`, `gate`, `sign`, `seal`, `identity`, `remember`.
-
-```json
-{
-  "mcpServers": {
-    "egressgate": { "command": "node", "args": ["/path/to/egressgate/tools/mcp.js"] }
-  }
-}
-```
-
-```
-certify  file, task?      → signed certificate: hash, checks, TTL
-gate     id               → release, or refuse with a reason (no certificate / expired /
-                            file changed / signature mismatch)
-sign     file, as         → signature by an identity holding sign:estimates
-seal     file, to, from?  → encrypted envelope only the recipient can open
-identity id               → rights, expiry, revocation state
-remember title, source, … → marked important into memory: duplicate/conflict checks,
-                            address, tags/route, ARP; returns a receipt
-```
-
-## DeepSeek Harness plugin
-
-The repository ships a bundle plugin at [`plugins/dsh-egressgate`](plugins/dsh-egressgate/README.md).
-It connects `tools/mcp.js` to DeepSeek Harness over stdio and gives the agent the same six
-tools — `certify`, `gate`, `sign`, `seal`, `identity`, `remember` (named `mcp__egressgate__*` in MCP). The
-plugin looks for a local EgressGate checkout in `EGRESSGATE_DIR`, an `egressgate` folder of
-the DSH working directory, or the home directory; certificates and data are written where
-EgressGate keeps them.
-
-```bash
-dsh plugin --profile web add @keinbk/dsh-egressgate                     # from npm
-dsh plugin --profile web add <path>/egressgate/plugins/dsh-egressgate   # from a checkout
-```
-
-## Walkthrough: one document, end to end
-
-```bash
-node tools/walkthrough.js
-```
-
-A real path, not a synthetic demo: attachment arrives → raw check → work → attempt to send
-without a certificate (refused) → certify → send → file swapped afterwards (refused) →
-sealed envelope to the client. Every step prints its exit code.
-
-## Framework adapters
-
-No framework required, but if the agent already runs on one, there are thin adapters
-(dependency-free, they call the CLI):
-
-```js
-// LangChain / LangGraph
-const eg = require('./integrations/langchain/egressgate');
-const tools = eg.asTools().map((spec) => new Tool(spec));
-const handler = new eg.Callback({ task: 'client estimate' });
-```
-
-```python
-# LlamaIndex
-from integrations.llamaindex.egressgate import as_llamaindex_tools, certify_file_and_gate
-tools = [FunctionTool.from_defaults(**spec) for spec in as_llamaindex_tools()]
-ok, detail = certify_file_and_gate("out/estimate.xlsx", task="client estimate")
-```
-
-A refusal is a normal result, not an exception: the agent gets the reason and passes it on.
-Details: [integrations/README.md](integrations/README.md).
-
-### One script for the worker
-
-Two runs and a double-clickable launcher (`setup_employee.cmd`) cover the whole onboarding:
-
-```bash
-node tools/setup_employee.js                       # creates keys, prints the code to send
-node tools/setup_employee.js <id> --url http://192.168.1.10:8099   # binds keys, fetches lease
-node tools/setup_employee.js --check               # what is my id, mode, lease
-```
-
-```
-step 1   keys stay local, prints one code (public keys only)
-step 2   adopts the id, writes the service URL, shows the identity, fetches a signed lease,
-         and prints the MCP snippet to paste into the agent config
-check    id, service, identity, mode, remaining lease hours
-```
-
-### Onboarding without sending a private key
-
-The private key should never travel. Three commands, two machines:
-
-```bash
-# on the worker's machine — creates keys locally, prints one code
-node tools/identity.js keygen
-
-# on the owner's machine — registers the code, prints an id
-node tools/identity.js register "<code>" --name "Анна" --role engineer --days 3
-
-# back on the worker's machine — bind the local keys to that id
-node tools/identity.js adopt <id>
-node tools/control.js url http://192.168.1.10:8099
-node tools/control.js lease <id>
-```
-
-```
-keygen    private keys stay on the worker's machine, only public keys leave
-register  the owner never sees a private key; the id is public
-adopt     binds the local pending keys to the issued id
-lease     the worker signs a nonce and receives a signed lease
-```
-
 ## Control plane: leases over the network
 
 On one machine leases are files. For a team they come from a small service — one process,
@@ -800,7 +759,7 @@ No tunnel needed: the service listens on the LAN interface and the worker points
 ```bash
 # on the owner's machine
 node tools/control_server.js --host 0.0.0.0 --port 8099
-# prints: в локальной сети: http://192.168.1.10:8099
+# prints the LAN URL: http://192.168.1.10:8099
 
 # on the worker's machine
 node tools/control.js url http://192.168.1.10:8099
@@ -853,6 +812,49 @@ standalone    no service configured: single-machine mode, nothing changes
 
 That trade-off is intentional: refusing to release is cheaper than releasing unchecked.
 
+## Onboarding
+
+### One script for the worker
+
+Two runs and a double-clickable launcher (`setup_employee.cmd`) cover the whole onboarding:
+
+```bash
+node tools/setup_employee.js                       # creates keys, prints the code to send
+node tools/setup_employee.js <id> --url http://192.168.1.10:8099   # binds keys, fetches lease
+node tools/setup_employee.js --check               # what is my id, mode, lease
+```
+
+```
+step 1   keys stay local, prints one code (public keys only)
+step 2   adopts the id, writes the service URL, shows the identity, fetches a signed lease,
+         and prints the MCP snippet to paste into the agent config
+check    id, service, identity, mode, remaining lease hours
+```
+
+### Onboarding without sending a private key
+
+The private key should never travel. Three commands, two machines:
+
+```bash
+# on the worker's machine — creates keys locally, prints one code
+node tools/identity.js keygen
+
+# on the owner's machine — registers the code, prints an id
+node tools/identity.js register "<code>" --name "Anna" --role engineer --days 3
+
+# back on the worker's machine — bind the local keys to that id
+node tools/identity.js adopt <id>
+node tools/control.js url http://192.168.1.10:8099
+node tools/control.js lease <id>
+```
+
+```
+keygen    private keys stay on the worker's machine, only public keys leave
+register  the owner never sees a private key; the id is public
+adopt     binds the local pending keys to the issued id
+lease     the worker signs a nonce and receives a signed lease
+```
+
 ## Roles and leases: rights live in the role, not in the person
 
 A participant gets a **role**; the role holds the rights. Change the role once and every
@@ -861,7 +863,7 @@ re-reads the role.
 
 ```bash
 node tools/roles.js add engineer --rights "acts:read,files,sandbox" --note "reads acts, sends files"
-node tools/identity.js issue "Анна" --role engineer --days 3
+node tools/identity.js issue "Anna" --role engineer --days 3
 node tools/identity.js show <id>          # role, effective rights, lease age
 node tools/identity.js renew <id> --days 3
 node tools/identity.js rotate <id>        # new key pair, old one stops working
@@ -954,8 +956,8 @@ Before 1.0 the command-line interface may still change.
 Anycast is not only "which model"; it delivers the task or queues it honestly.
 
 ```
-node tools/anycast.js "разбери акт 216-Н"        which model and why (dry choice)
-node tools/anycast.js dispatch "разбери акт"      deliver: remote device → local model → queue
+node tools/anycast.js "parse act 216-N"        which model and why (dry choice)
+node tools/anycast.js dispatch "parse act"      deliver: remote device → local model → queue
 node tools/anycast.js drain                       retry queued jobs (three attempts, then review)
 node tools/anycast.js status                      what is waiting, delivered, failed
 ```
@@ -978,7 +980,7 @@ docs/OPERATIONS.md     run it day to day: service, keys, rotation, logs
 docs/DEMO.md           five-minute demo: watch the gate refuse, then allow
 ```
 
-Also in the repository root: [README.ru.md](README.ru.md) (по-русски),
+Also in the repository root: [README.ru.md](README.ru.md) (in Russian),
 [RELEASING.md](RELEASING.md) (how a release is cut) and [SECURITY.md](SECURITY.md)
 (what to do about a vulnerability).
 
@@ -986,4 +988,3 @@ Also in the repository root: [README.ru.md](README.ru.md) (по-русски),
 
 Keys, backups, rotation, hiring and firing a participant, incident response:
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
-
