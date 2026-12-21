@@ -19,6 +19,36 @@ Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+## Boss ↔ Companion: one conversation
+
+EgressGate can be read as a set of commands. In daily work it is a dialogue between two roles.
+
+**Boss** says what matters and makes the call.
+**Companion** remembers, picks the route, assembles the context, checks, and will not release
+without evidence.
+
+```
+Boss:      Remember: for client "A" an estimate goes out only after a signed act; margin 1.4.
+Companion: Remembered. Address 10.3.0.1/16, tags estimates → estimate, kp, montage;
+           MAC 02:01:03:00:01. Verified until 2027-12-21.
+Boss:      Prepare the estimate from the act and send it.
+Companion: Route estimate → smeta-po-aktu. Your rule and checks smeta_check,
+           smeta_act_check are in the context; snapshot ctx-….
+           Not yet: without a certificate the gate returns code 4. Checking…
+           Checks passed, certificate issued. Without the estimator's signature — code 10.
+           Signed. Released.
+Boss:      Why are you sure it could be sent?
+Companion: Snapshot ctx-…, certificate f1, hash …, estimator's signature p….
+```
+
+The Boss does not type an EgressGate command. He speaks in goals; the Companion holds the
+address, the route, the context and the gate. If the Boss marks something important,
+`remember` stores it with an address, tags, route and receipt; a hunch of the Companion's own
+goes to `memory_candidate` and waits for approval.
+
+Run the whole scene: `node tools/companion.js`. Roles, boundaries and evidence:
+[docs/COMPANION.md](docs/COMPANION.md).
+
 ## Memory routing: first understand the task
 
 EgressGate does not start with a ban. It starts with the question: what is this task, what
@@ -538,6 +568,7 @@ visible immediately — the anchor no longer matches.
 | `tools/bus_echo.js` | example subscriber |
 | `tools/control.js` | lease service client: status, mode, lease, rules, presence |
 | `tools/control_server.js` | lease service: health, nonce, lease, rules, presence, relay |
+| `tools/companion.js` | Boss ↔ Companion scene: remember → context → certificate → signature → release |
 | `tools/demo.js` | short demo of the whole path |
 | `tools/exec.js` | the only path for dangerous commands, with a deny list |
 | `tools/firewall.js` | TCP/UDP/ICMP classification, certificates, the gate |
