@@ -31,21 +31,48 @@ const RULES = path.join(DATA, 'rules.bundle.json');
 
 // Если сервис на https, а рядом лежит его самоподписанный сертификат (data/tls.crt),
 // доверяем именно ему. NODE_EXTRA_CA_CERTS читается только при старте процесса,
-// поэтому перезапускаем себя с этой переменной — безопаснее, чем отключать проверку.
-if (!process.env.NODE_EXTRA_CA_CERTS && !process.argv.includes('--insecure')) {
+// поэтому перезапускаем себя с объединённым файлом: уже заданные CA (корпоративный
+// прокси, системный сертификат) + наш tls.crt. Иначе NODE_EXTRA_CA_CERTS из окружения
+// молча отключал бы наш сертификат, и клиент навсегда уходил бы в local-only.
+if (!process.argv.includes('--insecure')) {
   const crt = path.join(DATA, 'tls.crt');
-  let httpsUrl = false;
-  try {
-    const c = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-    httpsUrl = String(c.url || '').startsWith('https:');
-  } catch (e) {}
+  let httpsUrl = String(process.env.EGRESSGATE_CONTROL_URL || '').startsWith('https:');
+  if (!httpsUrl) {
+    try {
+      const c = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+      httpsUrl = String(c.url || '').startsWith('https:');
+    } catch (e) {}
+  }
   if (httpsUrl && fs.existsSync(crt)) {
-    const { spawnSync } = require('child_process');
-    const r = spawnSync(process.execPath, [__filename, ...process.argv.slice(2)], {
-      stdio: 'inherit',
-      env: { ...process.env, NODE_EXTRA_CA_CERTS: crt },
-    });
-    process.exit(r.status == null ? 1 : r.status);
+    const bundle = path.join(DATA, 'tls-ca-bundle.pem');
+    const current = process.env.NODE_EXTRA_CA_CERTS || '';
+    let needRestart = current !== bundle;
+    if (!needRestart) {
+      try {
+        const have = fs.readFileSync(bundle, 'utf8');
+        const ours = fs.readFileSync(crt, 'utf8').trim();
+        needRestart = !have.includes(ours);
+      } catch (e) {
+        needRestart = true;
+      }
+    }
+    if (needRestart) {
+      const parts = [];
+      if (current && current !== bundle) {
+        try { parts.push(fs.readFileSync(current, 'utf8')); } catch (e) {}
+      } else if (current === bundle) {
+        try { parts.push(fs.readFileSync(bundle, 'utf8')); } catch (e) {}
+      }
+      parts.push(fs.readFileSync(crt, 'utf8'));
+      fs.mkdirSync(DATA, { recursive: true });
+      fs.writeFileSync(bundle, parts.join('\n'), 'utf8');
+      const { spawnSync } = require('child_process');
+      const r = spawnSync(process.execPath, [__filename, ...process.argv.slice(2)], {
+        stdio: 'inherit',
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: bundle },
+      });
+      process.exit(r.status == null ? 1 : r.status);
+    }
   }
 }
 

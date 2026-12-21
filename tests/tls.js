@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const tls = require('tls');
 const { spawn, execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -96,6 +97,15 @@ async function waitHealth(url) {
       const mode = (status.out.match(/режим:\s+(\S+)/) || [])[1];
       check('клиент видит online без отключения проверки', mode === 'online', 'режим ' + mode);
       check('адрес в статусе — https', /https:\/\//.test(status.out), (status.out.match(/сервис:\s+(\S+)/) || [])[1]);
+
+      // 3b. NODE_EXTRA_CA_CERTS уже задан посторонним CA (корпоративный прокси):
+      // клиент обязан объединить его с нашим сертификатом, а не уходить в local-only.
+      const extraCa = path.join(DATA, 'extra-ca.pem');
+      fs.writeFileSync(extraCa, String(tls.rootCertificates[0] || '') + '\n', 'utf8');
+      const statusExtra = run([path.join('tools', 'control.js'), 'status'], { NODE_EXTRA_CA_CERTS: extraCa });
+      const modeExtra = (statusExtra.out.match(/режим:\s+(\S+)/) || [])[1];
+      check('клиент видит online, даже если NODE_EXTRA_CA_CERTS уже задан', modeExtra === 'online', 'режим ' + modeExtra);
+      try { fs.unlinkSync(extraCa); } catch (e) {}
 
       // 4. без сертификата клиент не верит чужому (имитируем: убираем tls.crt)
       fs.renameSync(TLS_CRT, TLS_CRT + '.off');

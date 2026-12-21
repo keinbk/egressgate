@@ -798,6 +798,8 @@ node tools/control_server.js --host 0.0.0.0 --port 8099 --https
 ```
 
 The client trusts exactly that certificate (`data/tls.crt`) instead of disabling verification.
+If `NODE_EXTRA_CA_CERTS` is already set by a corporate TLS proxy, the client combines it with
+`data/tls.crt` instead of treating the variable as "certificate already configured".
 
 ### Local-only mode (deliberate default)
 
