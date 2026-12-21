@@ -1,7 +1,7 @@
 {
   "name": "@keinbk/dsh-egressgate",
-  "version": "0.1.0",
-  "description": "Adds EgressGate release-gate tools to DeepSeek Harness: certify, gate, sign, seal and identity through the local EgressGate MCP server",
+  "version": "0.2.0",
+  "description": "Adds EgressGate release-gate tools to DeepSeek Harness: certify, gate, sign, seal, identity and remember through the local EgressGate MCP server",
   "license": "MIT",
   "private": false,
   "type": "module",

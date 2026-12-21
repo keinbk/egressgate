@@ -21,7 +21,7 @@ If none contains `tools/mcp.js`, the MCP row fails with a clear error. Start DSH
 
 ## Install
 
-From npm (once published):
+From npm:
 
 ```
 dsh plugin --profile web add @keinbk/dsh-egressgate
@@ -44,6 +44,7 @@ Start a new session (or restart DSH) so the tools become available.
 | `mcp__egressgate__sign` | `file`, `as` | Signs the file with an identity holding `sign:estimates` (needed for client estimates, otherwise `gate` returns code 10). |
 | `mcp__egressgate__seal` | `file`, `to`, optional `from` | Creates an encrypted envelope only the recipient can open. |
 | `mcp__egressgate__identity` | `id` | Shows rights, expiry and revocation state of an identity. |
+| `mcp__egressgate__remember` | `title`, `source`, optional `text`, `tags`, `by`, `valid_until` | Saves marked important into memory: duplicate/conflict checks, address, tags/route, ARP; returns a receipt. |
 
 Typical estimate flow: `certify` → `sign` → `gate` (if `gate` first returns code 10, run
 `sign` and call `gate` again).
