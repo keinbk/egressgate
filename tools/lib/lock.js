@@ -67,7 +67,9 @@ function acquire(dir, name, opts) {
       fs.mkdirSync(lockDir);
       created = true;
     } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
+      // На Windows rmSync чужого lock.d иногда даёт EPERM/EBUSY на мгновение —
+      // это не отказ, а гонка; повторяем цикл. Остальные ошибки (права, диск) — вверх.
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY', 'ENOENT'].includes(e.code)) throw e;
     }
     if (created) {
       try {
@@ -92,11 +94,17 @@ function acquire(dir, name, opts) {
       const prev = readOwner(lockDir);
       const prevAlive = prev ? alive(prev) : false;
       const age = ageOf(lockDir);
-      const graceMs = Math.min(staleMs, 2000);
+      // Ждём достаточно долго: под нагрузкой (Node 18, 20 процессов) между
+      // mkdir и записью owner.json возможна пауза в несколько секунд. Раньше
+      // через 2 с пустой замок объявляли брошенным и забирали у живого процесса.
+      const graceMs = Math.min(staleMs, 10000);
       // Бросок: владельца нет в живых — забираем сразу (его никто не отпустит).
       // Файла владельца ещё нет — либо только что созданный замок (ждём), либо мусор
       // после аварии (забираем по возрасту). Пустой замок моложе двух секунд не трогаем.
-      const abandoned = ownerFilePresent ? (prev ? !prevAlive : false) : (age == null || age > graceMs);
+      // Если каталог уже исчез (age == null), НЕЛЬЗЯ звать rmSync: между проверкой и
+      // удалением другой процесс мог успеть создать новый замок, и мы снесём его.
+      // Именно так Node 18 под нагрузкой терял один из 20 потоков (дубль f11).
+      const abandoned = ownerFilePresent ? (prev ? !prevAlive : false) : (age != null && age > graceMs);
       if (abandoned) {
         try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch (e3) { /* не трогаем чужой замок */ }
         continue;

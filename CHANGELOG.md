@@ -7,6 +7,16 @@
 
 Ничего пока.
 
+## [0.84.2] — 2026-12-24
+
+### Исправлено
+
+- `tools/lib/lock.js`: замок состояния больше не забирает живой замок, если каталог
+  `state.lock.d` успел исчезнуть между проверкой и `rmSync`; пустой замок ожидает
+  дольше под нагрузкой; на Windows `EPERM/EBUSY` при гонке `mkdir`/`rmSync` повторяется,
+  а не роняет процесс. Это устраняет редкий дубль id и потерю одного из 20 потоков
+  в `tests/state_race.js` на Node 18.
+
 ## [0.84.1] — 2026-12-21
 
 ### Исправлено
@@ -2744,7 +2754,8 @@ pm test
 [0.83.0]: https://github.com/keinbk/egressgate/releases/tag/v0.83.0
 [0.84.0]: https://github.com/keinbk/egressgate/releases/tag/v0.84.0
 [0.84.1]: https://github.com/keinbk/egressgate/releases/tag/v0.84.1
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.84.1...HEAD
+[0.84.2]: https://github.com/keinbk/egressgate/releases/tag/v0.84.2
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.84.2...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
