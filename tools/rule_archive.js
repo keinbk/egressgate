@@ -50,7 +50,7 @@ function snapshot(obj) {
   return obj == null ? null : JSON.parse(JSON.stringify(obj));
 }
 function rebuildIndex(archive) {
-  const index = { by_kind: {}, by_tag: {}, by_status: {}, by_rule: {} };
+  const index = { by_kind: {}, by_tag: {}, by_status: {}, by_rule: {}, by_skill: {} };
   for (const e of Object.values(archive.entries || {})) {
     if (!e || typeof e !== 'object') continue;
     const add = (map, key) => {
@@ -62,6 +62,7 @@ function rebuildIndex(archive) {
     add(index.by_tag, e.tag || '');
     add(index.by_status, e.status || 'archived');
     add(index.by_rule, e.rule_id || '');
+    add(index.by_skill, e.skill_id || '');
   }
   archive.index = index;
 }
@@ -135,7 +136,7 @@ function cmdList() {
   const rule = arg('--rule');
   const json = process.argv.includes('--json');
   const rows = Object.values(archive.entries || {})
-    .filter((e) => e && (!tag || String(e.tag || '') === tag) && (!status || e.status === status) && (!rule || e.rule_id === rule))
+    .filter((e) => e && e.kind === 'rule' && (!tag || String(e.tag || '') === tag) && (!status || e.status === status) && (!rule || e.rule_id === rule))
     .sort((a, b) => String(b.archived_at || '').localeCompare(String(a.archived_at || '')));
   if (json) {
     console.log(JSON.stringify(rows, null, 1));
