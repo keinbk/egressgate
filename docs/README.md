@@ -18,6 +18,7 @@ jump straight to the one you need if you are not.
 | [ROLE-PACKS.md](ROLE-PACKS.md) | What a role gets: baseline rules, knowledge, routes and checks per employee type | ~10 min |
 | [MEMORY-ROUTING.md](MEMORY-ROUTING.md) | How rules, skills and knowledge get addresses, raw/mangle, context and token savings | ~20 min |
 | [ARCHIVE.md](ARCHIVE.md) | Как правила и навыки уходят в архив и поднимаются новой арендой | ~4 min |
+| [KOMPAS.md](KOMPAS.md) | Короткая сводка состояния проекта и памяти, тихий режим | ~2 min |
 | [architecture.md](architecture.md) | What are the parts, and why is the gate built this way? | ~10 min |
 | [CHANNELS.md](CHANNELS.md) | What leaves the machine, through which channel, with what proof? | ~15 min |
 | [TOOLS.md](TOOLS.md) | Tools and checks: file exchange, document parsing, gate checks, test suites |
