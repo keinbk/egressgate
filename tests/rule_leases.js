@@ -78,6 +78,19 @@ fs.writeFileSync(path.join(TMP, 'rule_leases.json'), JSON.stringify(ll, null, 1)
 const auto = run(['auto']);
 const after = leases();
 check('простой 1000+ ч → 72 ч', after['R-003'] && after['R-003'].lease_hours === 72, 'код ' + auto.code + ', ' + (after['R-003'] ? after['R-003'].lease_hours + ' ч' : 'нет'));
+
+// истёкшее уходит в архив, auto не продлевает мёртвую аренду
+{
+  const le = leases();
+  le['R-001'].expires = new Date(Date.now() - 3600000).toISOString();
+  fs.writeFileSync(path.join(TMP, 'rule_leases.json'), JSON.stringify(le, null, 1), 'utf8');
+  const autoExp = run(['auto']);
+  const archive = (() => { try { return JSON.parse(fs.readFileSync(path.join(TMP, 'archive.json'), 'utf8')); } catch (e) { return null; } })();
+  const archived = archive && Object.values(archive.entries || {}).find((e) => e.rule_id === 'R-001');
+  check('истёкшее уходит в архив при auto', autoExp.code === 0 && archived && archived.reason === 'expired',
+    'код ' + autoExp.code + ', ' + (archived ? archived.reason : 'нет записи'));
+  check('auto не продлевает истёкшую аренду', new Date(leases()['R-001'].expires).getTime() < Date.now(), 'срок остался старым');
+}
 check('простой показан в разборе', /разбор/i.test(auto.out) || /разбор/i.test(run(['report']).out), (auto.out.split('\n').pop() || '').slice(0, 60));
 
 // отчёт пишется и не удаляет правила

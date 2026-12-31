@@ -82,12 +82,11 @@ function archiveKey(ruleId, lease, cancelled) {
   return [ruleId, lease && lease.issued || '', lease && lease.expires || '', cancelled ? 'revoked' : 'expired'].join('|');
 }
 
-function cmdArchive() {
+function archiveExpired(now = Date.now()) {
   const rules = loadRules();
   const byId = Object.fromEntries(rules.map((r) => [r.id, r]));
   const leases = loadLeases();
   const archive = loadArchive();
-  const now = Date.now();
   const nowIso = new Date(now).toISOString();
   let added = 0;
   for (const [ruleId, lease] of Object.entries(leases)) {
@@ -120,7 +119,12 @@ function cmdArchive() {
     added++;
   }
   if (added) saveArchive(archive);
-  console.log('в архив снято: ' + added + ' · всего записей: ' + Object.keys(archive.entries).length);
+  return { added, total: Object.keys(archive.entries).length };
+}
+
+function cmdArchive() {
+  const r = archiveExpired();
+  console.log('в архив снято: ' + r.added + ' · всего записей: ' + r.total);
   console.log('правила не удалялись; активный контекст истёкшие и так не берёт');
   return 0;
 }
@@ -228,7 +232,7 @@ function cmdRevive() {
 
 const cmd = (process.argv[2] || 'list').toLowerCase();
 const map = { archive: cmdArchive, list: cmdList, show: cmdShow, revive: cmdRevive };
-module.exports = { loadArchive, saveArchive, loadRules, rebuildIndex, isCancelled, archiveKey };
+module.exports = { loadArchive, saveArchive, loadRules, rebuildIndex, isCancelled, archiveKey, archiveExpired };
 if (require.main === module) {
   if (!map[cmd]) {
     console.log('команды: archive | list [--tag ...] | show <id> | revive <id> [--by ...]');

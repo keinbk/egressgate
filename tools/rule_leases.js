@@ -2,7 +2,7 @@
 //
 //   node tools/rule_leases.js init                 завести аренды по реестру правил
 //   node tools/rule_leases.js report               что истекает и что на разбор
-//   node tools/rule_leases.js auto                 продлить живые, проблемные — в отчёт
+//   node tools/rule_leases.js auto                 продлить живые; истёкшие/отозванные — в архив
 //   node tools/rule_leases.js check <id>           почему правило не продлевается
 //   node tools/rule_leases.js renew <id>
 //   node tools/rule_leases.js add "<текст>" --mask 16 --tag estimates
@@ -258,11 +258,20 @@ function cmdAuto() {
   const byId = Object.fromEntries(rules.map((r) => [r.id, r]));
   const leases = loadLeases();
   if (!Object.keys(leases).length) { console.log('аренд нет — сначала init'); return 2; }
+  // Истёкшее и отозванное сначала уходит в архив: auto не продлевает мёртвую аренду.
+  let archived = 0;
+  try {
+    archived = require('./rule_archive').archiveExpired().added;
+  } catch (e) {
+    console.log('архив недоступен: ' + e.message);
+  }
   let renewed = 0;
   const problems = [];
   const review = [];
+  const now = Date.now();
   for (const [id, lease] of Object.entries(leases)) {
     if (lease.permanent) continue;
+    if (lease.expires && new Date(lease.expires).getTime() < now) continue;
     const rule = byId[id] || {};
     if (isCancelled(rule)) { lease.cancelled = true; continue; }
     const pr = health(rule);
@@ -283,6 +292,7 @@ function cmdAuto() {
     console.log('на разбор (простой 1000+ ч): ' + review.length);
     for (const r of review.slice(0, 10)) console.log('  ' + r);
   }
+  if (archived) console.log('в архив снято правил: ' + archived);
   if (!problems.length && !review.length) console.log('продлено правил: ' + renewed);
   return 0;
 }
