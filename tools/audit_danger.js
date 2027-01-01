@@ -36,6 +36,7 @@ const SAFE_PATTERNS = new Map([
     /fs\.rmSync\(LOCK_DIR/,
     /fs\.unlinkSync\(tmp\)/,
   ] }],
+  ['tools/delivery.js', { reason: 'удаление своего временного файла, если копия не сошлась с хешем', patterns: [/fs\.unlinkSync\(tmp\)/] }],
   ['tools/demo.js', { reason: 'временные файлы демонстрации', patterns: [
     /fs\.unlinkSync\(path\.join\(DATA, f\)\)/,
     /fs\.unlinkSync\(DOC\)/,
