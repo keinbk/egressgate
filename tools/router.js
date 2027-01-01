@@ -34,9 +34,9 @@ const VERSION = 1;
 
 // Значения по умолчанию: тот же набор, что раньше лежал в firewall.js.
 const BUILTIN = [
-  { id: 'estimate', pattern: 'смет', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
-  { id: 'kp', pattern: 'кп|коммерческое предложение', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['kp_check'], snapshot: true },
-  { id: 'montage', pattern: 'монтаж|проклад|гофр|кабел|шкаф', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true },
+  { id: 'estimate', pattern: 'смет', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true, doc_type: 'estimate' },
+  { id: 'kp', pattern: 'кп|коммерческое предложение', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['kp_check'], snapshot: true, doc_type: 'kp' },
+  { id: 'montage', pattern: 'монтаж|проклад|гофр|кабел|шкаф', stream: 'tcp', skill: 'smeta-po-aktu', tag: 'estimates', checks: ['smeta_check', 'smeta_act_check'], snapshot: true, doc_type: 'estimate' },
   { id: 'acts', pattern: 'акт|скан|распозна', stream: 'tcp', skill: 'raspoznavanie-skanov', tag: 'acts', checks: ['ручная сверка'], snapshot: true },
   { id: 'tasks', pattern: 'задач|срок|напомн', stream: 'tcp', skill: 'zhurnal-zadach', tag: 'tasks', checks: ['tasks_digest'] },
   { id: 'mail', pattern: 'почт|письм|папк', stream: 'tcp', skill: 'proverka-pochty', tag: 'mail', checks: ['mail_digest'] },
@@ -46,7 +46,7 @@ const BUILTIN = [
   { id: 'memory', pattern: 'памятк|память|реестр правил|какое правило|адрес правила|где что лежит', stream: 'udp', skill: 'pamyatka', tag: 'memory', checks: ['rules_audit'] },
   { id: 'unblock', pattern: 'обход|блокировк|заблокирован|unblock|blocked', stream: 'tcp', skill: 'obhod-blokirovok', tag: 'network', checks: ['obhod_check'] },
   { id: 'print', pattern: 'печат|3d|stl|слайсер|напечатай', stream: 'tcp', skill: 'pechat-3d', tag: 'print', checks: ['check_stl'] },
-  { id: 'prices', pattern: 'цен[аыуеой]|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['ссылка и дата у каждой цены'] },
+  { id: 'prices', pattern: 'цен[аыуеой]|поставщик|прайс', stream: 'tcp', skill: 'ceny-postavshchikov', tag: 'prices', checks: ['price_check'] },
   { id: 'selfcheck', pattern: 'маршрутизац|аникаст|мультикаст|шина событий|аудит (маршрут|шины|аникаст|систем)', stream: 'udp', skill: 'otladka', tag: 'selfcheck', checks: ['router check --strict', 'test_router', 'test_anycast', 'bus status'] },
 ];
 
@@ -133,6 +133,7 @@ function loadRoutes() {
     tag: String(r.tag || ''),
     checks: Array.isArray(r.checks) ? r.checks : [],
     snapshot: Boolean(r.snapshot), // критичный маршрут требует подписанный снимок
+    doc_type: String(r.doc_type || ''),
     version: Number(r.version || VERSION),
     fromFile: true,
   })).filter((r) => r.pattern);
@@ -202,6 +203,7 @@ function build(t, cls, best, hasOwnFile) {
     address: best ? best.address : '',
     tag: best ? (best.tag || '') : '',
     checks: best ? best.checks : [],
+    doc_type: best ? (best.doc_type || '') : '',
     snapshot: Boolean(best && best.snapshot), // критичный маршрут: нужен подписанный снимок
     matched: Boolean(best),
     source: hasOwnFile ? 'data/routes.json' : 'builtin',

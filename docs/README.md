@@ -20,6 +20,7 @@ jump straight to the one you need if you are not.
 | [ARCHIVE.md](ARCHIVE.md) | Как правила и навыки уходят в архив и поднимаются новой арендой | ~4 min |
 | [KOMPAS.md](KOMPAS.md) | Короткая сводка состояния проекта и памяти, тихий режим | ~2 min |
 | [PARTICIPANT-CONTRACT.md](PARTICIPANT-CONTRACT.md) | Единый паспорт участника: agent / service / human и общий поток | ~3 min |
+| [MODULES.md](MODULES.md) | Модули и границы: память, исполнение, управление, выпуск | ~3 min |
 | [architecture.md](architecture.md) | What are the parts, and why is the gate built this way? | ~10 min |
 | [CHANNELS.md](CHANNELS.md) | What leaves the machine, through which channel, with what proof? | ~15 min |
 | [TOOLS.md](TOOLS.md) | Tools and checks: file exchange, document parsing, gate checks, test suites |

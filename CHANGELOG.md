@@ -33,6 +33,10 @@
 - `context` сохраняет `not_taken`: что было релевантно, но не взято (истёкшее,
   отменённое, знание с истёкшим сроком, проигравший конфликт). `memory_recall.js`
   и `tests/recall.js`: golden set, recall/precision и negative snapshot.
+- Проверки `tools/checks/mail_digest.js` и `tools/checks/price_check.js` подключены
+  к маршрутам почты и цен; явный тип документа (`open --type`, `doc_type` в маршруте)
+  используется release-гейтом раньше угадывания по словам. `docs/MODULES.md` —
+  границы четырёх плоскостей.
 - `tools/profile.js`: базовый профиль `router.decide` на 1/3/50/1000 задачах
   (без LLM и дочерних процессов), JSON-вывод для замеров.
 - `tools/participant.js`, `docs/PARTICIPANT-CONTRACT.md`: единый паспорт участника

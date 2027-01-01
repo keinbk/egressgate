@@ -78,7 +78,7 @@ function rememberCertificate(cert, flow) {
 function routeFor(text) {
   // один источник маршрутов: tools/router.js (данные — data/routes.json)
   const d = router.decide(text);
-  return { id: d.id, skill: d.skill, checks: d.checks, address: d.address, stream: d.stream, matched: d.matched, snapshot: Boolean(d.snapshot) };
+  return { id: d.id, skill: d.skill, checks: d.checks, address: d.address, stream: d.stream, doc_type: d.doc_type || '', matched: d.matched, snapshot: Boolean(d.snapshot) };
 }
 function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 16);
@@ -723,7 +723,11 @@ if (cmd === 'stats') {
 }
 
 if (cmd === 'open') {
-  const task = rest.join(' ') || 'без описания';
+  // Явный тип документа важнее угадывания по словам: --type estimate|kp|...
+  const typeIdx = rest.indexOf('--type');
+  const explicitType = typeIdx >= 0 ? String(rest[typeIdx + 1] || '').toLowerCase() : '';
+  const taskParts = rest.filter((a, i) => !(typeIdx >= 0 && (i === typeIdx || i === typeIdx + 1)));
+  const task = taskParts.join(' ') || 'без описания';
   st.seq = (st.seq || 0) + 1;
   const id = 'f' + st.seq;
   const cls = classify(task).cls;
@@ -731,6 +735,7 @@ if (cmd === 'open') {
   const pol = policy.decide(task);
   st.flows.push({
     id, task, cls, state: 'new', opened: now(),
+    doc_type: explicitType || (dst && dst.doc_type) || '',
     skill: dst && dst.matched ? dst.skill : '', required: dst && dst.matched ? dst.checks : [], questions: [],
     // критичные маршруты (сметы, акты, счётчики) требуют подписанный снимок контекста
     snapshot_required: Boolean(dst && dst.matched && dst.snapshot),
@@ -963,9 +968,12 @@ if (cmd === 'send') {
     // Тип определяем не только по тексту задачи (его пишет агент), но и по имени
     // файла: «смета_клиент.xlsx» под задачей «доклад для клиента» — всё равно смета.
     const estimateWords = /смет|кп|коммерческ|estimate|\bkp\b|kp[-_ ]/i;
-    const isEstimate = estimateWords.test(flow.task || '')
-      || estimateWords.test(cert.file || '')
-      || (flow.required || []).some((r) => /smeta|смет|kp_check/i.test(String(r)));
+    const explicitType = String(flow.doc_type || '').toLowerCase();
+    const isEstimate = explicitType
+      ? ['estimate', 'kp'].includes(explicitType)
+      : estimateWords.test(flow.task || '')
+        || estimateWords.test(cert.file || '')
+        || (flow.required || []).some((r) => /smeta|смет|kp_check/i.test(String(r)));
     if (isEstimate) {
       const signer = require('./sign');
       const check = signer.checkSignature(cert.hash);
