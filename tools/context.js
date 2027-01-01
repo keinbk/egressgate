@@ -349,6 +349,10 @@ function cmdAssemble() {
     conflicts,
     blocking,
     dropped,
+    not_taken: [
+      ...dropped.map((d) => ({ id: d.id, why: d.why, kind: 'dropped' })),
+      ...excluded.map((r) => ({ id: r.id, why: 'проиграл конфликт', kind: 'conflict' })),
+    ],
     profile: profile ? {
       id: profile.role,
       version: profile.version,
@@ -415,6 +419,9 @@ function cmdShow() {
   console.log('знания:   ' + (s.knowledge.map((k) => k.id + ' v' + k.version).join(', ') || '—'));
   for (const k of s.knowledge) if (k.why) console.log('  ' + k.id + ': ' + k.why);
   console.log('конфликты: ' + (s.conflicts.map((c) => c.winner ? c.winner + '>' + c.loser : (c.ids || []).join('↔') + ' (нужен владелец)').join(', ') || 'нет'));
+  if (Array.isArray(s.not_taken) && s.not_taken.length) {
+    console.log('не взято:  ' + s.not_taken.map((d) => d.id + ' (' + d.why + ')').join('; '));
+  }
   if (s.blocking) console.log('BLOCKING: выпуск запрещён до решения владельца');
   console.log('хеш:      ' + s.context_sha256);
   const body = { ...s };
