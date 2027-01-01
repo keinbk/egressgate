@@ -60,6 +60,23 @@ check('поток открыт и сертифицирован', Boolean(flowId)
 check('send отдал проверенную копию', send.code === 0 && fs.existsSync(copy) && sha(copy) === hash, 'копия ' + copy);
 check('адаптер получил получателя и хеш', meta && meta.flow === flowId && meta.hash === hash && typeof meta.recipient === 'string', meta ? JSON.stringify(meta).slice(0, 140) : 'нет delivery.json');
 
+// Внешний адаптер share получает проверенную копию в ящик общей шары.
+{
+  const shareDoc = path.join(TMP, 'share-release.xlsx');
+  fs.writeFileSync(shareDoc, 'смета, итого 30 000,00', 'utf8');
+  const shareHash = sha(shareDoc);
+  const open2 = run(['firewall.js', 'open', 'смета для клиента']);
+  const flow2 = (open2.out.match(/соединение (\w+) открыто/) || [])[1];
+  const ctx2 = run(['context.js', 'assemble', 'смета для клиента']);
+  const cert2 = run(['firewall.js', 'certify', flow2, shareDoc, '--context', (ctx2.out.match(/ctx-[\w-]+/) || [])[0]]);
+  const sign2 = run(['sign.js', 'sign', shareDoc, '--as', signer]);
+  const send2 = run(['firewall.js', 'send', flow2, '--adapter', 'tools/adapters/share.js']);
+  const shared = path.join(DATA, 'share', 'inbox', 'owner', 'share-release.xlsx');
+  check('share-адаптер кладёт проверенную копию в ящик',
+    send2.code === 0 && cert2.code === 0 && sign2.code === 0 && fs.existsSync(shared) && sha(shared) === shareHash,
+    'send ' + send2.code + ', файл ' + fs.existsSync(shared));
+}
+
 // После отправки исходник меняем — копия в outbox остаётся той, что была проверена.
 fs.writeFileSync(doc, 'исходник изменили после отправки\n', 'utf8');
 check('копия не зависит от последующей правки исходника', fs.existsSync(copy) && sha(copy) === hash, 'sha ' + (fs.existsSync(copy) ? sha(copy).slice(0, 12) : '—'));

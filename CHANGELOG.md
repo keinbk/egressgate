@@ -33,6 +33,10 @@
 - `context` сохраняет `not_taken`: что было релевантно, но не взято (истёкшее,
   отменённое, знание с истёкшим сроком, проигравший конфликт). `memory_recall.js`
   и `tests/recall.js`: golden set, recall/precision и negative snapshot.
+- Внешний адаптер доставки: `delivery.js` принимает модуль с `deliver()`;
+  `firewall.js send --adapter tools/adapters/share.js` кладёт проверенную копию
+  в ящик общей шары (`EGRESSGATE_SHARE_BOX`, иначе получатель-ящик или `owner`).
+  Адаптер получает только outbox-копию, хеш и получателя.
 
 ## [0.84.2] — 2026-12-24
 

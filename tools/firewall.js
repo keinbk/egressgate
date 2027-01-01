@@ -988,6 +988,8 @@ if (cmd === 'send') {
 
   // Проверенная копия и получатель уходят адаптеру вместе. Отметка sent ставится
   // только после того, как копия уложена и её хеш сверен повторно.
+  const adapterIdx = rest.indexOf('--adapter');
+  const adapter = adapterIdx >= 0 ? String(rest[adapterIdx + 1] || '') : 'file';
   let delivered;
   try {
     delivered = delivery.deliver({
@@ -996,6 +998,7 @@ if (cmd === 'send') {
       hash: cert.hash,
       recipient: cert.recipient || '',
       certificate: cert.id,
+      adapter,
     });
   } catch (e) {
     logEvent('reject', flow, { reason: 'ошибка доставки адаптеру: ' + String(e.message).slice(0, 120), code: 16 });

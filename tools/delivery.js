@@ -43,6 +43,7 @@ function deliver({ flowId, file, hash, recipient, certificate, adapter }) {
     throw new Error('хеш копии не совпал с сертификатом');
   }
   fs.renameSync(tmp, dest);
+  const adapterName = String(adapter || 'file');
   const meta = {
     flow: String(flowId),
     file: base,
@@ -50,11 +51,23 @@ function deliver({ flowId, file, hash, recipient, certificate, adapter }) {
     hash: copyHash,
     recipient: String(recipient || ''),
     certificate: certificate ? String(certificate) : '',
-    adapter: String(adapter || 'file'),
+    adapter: adapterName,
     at: new Date().toISOString(),
   };
+  // Внешний адаптер получает только проверенную копию и получателя.
+  // file — встроенный outbox; остальное — модуль с функцией deliver().
+  if (adapterName !== 'file') {
+    const adapterFile = path.isAbsolute(adapterName) ? adapterName : path.resolve(ROOT, adapterName);
+    if (!fs.existsSync(adapterFile)) throw new Error('адаптер не найден: ' + adapterName);
+    const mod = require(adapterFile);
+    if (!mod || typeof mod.deliver !== 'function') throw new Error('адаптер не экспортирует deliver(): ' + adapterName);
+    const ack = mod.deliver({ file: dest, flowId, hash: copyHash, recipient: meta.recipient, certificate, meta });
+    if (!ack || ack.ok === false) throw new Error('адаптер отказал: ' + ((ack && ack.error) || 'нет подтверждения'));
+    meta.ack = ack;
+    meta.adapter = adapterName;
+  }
   atomic.writeJsonAtomic(path.join(dir, 'delivery.json'), meta);
-  return { ok: true, adapter: meta.adapter, dir, file: dest, hash: copyHash, recipient: meta.recipient };
+  return { ok: true, adapter: meta.adapter, dir, file: dest, hash: copyHash, recipient: meta.recipient, ack: meta.ack || null };
 }
 
 module.exports = { deliver, sha256 };
