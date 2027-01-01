@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+Ничего пока.
+
+## [0.85.0] — 2027-01-01
+
 ### Добавлено
 
 - `tools/rule_archive.js`, `tests/rule_archive.js`, `docs/ARCHIVE.md`: архив
@@ -2803,7 +2807,8 @@ pm test
 [0.84.0]: https://github.com/keinbk/egressgate/releases/tag/v0.84.0
 [0.84.1]: https://github.com/keinbk/egressgate/releases/tag/v0.84.1
 [0.84.2]: https://github.com/keinbk/egressgate/releases/tag/v0.84.2
-[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.84.2...HEAD
+[0.85.0]: https://github.com/keinbk/egressgate/releases/tag/v0.85.0
+[Unreleased]: https://github.com/keinbk/egressgate/compare/v0.85.0...HEAD
 [0.29.0]: https://github.com/keinbk/egressgate/releases/tag/v0.29.0
 [0.28.0]: https://github.com/keinbk/egressgate/releases/tag/v0.28.0
 [0.27.0]: https://github.com/keinbk/egressgate/releases/tag/v0.27.0
