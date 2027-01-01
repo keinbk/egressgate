@@ -40,6 +40,8 @@ const mail = file('mail.json', { messages: [{ from: 'a@b', date: '2027-01-01', s
 check('mail_digest принимает полную сводку', run('checks/mail_digest.js', [mail]).code === 0, 'валидная');
 const emptyMail = file('empty.json', { messages: [] });
 check('mail_digest отклоняет пустую сводку', run('checks/mail_digest.js', [emptyMail]).code === 1, 'пустая');
+const letter = file('letter.txt', 'Добрый день. Направляем документы. С уважением.');
+check('mail_digest принимает обычное письмо', run('checks/mail_digest.js', [letter]).code === 0, 'письмо');
 
 const prices = file('prices.json', { prices: [{ name: 'кабель', price: 65, source: 'https://x', date: '2027-01-01' }] });
 check('price_check принимает цену с источником и датой', run('checks/price_check.js', [prices]).code === 0, 'валидная');

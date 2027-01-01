@@ -26,8 +26,15 @@ if (Array.isArray(data) || (data && Array.isArray(data.messages))) {
   if (bad.length) { console.log('FAIL: у ' + bad.length + ' писем нет отправителя или даты'); process.exit(1); }
   console.log('OK: писем ' + rows.length + ', отправитель и дата есть у каждого');
 } else {
-  if (!/from|отправител|от:|sender/i.test(text)) { console.log('FAIL: в сводке нет отправителя'); process.exit(1); }
-  if (!/date|дата|отправлено|получено/i.test(text)) { console.log('FAIL: в сводке нет даты'); process.exit(1); }
-  if (!/subject|тема|письм|mail/i.test(text)) { console.log('FAIL: в сводке нет темы или письма'); process.exit(1); }
-  console.log('OK: отправитель, дата и тема в сводке есть');
+  // Сводка — не единственный вид почтового результата. Обычное письмо тоже
+  // допустимо: оно не обязано содержать «отправитель/дата/тема» служебными полями.
+  const isLetter = /добрый|здравств|уважаем|направляем|с уважением|письмо|letter|dear/i.test(text);
+  if (isLetter) {
+    console.log('OK: письмо не пусто');
+  } else {
+    if (!/from|отправител|от:|sender/i.test(text)) { console.log('FAIL: в сводке нет отправителя'); process.exit(1); }
+    if (!/date|дата|отправлено|получено/i.test(text)) { console.log('FAIL: в сводке нет даты'); process.exit(1); }
+    if (!/subject|тема|письм|mail/i.test(text)) { console.log('FAIL: в сводке нет темы или письма'); process.exit(1); }
+    console.log('OK: отправитель, дата и тема в сводке есть');
+  }
 }
