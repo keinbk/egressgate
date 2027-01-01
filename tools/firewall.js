@@ -22,6 +22,7 @@ const atomic = require('./lib/atomic');
 const { splitCommand } = require('./lib/argv');
 const router = require('./router');
 const policy = require('./policy');
+const delivery = require('./delivery');
 
 const ROOT = path.join(__dirname, '..');
 // каталоги можно переопределить: тесты работают во временном каталоге и не трогают настоящие
@@ -985,11 +986,28 @@ if (cmd === 'send') {
     process.exit(4);
   }
 
+  // Проверенная копия и получатель уходят адаптеру вместе. Отметка sent ставится
+  // только после того, как копия уложена и её хеш сверен повторно.
+  let delivered;
+  try {
+    delivered = delivery.deliver({
+      flowId: flow.id,
+      file: flow.file || cert.file,
+      hash: cert.hash,
+      recipient: cert.recipient || '',
+      certificate: cert.id,
+    });
+  } catch (e) {
+    logEvent('reject', flow, { reason: 'ошибка доставки адаптеру: ' + String(e.message).slice(0, 120), code: 16 });
+    console.log('❌ ОТКАЗ: не удалось передать проверенную копию адаптеру: ' + e.message + ' (код 16)');
+    process.exit(16);
+  }
+  flow.delivery = { adapter: delivered.adapter, dir: delivered.dir, file: delivered.file, hash: delivered.hash, recipient: delivered.recipient };
   flow.state = 'sent';
   saveState(st);
-  logEvent('send', flow, { file: cert.file });
+  logEvent('send', flow, { file: cert.file, delivery: flow.delivery });
 
-  console.log('✅ отправлено: ' + flow.task + ' · сертификат ' + cert.date);
+  console.log('✅ отправлено: ' + flow.task + ' · сертификат ' + cert.date + ' · копия: ' + path.relative(ROOT, delivered.file));
   process.exit(0);
 }
 
