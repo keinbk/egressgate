@@ -33,6 +33,11 @@
 - `context` сохраняет `not_taken`: что было релевантно, но не взято (истёкшее,
   отменённое, знание с истёкшим сроком, проигравший конфликт). `memory_recall.js`
   и `tests/recall.js`: golden set, recall/precision и negative snapshot.
+- `tools/profile.js`: базовый профиль `router.decide` на 1/3/50/1000 задачах
+  (без LLM и дочерних процессов), JSON-вывод для замеров.
+- `tools/participant.js`, `docs/PARTICIPANT-CONTRACT.md`: единый паспорт участника
+  `agent / service / human` с полями identity, capabilities, profile, endpoint,
+  trust, rights, availability, provenance и потоком request → … → receipt.
 - Внешний адаптер доставки: `delivery.js` принимает модуль с `deliver()`;
   `firewall.js send --adapter tools/adapters/share.js` кладёт проверенную копию
   в ящик общей шары (`EGRESSGATE_SHARE_BOX`, иначе получатель-ящик или `owner`).
