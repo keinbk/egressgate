@@ -135,6 +135,12 @@ function callTool(name, args) {
     // пломба
     const people = require('child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'identity.js'), 'issue', 'Тест Получатель', '--rights', 'files', '--days', '1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EGRESSGATE_DATA: DATA, EGRESSGATE_CERTS: CERTS } });
     const pid = (people.match(/id:\s+(p[0-9a-f]+)/) || [])[1];
+    const toCert = await callTool('certify', { file: doc, task: 'документ получателю', to: pid });
+    const noTo = await callTool('gate', { id: toCert.id });
+    check('MCP gate требует получателя, если он зафиксирован (код 15)', noTo.ok === false && noTo.code === 15,
+      'код ' + noTo.code + ' · ' + noTo.reason);
+    const toOk = await callTool('gate', { id: toCert.id, to: pid });
+    check('MCP gate выпускает в правильного получателя', toOk.ok === true && toOk.allowed, toOk.reason);
     const sealed = await callTool('seal', { file: doc, to: pid });
     check('seal создаёт конверт', sealed.ok && fs.existsSync(path.join(DATA, 'mcp_doc.txt.sealed')), path.basename(sealed.envelope || ''));
 

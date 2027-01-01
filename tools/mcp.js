@@ -40,6 +40,7 @@ function toolCertify(args) {
   if (!fs.existsSync(abs)) return { ok: false, error: 'файла нет: ' + file };
 
   const task = String(args.task || path.basename(abs));
+  const to = String(args.to || '');
   const open = run([path.join('tools', 'firewall.js'), 'open', task]);
   const flowId = (open.out.match(/соединение (\w+) открыто/) || [])[1];
   // Код выхода open обязателен: deny (8) и ожидание подтверждения (7) тоже
@@ -59,7 +60,7 @@ function toolCertify(args) {
     const snapId = (asm.out.match(/ctx-[\w-]+/) || [])[0];
     if (snapId) ctxArgs = ['--context', snapId];
   }
-  const cert = run([path.join('tools', 'firewall.js'), 'certify', flowId, abs].concat(ctxArgs));
+  const cert = run([path.join('tools', 'firewall.js'), 'certify', flowId, abs].concat(ctxArgs, to ? ['--to', to] : []));
   let data = null;
   const certFile = path.join(CERTS, flowId + '.json');
   if (fs.existsSync(certFile)) {
@@ -80,7 +81,8 @@ function toolCertify(args) {
 function toolGate(args) {
   const id = String(args.id || '');
   if (!id) return { ok: false, error: 'нужен id сертификата' };
-  const r = run([path.join('tools', 'firewall.js'), 'send', id]);
+  const to = String(args.to || '');
+  const r = run([path.join('tools', 'firewall.js'), 'send', id].concat(to ? ['--to', to] : []));
   const allowed = r.code === 0;
   // неизвестное соединение — это тот же отказ «нет сертификата», только с кодом 1
   const code = r.code === 1 ? 4 : r.code;
@@ -154,6 +156,7 @@ const TOOLS = [
       properties: {
         file: { type: 'string', description: 'путь к файлу' },
         task: { type: 'string', description: 'что это за работа (для журнала)' },
+        to: { type: 'string', description: 'id получателя (фиксируется до проверок; send должен назвать того же)' },
       },
       required: ['file'],
     },
@@ -164,7 +167,10 @@ const TOOLS = [
     description: 'Проверяет сертификат и выпускает артефакт. Отказ всегда с причиной: нет сертификата, просрочен, файл изменился, подпись не сходится.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'id сертификата из certify' } },
+      properties: {
+        id: { type: 'string', description: 'id сертификата из certify' },
+        to: { type: 'string', description: 'id получателя; должен совпасть с получателем в сертификате (код 15)' },
+      },
       required: ['id'],
     },
   },

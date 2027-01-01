@@ -23,6 +23,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const atomic = require('./lib/atomic');
+const lock = require('./lib/lock');
 
 const ROOT = path.join(__dirname, '..');
 // каталог данных можно переопределить: тесты и отдельные прогоны не трогают рабочий data/
@@ -39,17 +41,23 @@ const GROUPS = {
 const MASKS = [32, 24, 16, 8];
 
 function load() {
+  // Файла нет — первая инициализация. Файл есть, но не читается/не JSON —
+  // fail-closed: не выдаём адреса поверх повреждённого реестра.
+  if (!fs.existsSync(FILE)) return {};
+  let d;
   try {
-    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return d && typeof d === 'object' ? d : {};
+    d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
   } catch (e) {
-    return {};
+    throw new Error('addresses.json повреждён: ' + e.message);
   }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) {
+    throw new Error('addresses.json повреждён: ожидался объект');
+  }
+  return d;
 }
 
 function save(obj) {
-  fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(obj, null, 1), 'utf8');
+  atomic.writeJsonAtomic(FILE, obj);
 }
 
 function arg(name, def) {
@@ -124,6 +132,10 @@ function cmdSet() {
     console.log('нет адреса у ' + (id || '—'));
     return 2;
   }
+  if (db[id].retired) {
+    console.log(id + ' — адрес выведен, менять нечего');
+    return 2;
+  }
   if (a.mask) {
     const mask = Number(a.mask);
     if (!MASKS.includes(mask)) { console.log('маска: ' + MASKS.join(' | ')); return 2; }
@@ -149,6 +161,7 @@ function cmdLookup() {
   }
   console.log('id:      ' + rec.id);
   console.log('адрес:   ' + rec.address);
+  console.log('статус:  ' + (rec.retired ? 'retired (не переиспользуется)' : 'active'));
   console.log('группа:  ' + rec.group + ' (' + GROUPS[rec.group].name + ')');
   console.log('важность: /' + rec.mask + (rec.mask === 32 ? ' — бессрочное, нарушать нельзя' : ''));
   if (rec.tag) console.log('тема:    ' + rec.tag);
@@ -158,7 +171,7 @@ function cmdLookup() {
 function cmdList() {
   const a = parseArgs();
   const db = load();
-  const rows = Object.values(db).filter((r) => !a.group || r.group === a.group).sort((x, y) => x.address.localeCompare(y.address));
+  const rows = Object.values(db).filter((r) => !r.retired && (!a.group || r.group === a.group)).sort((x, y) => x.address.localeCompare(y.address));
   if (!rows.length) {
     console.log('адресов нет — начни с assign');
     return 0;
@@ -172,7 +185,7 @@ function cmdList() {
 
 function cmdMap() {
   const db = load();
-  const rows = Object.values(db).sort((x, y) => x.address.localeCompare(y.address));
+  const rows = Object.values(db).filter((r) => !r.retired).sort((x, y) => x.address.localeCompare(y.address));
   if (!rows.length) {
     console.log('адресов нет — карту строить не из чего');
     return 2;
@@ -207,9 +220,11 @@ function cmdRemove() {
   const id = process.argv[3] || '';
   const db = load();
   if (!db[id]) { console.log('нет адреса у ' + (id || '—')); return 2; }
-  delete db[id];
+  if (db[id].retired) { console.log('адрес уже выведен: ' + id); return 0; }
+  db[id].retired = true;
+  db[id].retired_at = new Date().toISOString();
   save(db);
-  console.log('адрес освобождён: ' + id);
+  console.log('адрес выведен: ' + id + ' (' + db[id].address + ') — номер не переиспользуется');
   return 0;
 }
 
@@ -219,4 +234,19 @@ if (!map[cmd]) {
   console.log('команды: assign | set | lookup | list | map | remove');
   process.exit(2);
 }
-process.exit(map[cmd]());
+try {
+  if (['assign', 'set', 'remove'].includes(cmd)) {
+    const l = lock.acquire(DATA, 'addresses');
+    if (!l.ok) {
+      console.log('адресация занята: ' + l.why);
+      process.exit(1);
+    }
+    let code;
+    try { code = map[cmd](); } finally { l.release(); }
+    process.exit(code);
+  }
+  process.exit(map[cmd]());
+} catch (e) {
+  console.log('адресация остановлена: ' + e.message);
+  process.exit(1);
+}

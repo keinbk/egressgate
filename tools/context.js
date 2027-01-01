@@ -115,14 +115,16 @@ function collectRules(route) {
   for (const r of rules) {
     const text = String(r.text || '');
     const rtag = String(r.tag || '').toLowerCase();
-    const matches = !tag && !skill ? true
+    const mask32 = Number(r.mask) === 32;
+    const matches = mask32 || (!tag && !skill ? true
       : (tag && rtag === tag)
         || (skill && text.toLowerCase().includes(skill))
-        || /глобальн|безопасн|safety/i.test(rtag);
+        || /глобальн|безопасн|safety/i.test(rtag));
     if (!matches) continue;
-    const why = !tag && !skill ? 'нет темы — все правила'
-      : (tag && rtag === tag ? 'тема ' + tag
-        : (skill && text.toLowerCase().includes(skill) ? 'навык ' + skill : 'глобальное правило'));
+    const why = mask32 ? 'бессрочное правило /32 — берём всегда'
+      : (!tag && !skill ? 'нет темы — все правила'
+        : (tag && rtag === tag ? 'тема ' + tag
+          : (skill && text.toLowerCase().includes(skill) ? 'навык ' + skill : 'глобальное правило')));
     if (cancelled(r)) { dropped.push({ id: r.id, why: 'отменено' }); continue; }
     const lease = leases[r.id];
     if (!lease) {

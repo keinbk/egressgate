@@ -9,6 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const router = require('./router');
+const atomic = require('./lib/atomic');
+const lock = require('./lib/lock');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = process.env.EGRESSGATE_DATA ? String(process.env.EGRESSGATE_DATA) : path.join(ROOT, 'data');
@@ -22,21 +24,40 @@ const TYPES = { rule: '01', skill: '02', knowledge: '03', route: '04' };
 
 function now() { return new Date().toISOString(); }
 function sha(x) { return crypto.createHash('sha256').update(String(x)).digest('hex').slice(0, 16); }
-function load(file, def) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return def; } }
+function load(file, def) {
+  if (!fs.existsSync(file)) return def;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    throw new Error(path.basename(file) + ' повреждён: ' + e.message);
+  }
+}
 function readJsonl(file) {
-  try {
-    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => {
-      try { return JSON.parse(l); } catch (e) { return null; }
-    }).filter(Boolean);
-  } catch (e) { return []; }
+  if (!fs.existsSync(file)) return [];
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+    throw new Error(path.basename(file) + ' не читается: ' + e.message);
+  }
+  const out = [];
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try { out.push(JSON.parse(line)); } catch (e) {
+      throw new Error(path.basename(file) + ' повреждён: строка ' + (i + 1));
+    }
+  }
+  return out;
 }
 function append(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify(obj) + '\n', 'utf8');
 }
 function saveAll(file, rows) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'utf8');
+  atomic.writeAtomic(file, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''));
+}
+function withAddressLock(fn) {
+  const l = lock.acquire(DATA, 'addresses');
+  if (!l.ok) throw new Error('адресация занята: ' + l.why);
+  try { return fn(); } finally { l.release(); }
 }
 
 function nextMac(existing, type) {
@@ -104,6 +125,8 @@ function objects() {
 }
 
 function sync() {
+  return withAddressLock(() => {
+  readJsonl(MIG); // повреждённая история — отказ до любых изменений
   const reg = readJsonl(REG);
   const objs = objects();
   const byKey = new Map(reg.map((r) => [r.type + '|' + r.id, r]));
@@ -133,6 +156,7 @@ function sync() {
   }
   saveAll(REG, reg);
   return { objects: objs.length, created, migrated, drifted, active: reg.filter((r) => r.status === 'active').length };
+  });
 }
 
 function check() {
@@ -159,6 +183,8 @@ function history(needle) {
 }
 
 function setScope(id, scope, reason) {
+  return withAddressLock(() => {
+  readJsonl(MIG);
   const reg = readJsonl(REG);
   const cur = reg.find((r) => r.id === id && r.status === 'active');
   if (!cur) return { ok: false, why: 'нет активного объекта ' + id };
@@ -167,9 +193,12 @@ function setScope(id, scope, reason) {
   cur.scope = to; cur.updated = now();
   saveAll(REG, reg);
   return { ok: true, mac: cur.mac, to };
+  });
 }
 
 function retire(id, reason) {
+  return withAddressLock(() => {
+  readJsonl(MIG);
   const reg = readJsonl(REG);
   const cur = reg.find((r) => r.id === id && r.status === 'active');
   if (!cur) return { ok: false, why: 'нет активного объекта ' + id };
@@ -177,6 +206,7 @@ function retire(id, reason) {
   cur.status = 'retired'; cur.updated = now();
   saveAll(REG, reg);
   return { ok: true, mac: cur.mac };
+  });
 }
 
 function list(type) {
@@ -186,6 +216,7 @@ function list(type) {
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
   const flag = (n) => { const i = rest.indexOf(n); return i >= 0 ? rest[i + 1] : ''; };
+  try {
   if (cmd === 'sync') { const r = sync(); console.log('ARP sync: объектов ' + r.objects + ' · создано ' + r.created + ' · миграций ' + r.migrated + ' · дрейф ' + r.drifted + ' · активных ' + r.active); process.exit(0); }
   if (cmd === 'list') {
     const rows = list(flag('--type'));
@@ -206,6 +237,10 @@ if (require.main === module) {
   if (cmd === 'retire') { const r = retire(rest[0], flag('--reason')); console.log(r.ok ? 'выведен: ' + r.mac : r.why); process.exit(r.ok ? 0 : 2); }
   console.log('команды: sync | list | check | history <id> | set-scope | retire');
   process.exit(2);
+  } catch (e) {
+    console.error('ARP остановлен: ' + e.message);
+    process.exit(1);
+  }
 }
 
 module.exports = { sync, check, list, history, setScope, retire, objects, nextMac };
