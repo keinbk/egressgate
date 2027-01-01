@@ -96,6 +96,7 @@ const suites = fs.existsSync(path.join(ROOT, 'tests'))
 // прогоны сверяем с известным списком
 const ALLOWED_EXTRA = new Set([
   'node examples/office/run_office.js',
+  'node examples/mixed/run_mixed.js',
   'node sdk/js/test_node.js',
   'node tools/leak_check.js',
 ]);

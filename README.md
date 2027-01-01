@@ -1,16 +1,18 @@
 # EgressGate
 
-**EgressGate is infrastructure for a network of executors: people, agents and services.** It
-routes work between them, connects and coordinates them, and an intelligent control loop decides
-who gets what, and on which rights. A person is not an operator of the system but a participant:
-they work with a companion, and together they build, use and maintain the network.
+**EgressGate is a control room and a release checkpoint for a network of executors: people, agents and services.**
 
-Inside are the two jobs you can see in the code and the tests. First, **memory routing**: every
-task finds its skill, rules, knowledge and model through addresses (a DHCP-like address server
-for memory); raw/mangle pre-processing and context snapshots mean a paid agent reads a topic,
-not the whole memory. Second, the **release gate**: nothing leaves without a certificate saying
-what it is, who checked it and until when. No certificate — code 4; an estimate also needs the
-estimator's signature — code 10. Memory routing comes first; the gate comes after it.
+Picture a small office rather than one clever agent. An estimator knows how to price a job.
+A buyer knows where to get quotes. A Python service can recalculate a price list in a blink.
+A human decides whether a document is ready to leave. EgressGate helps them find each other,
+gives each task the rules it actually needs, and keeps evidence of why something was allowed
+to go out.
+
+There are two big halves. The first is **memory with a map**: rules, skills and knowledge have
+addresses, so an agent reads a topic, not the entire registry. The second is the **release
+gate**: only a checked artefact leaves, with a certificate, a hash and a named recipient.
+No certificate — code 4; no estimator's signature on an estimate — code 10. Every decision
+leaves a trace.
 
 Canonical definition and the "word → mechanism → test" table: [docs/CONCEPT.md](docs/CONCEPT.md).
 Documentation: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate/).
@@ -18,6 +20,20 @@ Documentation: [keinbk.github.io/egressgate](https://keinbk.github.io/egressgate
 [![test](https://github.com/keinbk/egressgate/actions/workflows/test.yml/badge.svg)](https://github.com/keinbk/egressgate/actions/workflows/test.yml)
 [![version](https://img.shields.io/github/v/release/keinbk/egressgate?include_prereleases)](https://github.com/keinbk/egressgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+## What's new in 0.85
+
+In plain words:
+
+- **addresses are no longer recycled** — a retired object keeps its number;
+- **a broken registry stops work** instead of silently becoming an empty one;
+- **a `/32` rule can't disappear because of a topic mismatch** — it always reaches the context;
+- **the recipient is fixed before checks** in both CLI and MCP;
+- **`send` hands the adapter a verified copy**, not just a "sent" tick;
+- **recall is measured**: you can see which relevant rules failed to appear;
+- mail and price checks are scripts, not a promise;
+- a participant passport covers **agent / service / human**;
+- a mixed scenario runs two agents, a Python service, a companion and a human.
 
 ## Boss ↔ Companion: one conversation
 

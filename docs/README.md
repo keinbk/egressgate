@@ -1,4 +1,8 @@
-# Documentation — where to start
+# Документация — это меню, а не том
+
+Не нужно читать всё подряд. Каждый документ отвечает на один вопрос; выберите тот,
+который сейчас болит. Если совсем нет времени — начните с [CONCEPT.md](CONCEPT.md)
+и [DEMO.md](DEMO.md), потом загляните в [MODULES.md](MODULES.md).
 
 Each document answers one question. Read in this order if you are new;
 jump straight to the one you need if you are not.
